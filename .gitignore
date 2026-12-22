@@ -1,0 +1,9 @@
+minidna
+minidna-check
+minidna-threads
+build/
+*.o
+/data/
+/.rivals/
+fuzz-crashes/
+__pycache__/
