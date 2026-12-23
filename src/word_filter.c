@@ -13,9 +13,9 @@ static int64_t filter_plain(const WordFilter *f, int64_t from, int64_t count, ui
         uint32_t v;
         memcpy(&v, p + i * stride, 4);
         for (int r = 0; r < per_byte; r++) {
-            uint32_t h = (v >> (2 * r * f->step) & mask) * WORD_HASH >> f->shift;
+            uint32_t product = (v >> (2 * r * f->step) & mask) * WORD_HASH, h = product >> f->shift, bits = f->bits[h / 32];
             out[n] = (uint32_t)(i * stride * 4 + r * f->step);
-            n += f->bits[h / 32] >> (h % 32) & 1;
+            n += bits >> (h % 32) & bits >> (product >> (f->shift - 5)) % 32 & 1;
         }
     }
     return n;
@@ -37,7 +37,7 @@ __attribute__((target("avx2"))) static int64_t filter_avx2(const WordFilter *f, 
     const uint8_t *p = f->packed + from / 4;
     int per_byte = f->step < 4 ? 4 / f->step : 1, t = f->step < 4 ? 1 : f->step / 4;
     const __m256i mask = _mm256_set1_epi32((int)word_mask(f->letters)), mul = _mm256_set1_epi32((int)WORD_HASH);
-    const __m128i shift = _mm_cvtsi32_si128(f->shift), between = _mm_cvtsi32_si128(2 * f->step);
+    const __m128i shift = _mm_cvtsi32_si128(f->shift), between = _mm_cvtsi32_si128(2 * f->step), shift_second = _mm_cvtsi32_si128(f->shift - 5);
     const __m256i lane = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
     const __m256i dwords = _mm256_setr_epi32(0, 1, 2, 3, t, t + 1, t + 2, t + 3);
     const __m256i shuffle = _mm256_add_epi32(_mm256_mullo_epi32(_mm256_and_si256(lane, _mm256_set1_epi32(3)),
@@ -48,10 +48,12 @@ __attribute__((target("avx2"))) static int64_t filter_avx2(const WordFilter *f, 
         else v = _mm256_setr_epi32(at4(p), at4(p + t), at4(p + 2 * t), at4(p + 3 * t), at4(p + 4 * t), at4(p + 5 * t),
                                    at4(p + 6 * t), at4(p + 7 * t));
         for (int r = 0; r < per_byte; r++, v = _mm256_srl_epi32(v, between)) {
-            __m256i h = _mm256_srl_epi32(_mm256_mullo_epi32(_mm256_and_si256(v, mask), mul), shift);
+            __m256i product = _mm256_mullo_epi32(_mm256_and_si256(v, mask), mul), h = _mm256_srl_epi32(product, shift);
+            __m256i h2 = _mm256_srl_epi32(product, shift_second);
             __m256i w = _mm256_i32gather_epi32((const int *)f->bits, _mm256_srli_epi32(h, 5), 4);
-            /* the wanted bit to the top */
-            w = _mm256_sllv_epi32(w, _mm256_andnot_si256(h, _mm256_set1_epi32(31)));
+            /* the wanted bits to the top */
+            w = _mm256_and_si256(_mm256_sllv_epi32(w, _mm256_andnot_si256(h, _mm256_set1_epi32(31))),
+                                 _mm256_sllv_epi32(w, _mm256_andnot_si256(h2, _mm256_set1_epi32(31))));
             unsigned hit = (unsigned)_mm256_movemask_ps(_mm256_castsi256_ps(w));
             for (; hit; hit &= hit - 1)
                 out[n++] = (uint32_t)((i + __builtin_ctz(hit)) * t * 4 + r * f->step);
@@ -66,7 +68,7 @@ __attribute__((target("avx512f,avx512bw,avx512dq,avx512vl"))) static int64_t fil
     const uint8_t *p = f->packed + from / 4;
     int per_byte = f->step < 4 ? 4 / f->step : 1, t = f->step < 4 ? 1 : f->step / 4;
     const __m512i mask = _mm512_set1_epi32((int)word_mask(f->letters)), mul = _mm512_set1_epi32((int)WORD_HASH);
-    const __m128i shift = _mm_cvtsi32_si128(f->shift), between = _mm_cvtsi32_si128(2 * f->step);
+    const __m128i shift = _mm_cvtsi32_si128(f->shift), between = _mm_cvtsi32_si128(2 * f->step), shift_second = _mm_cvtsi32_si128(f->shift - 5);
     const __m512i lane = _mm512_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
     const __m512i offset = _mm512_mullo_epi32(lane, _mm512_set1_epi32(t)), one = _mm512_set1_epi32(1);
     const __m512i dwords = _mm512_add_epi32(_mm512_and_si512(lane, _mm512_set1_epi32(3)),
@@ -82,9 +84,12 @@ __attribute__((target("avx512f,avx512bw,avx512dq,avx512vl"))) static int64_t fil
                                    at4(p + 6 * t), at4(p + 7 * t), at4(p + 8 * t), at4(p + 9 * t), at4(p + 10 * t), at4(p + 11 * t),
                                    at4(p + 12 * t), at4(p + 13 * t), at4(p + 14 * t), at4(p + 15 * t));
         for (int r = 0; r < per_byte; r++) {
-            __m512i h = _mm512_srl_epi32(_mm512_mullo_epi32(_mm512_and_si512(v, mask), mul), shift);
+            __m512i product = _mm512_mullo_epi32(_mm512_and_si512(v, mask), mul), h = _mm512_srl_epi32(product, shift);
             __m512i w = _mm512_i32gather_epi32(_mm512_srli_epi32(h, 5), f->bits, 4);
-            __mmask16 hit = _mm512_test_epi32_mask(w, _mm512_rolv_epi32(one, h));
+            /* a bit is left over where the entry lacks one of the two: (first | second) & ~w */
+            __m512i missing = _mm512_ternarylogic_epi32(_mm512_rolv_epi32(one, h), _mm512_rolv_epi32(one, _mm512_srl_epi32(product, shift_second)),
+                                                        w, 0x54);
+            __mmask16 hit = _mm512_testn_epi32_mask(missing, missing);
             _mm512_storeu_si512(out + n, _mm512_maskz_compress_epi32(hit, pos));
             n += __builtin_popcount(hit);
             v = _mm512_srl_epi32(v, between);
