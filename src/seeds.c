@@ -84,7 +84,7 @@ Cut seeds_cut(const Query *q, int64_t k, Shape s, const SeedCosts *c, double *co
         }
         if (!(listed < 1e6 && words < INFINITY && listed * c->per_word < *cost)) continue;
         double time = listed * c->per_word + found * ((words - sure) * check + sure * 8);
-        if (time < *cost) *cost = time, best = (Cut){(int)parts, listed};
+        if (time < *cost) *cost = time, best = (Cut){(int)parts, listed, words / pow4(letters)};
     }
     return best;
 }

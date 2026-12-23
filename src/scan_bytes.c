@@ -14,7 +14,7 @@
 enum {
     CHUNK = 1 << 19, /* bytes per task */
     BLOCK = 1 << 13, /* bytes looked at for one query after the other, so that they stay in the first cache */
-    BUCKET_BITS = 10,
+    MIN_BUCKET_BITS = 10, MAX_BUCKET_BITS = 15,
     MOST_WORDS = 2200, /* more fill the 8 groups of the byte filter so that it lets nearly everything pass */
     MOST_WORDS_NIBBLES = 20000,
 };
@@ -24,7 +24,7 @@ static const Shape shape = {12, 4, true};
  * about 8 places where the filter was wrong; for the nibble filter these are
  * counted on their own. READING is for the first query only. */
 static const double PER_WORD = 100, PER_CANDIDATE = 120, PER_POSITION = .1, READING = .18, FIXED = 40000;
-static const double PER_CANDIDATE_NIBBLES[4] = {100, 100, 70, 55}, READING_NIBBLES = .1;
+static const double PER_CANDIDATE_NIBBLES[4] = {100, 100, 70, 55}, READING_NIBBLES = .1, PER_LOOK_UP = 10;
 
 /* One query, or a few: the filter, and the seeds sorted by the hash of their first letters. */
 typedef struct {
@@ -35,6 +35,7 @@ typedef struct {
     Seed *seed;
     uint32_t *first;
     uint32_t mask; /* the letters that all seeds have */
+    int shift;     /* 32 - log2(number of buckets) */
     uint8_t begin[1 << 13]; /* a bit for the first 8 letters of every seed */
 } Pass;
 
@@ -47,17 +48,20 @@ typedef struct {
     Checker *check; /* one per thread */
 } Scan;
 
-static uint32_t bucket(const Pass *p, uint32_t word) { return (word & p->mask) * 0x9e3779b1u >> (32 - BUCKET_BITS); }
+static uint32_t bucket(const Pass *p, uint32_t word) { return (word & p->mask) * 0x9e3779b1u >> p->shift; }
 
 static double make_pass(Pass *p, const Seed *s, int64_t n, const Query *q, bool nibbles) {
     int least = SEED_MAX_LETTERS;
     for (int64_t i = 0; i < n; i++) least = s[i].letters < least ? s[i].letters : least;
     p->mask = (1u << 2 * least) - 1;
-    p->first = xcalloc((1 << BUCKET_BITS) + 2, sizeof *p->first);
+    int bits = MIN_BUCKET_BITS;
+    while (bits < MAX_BUCKET_BITS && 1 << bits < n * 2) bits++;
+    p->shift = 32 - bits;
+    p->first = xcalloc(((size_t)1 << bits) + 2, sizeof *p->first);
     p->seed = xmalloc((size_t)n * sizeof *p->seed);
     uint32_t *next = p->first + 2; /* counting sort, as in scan_seeds.c */
     for (int64_t i = 0; i < n; i++) next[bucket(p, s[i].word)]++;
-    for (int b = 1; b < 1 << BUCKET_BITS; b++) next[b] += next[b - 1];
+    for (int b = 1; b < 1 << bits; b++) next[b] += next[b - 1];
     next = p->first + 1;
     for (int64_t i = 0; i < n; i++) p->seed[next[bucket(p, s[i].word)]++] = s[i];
     memset(p->begin, 0, sizeof p->begin);
@@ -125,7 +129,8 @@ double scan_bytes_time(const Genome *g, const Query *q, int64_t n, int64_t k) {
 /* Several queries whose parts are all exact share a pass of the nibble filter
  * as long as they have few words together: those say more than words with errors. */
 typedef struct {
-    double words; /* in the pass so far */
+    double words, chance; /* in the pass so far */
+    int parts;
     bool exact;
 } Share;
 enum { MOST_SHARED = 256 };
@@ -133,16 +138,20 @@ enum { MOST_SHARED = 256 };
 /* Whether the next query joins the pass; else a new one begins with it. */
 static bool joins(Share *s, Cut cut, int64_t k) {
     bool exact = cut.parts == k + 1, yes = exact && s->exact && s->words + cut.words <= MOST_SHARED;
-    *s = (Share){yes ? s->words + cut.words : cut.words, exact};
+    *s = yes ? (Share){s->words + cut.words, s->chance + cut.chance, s->parts + cut.parts, true}
+             : (Share){cut.words, cut.chance, cut.parts, exact};
     return yes;
 }
 
-/* Nanoseconds per position for looking at a pass. */
+/* Nanoseconds per position for looking at a pass. After the filter and the
+ * second look about 8 times as many places are left as have a word. */
 static double look_time(Share s) {
     NibbleCosts c = nibble_filter_costs(cpu_level());
     double best = INFINITY;
-    for (int rounds = 1; rounds <= NIBBLE_MOST_ROUNDS; rounds *= 2)
-        best = fmin(best, c.fixed + rounds * c.round + nibble_filter_guess(s.words, s.exact, rounds) * c.passed);
+    for (int rounds = 1; rounds <= NIBBLE_MOST_ROUNDS; rounds *= 2) {
+        double passes = nibble_filter_guess(s.words, s.chance, s.parts, s.exact, rounds);
+        best = fmin(best, c.fixed + rounds * c.round + passes * c.passed + fmin(passes, 8 * s.chance) * PER_LOOK_UP);
+    }
     return best;
 }
 

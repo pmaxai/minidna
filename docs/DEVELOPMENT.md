@@ -22,6 +22,7 @@ python3 tests/bench.py              # benchmarks (--quick, --only NAME, --no-riv
 
 - `MINIDNA_TRACE=1 ./minidna search …` prints the time of every step and what the cost model expected.
 - `tools/words.sh "-k 3 --forward-only -f p.fa" g.mdna 11,1 11,2 10,4` measures the seed scan for given word lengths and steps. The numbers at the top of `scan_seeds.c` come from it.
+- `tools/sweep.py ./minidna g.mdna g.fa` times every scan method for 32 kinds of pattern and says where `auto` picked a slow one. Run it after changing a method or a number of the cost model.
 - `perf` is missing on the usual machine, and valgrind does not know AVX-512. `gcc -pg` works: compile `src/*.c` with `-O2 -march=native -pg` and run `gprof`.
 - In the native build even `MINIDNA_CPU=plain` contains AVX-512, because the compiler uses it everywhere. For honest numbers use `./build.sh portable`.
 - The machine is noisy: compare old and new alternately, several times, and take the best or middle values. Never run the fuzzer at the same time.

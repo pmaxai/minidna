@@ -18,6 +18,8 @@
 | check | second cache line of a place fetched ahead, too | default | 3100m/guide-23-k3 index 57 -> 44 ms per pattern, synth100m 1.29 -> 1.19 | see git log |
 | check | queries longer than 64 letters: compare a section of 64 around the seed, 8 at a time, instead of all in verify.c (up to 20 errors) | default | 100m letters with index: 5 of 100 letters 10 errors 58 -> 14 ms, 30 of them 316 -> 39, 3 of 200 letters 20 errors 113 -> 15; scan 48 -> 36, 51 -> 44, 36 -> 29 | see git log |
 | index | giving up early when the scan is faster, no scan next to the index without need | default | ecoli, 200 guides with an index file 19.8 -> 15 ms | see git log |
+| scan | cost model for `nibbles`: words, their chance and the number of parts; more buckets for many words | default | `tools/sweep.py`: `auto` within 15% of the best method in 62 of 64 cases (32 kinds of pattern, AVX-512 and AVX2) | see git log |
+| verify | start of a hit: a short loop for patterns up to 64 letters | default | 2 million hits of 23 letters 767 -> 555 ms | see git log |
 | check | waiting places as a ring, so that loading goes on while comparing | dropped | within the noise (3100m/guide-23-k3 443 -> 442 ms for 10 patterns) | not committed |
 | check | separate loop when all 16 candidates are of one query | kept | within the noise (index 0.87 -> 0.80 ms on ecoli/guide) | see git log |
 

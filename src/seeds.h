@@ -39,7 +39,8 @@ typedef struct {
 /* How to cut one query. parts = 0: seeds don't help this query. */
 typedef struct {
     int parts;
-    double words; /* how many words that makes, about */
+    double words;  /* how many words that makes, about */
+    double chance; /* that one of them stands at a random position, about */
 } Cut;
 
 /* What the steps cost, in nanoseconds. */

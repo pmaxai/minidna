@@ -86,12 +86,15 @@ double nibble_filter_make(NibbleFilter *f, const Seed *s, int64_t n, int cpu_lev
     return passes;
 }
 
-double nibble_filter_guess(double words, bool exact, int rounds) {
+double nibble_filter_guess(double words, double chance, int parts, bool exact, int rounds) {
     if (exact) { /* sharing out well makes the groups about 0.7 times as varied as by chance */
         double groups = 8 * rounds, values = 1 - pow(15 / 16., fmax(1, .7 * words / groups)), all = groups * pow(values, NIBBLES);
         return all < 1 ? all : 1;
     }
-    double p = words / 60000 * (rounds >= 8 ? 1 : rounds >= 4 ? 3.5 : rounds >= 2 ? 12 : 30);
+    /* found by comparing with the real shares for 25 kinds of query, mostly right within a factor of 2 */
+    double mixed = 3.6e-6 * words * sqrt(words * chance) * (parts > 2 ? 1.2 * parts : 1);
+    double p = chance + mixed + fmin(words, 3000) / 120000;
+    p *= rounds >= 8 ? 1 : rounds >= 4 ? 3.3 : rounds >= 2 ? 10 : 30;
     return p < 1 ? p : 1;
 }
 

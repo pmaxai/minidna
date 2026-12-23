@@ -120,7 +120,26 @@ void query_costs(const Query *q, const uint8_t *text, int64_t n, int64_t k, int3
     if (c.b != few) xfree(c.b);
 }
 
+/* The same for up to 64 letters. */
+static int64_t short_length(const Query *q, const uint8_t *text, int64_t n, int64_t cost) {
+    uint64_t pv = ~0ull, mv = 0;
+    int top = (int)q->m - 1;
+    int64_t now = q->m, len = 0;
+    while (len < n && now != cost) {
+        uint64_t e = q->back[text[n - 1 - len]], xv = e | mv;
+        uint64_t xh = (((e & pv) + pv) ^ pv) | e;
+        uint64_t ph = mv | ~(xh | pv), mh = pv & xh;
+        now += (int64_t)(ph >> top & 1) - (int64_t)(mh >> top & 1);
+        ph = ph << 1 | 1; /* the row above counts up */
+        pv = mh << 1 | ~(xv | ph);
+        mv = ph & xv;
+        len++;
+    }
+    return len;
+}
+
 int64_t query_length(const Query *q, const uint8_t *text, int64_t n, int64_t cost) {
+    if (q->words == 1) return short_length(q, text, n, cost);
     Block few[FEW];
     int64_t few_low[FEW], len = 0;
     Column c = new_column(q, cost, few, few_low);

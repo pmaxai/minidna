@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Does the cost model pick the fastest scan method? Times each one and `auto`
+(both strands, best of 5) for many kinds of pattern, and marks where `auto` is
+more than 15% behind the best.
+  tools/sweep.py BINARY GENOME.mdna GENOME.fa [avx2,sse,...]
+For anything but the best instructions, use a binary of `./build.sh portable`."""
+import os, subprocess, sys, tempfile, time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+binary, genome, fasta = sys.argv[1:4]
+levels = sys.argv[4].split(",") if len(sys.argv) > 4 else ["best"]
+METHODS = ("seeds", "nibbles", "lanes")
+# letters, errors, patterns
+CASES = [(10, 1, 1), (12, 2, 1), (12, 1, 1), (12, 0, 1), (8, 0, 1), (14, 2, 1), (16, 2, 1), (16, 3, 1), (18, 1, 3), (20, 3, 1), (20, 4, 1),
+         (20, 2, 3), (23, 3, 1), (23, 3, 3), (23, 3, 5), (23, 3, 10), (23, 4, 1), (24, 5, 1), (28, 2, 5), (32, 4, 1), (36, 4, 3),
+         (50, 5, 1), (50, 5, 5), (64, 8, 1), (80, 8, 3), (100, 4, 5), (100, 10, 1), (100, 10, 3), (150, 15, 1), (200, 20, 1),
+         (500, 20, 1), (1000, 40, 1)]
+
+
+def measure(method, k, level, patterns):
+    env = dict(os.environ, MINIDNA_SCAN=method, MINIDNA_CPU=level, MINIDNA_INDEX="none")
+    best = 1e9
+    for _ in range(5):
+        start = time.perf_counter()
+        subprocess.run([binary, "search", "--count", "--all", "-k", str(k), "-f", patterns, genome], stdout=subprocess.DEVNULL, env=env, check=True)
+        best = min(best, (time.perf_counter() - start) * 1e3)
+    return best
+
+
+with tempfile.TemporaryDirectory(prefix="minidna-sweep-") as d:
+    subprocess.run([os.environ.get("CC", "gcc"), "-O2", "-o", d + "/gen", ROOT + "/tests/gen.c"], check=True)
+    wrong = 0
+    for m, k, n in CASES:
+        with open(d + "/p.fa", "w") as o:
+            subprocess.run([d + "/gen", "patterns", "5", str(n), str(m), "1", fasta], stdout=o, check=True)
+        for level in levels:
+            ms = {x: measure(x, k, level, d + "/p.fa") for x in METHODS + ("auto",)}
+            least = min(ms[x] for x in METHODS)
+            slow = ms["auto"] > least * 1.15 + .4
+            wrong += slow
+            print(f"{m:5} letters {k:3} errors {n:3} patterns  {level:6}" + "".join(f"{x:>9} {t:7.1f}" for x, t in ms.items()) +
+                  (f"   <-- {ms['auto'] / least:.2f}" if slow else ""), flush=True)
+    print(f"auto was behind in {wrong} of {len(CASES) * len(levels)} cases")

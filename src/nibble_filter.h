@@ -31,9 +31,10 @@ NibbleCosts nibble_filter_costs(int cpu_level);
  * share of positions that pass by chance. */
 double nibble_filter_make(NibbleFilter *f, const Seed *s, int64_t n, int cpu_level);
 
-/* About that share, before the words are known. `exact`: they come from parts
- * without errors, so they have nothing in common. */
-double nibble_filter_guess(double words, bool exact, int rounds);
+/* About that share, before the words are known. `chance`: that one of them
+ * really stands somewhere. `exact`: they come from parts without errors, so
+ * they have nothing in common. `parts`: in how many the query is cut. */
+double nibble_filter_guess(double words, double chance, int parts, bool exact, int rounds);
 
 /* Looks at `count` bytes from `packed` on (a multiple of 64; 66 more must be
  * readable) and writes the numbers of those where a word may begin; `out`
