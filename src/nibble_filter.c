@@ -1,79 +1,17 @@
 /* See nibble_filter.h. */
 #include "nibble_filter.h"
+#include "found.h"
 #include "util.h"
 #include <math.h>
 #include <string.h>
 
-enum { NIBBLES = 6, MOST_GROUPS = 8 * NIBBLE_MOST_ROUNDS };
+enum { NIBBLES = 6 };
 
-/* --- sharing out ---------------------------------------------------------- */
-/* Which values each nibble may have in a set of words. */
-typedef struct {
-    uint16_t has[NIBBLES];
-} Values;
-
-static Values values_of(const Seed *s) {
-    Values v;
-    for (int i = 0; i < NIBBLES; i++) {
-        int known = s->letters - 2 * i; /* letters of the word in this nibble */
-        if (known >= 2) v.has[i] = (uint16_t)(1u << (s->word >> 4 * i & 15));
-        else v.has[i] = known == 1 ? (uint16_t)(0x1111u << (s->word >> 4 * i & 3)) : 0xffff;
-    }
-    return v;
-}
-
-/* The share of random positions that fit to one value for every nibble. */
-static double share(const Values *a, const Values *b) {
-    int n = 1;
-    for (int i = 0; i < NIBBLES; i++) n *= __builtin_popcount((unsigned)a->has[i] | b->has[i]);
-    return n / 16777216.;
-}
-
-/* Words that differ only in the last nibble pass together without letting
- * anything else pass. They were listed one after the other. */
-static int64_t join_words(Values *v, const Seed *s, int64_t n) {
-    int64_t count = 0;
-    for (int64_t i = 0; i < n; i++) {
-        Values now = values_of(&s[i]);
-        if (count && !memcmp(&v[count - 1], &now, (NIBBLES - 1) * sizeof *now.has)) v[count - 1].has[NIBBLES - 1] |= now.has[NIBBLES - 1];
-        else v[count++] = now;
-    }
-    return count;
-}
-
-/* Each word goes into the group that grows least. */
-static double share_out(const Values *v, int64_t n, Values *group, int groups) {
-    double size[MOST_GROUPS] = {0}, all = 0;
-    memset(group, 0, (size_t)groups * sizeof *group);
-    for (int64_t i = 0; i < n; i++) {
-        int best = 0;
-        double least = 2;
-        for (int g = 0; g < groups && least > 0; g++) {
-            double more = share(&v[i], &group[g]) - size[g];
-            if (more < least) least = more, best = g;
-        }
-        size[best] += least;
-        for (int b = 0; b < NIBBLES; b++) group[best].has[b] |= v[i].has[b];
-    }
-    for (int g = 0; g < groups; g++) all += size[g];
-    return all < 1 ? all : 1;
-}
-
-double nibble_filter_make(NibbleFilter *f, const Seed *s, int64_t n, int cpu_level) {
+double nibble_filter_make(NibbleFilter *f, const Seed *s, int64_t n, int cpu_level, int64_t positions) {
     NibbleCosts costs = nibble_filter_costs(cpu_level);
-    Values *v = xmalloc((size_t)n * sizeof *v), group[MOST_GROUPS], best[MOST_GROUPS];
-    double time = 0, passes = 1;
-    n = join_words(v, s, n);
-    f->rounds = 0;
-    for (int rounds = 1; rounds <= NIBBLE_MOST_ROUNDS; rounds *= 2) {
-        if (f->rounds && rounds * costs.round > time) break;
-        double p = share_out(v, n, group, 8 * rounds), t = rounds * costs.round + p * costs.passed;
-        if (f->rounds && t >= time) continue;
-        time = t, passes = p;
-        f->rounds = rounds;
-        memcpy(best, group, sizeof *group * 8 * (size_t)rounds);
-    }
-    xfree(v);
+    Values best[MOST_GROUPS];
+    double passes;
+    f->rounds = words_share_out(best, s, n, (Fields){NIBBLES, 2}, (LookCosts){(double)positions, costs.round, costs.passed}, &passes);
     memset(f->half, 0, sizeof f->half);
     for (int g = 0; g < 8 * f->rounds; g++)
         for (int b = 0; b < NIBBLES; b++)
@@ -101,7 +39,7 @@ double nibble_filter_guess(double words, double chance, int parts, bool exact, i
 /* --- looking -------------------------------------------------------------- */
 NibbleCosts nibble_filter_costs(int cpu_level) {
     /* plain C looks at all rounds at once */
-    static const NibbleCosts costs[4] = {{.85, .001, 3}, {.02, .08, 3}, {0, .042, 3}, {0, .032, 3}};
+    static const NibbleCosts costs[CPU_LEVELS] = {{.85, .001, 3}, {.02, .08, 3}, {0, .042, 3}, {0, .032, 3}, {0, .032, 3}};
     return costs[cpu_level];
 }
 
@@ -117,16 +55,6 @@ static int64_t filter_plain(const NibbleFilter *f, const uint8_t *packed, int64_
 #if defined(__x86_64__)
 #include <immintrin.h>
 
-/* Writes the numbers of the bits set in `hit`. Nearly always there are few, so
- * the first ones are written without looking how many there are: guessing that
- * wrongly would cost more than all the rest. */
-#define WRITE_FOUND(few, count_trailing_zeros)                                                                         \
-    int found_now = _mm_popcnt_u64(hit);                                                                               \
-    for (int j = 0; j < few; j++, hit &= hit - 1) out[n + j] = (uint16_t)(i + (int64_t)count_trailing_zeros(hit));     \
-    if (__builtin_expect(found_now > few, 0))                                                                          \
-        for (int j = few; hit; j++, hit &= hit - 1) out[n + j] = (uint16_t)(i + (int64_t)count_trailing_zeros(hit));   \
-    n += found_now
-
 __attribute__((target("ssse3,popcnt"))) static int64_t filter_sse(const NibbleFilter *f, const uint8_t *packed, int64_t count,
                                                                   uint16_t *out) {
     const __m128i low = _mm_set1_epi8(15);
@@ -137,6 +65,7 @@ __attribute__((target("ssse3,popcnt"))) static int64_t filter_sse(const NibbleFi
     __m128i x##b = _mm_and_si128(_mm_srli_epi16(x##a, 4), low);                                                        \
     x##a = _mm_and_si128(x##a, low)
     for (int64_t i = 0; i < count; i += 16) {
+        fetch_ahead(packed + i, 16);
         NIBBLE_PAIR(0, 1, 0);
         NIBBLE_PAIR(2, 3, 1);
         NIBBLE_PAIR(4, 5, 2);
@@ -166,6 +95,7 @@ __attribute__((target("avx2,bmi,popcnt"))) static int64_t filter_avx2(const Nibb
     __m256i x##b = _mm256_and_si256(_mm256_srli_epi16(x##a, 4), low);                                                  \
     x##a = _mm256_and_si256(x##a, low)
     for (int64_t i = 0; i < count; i += 32) {
+        fetch_ahead(packed + i, 32);
         NIBBLE_PAIR(0, 1, 0);
         NIBBLE_PAIR(2, 3, 1);
         NIBBLE_PAIR(4, 5, 2);
@@ -194,6 +124,7 @@ __attribute__((target("avx512f,avx512bw,bmi,popcnt"))) static int64_t filter_avx
     __m512i x##a = _mm512_loadu_si512(packed + i + at), x##b = _mm512_and_si512(_mm512_srli_epi16(x##a, 4), low);      \
     x##a = _mm512_and_si512(x##a, low)
     for (int64_t i = 0; i < count; i += 64) {
+        fetch_ahead(packed + i, 64);
         NIBBLE_PAIR(0, 1, 0);
         NIBBLE_PAIR(2, 3, 1);
         NIBBLE_PAIR(4, 5, 2);

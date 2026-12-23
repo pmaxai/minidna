@@ -45,7 +45,7 @@ typedef struct {
     bool doubt;    /* the places come from an index: is the word really there? */
     bool wrong;    /* it was not */
     int waiting;
-    Candidate wait[CHECK_BUFFER];
+    Candidate wait[CHECK_BUFFER + 1]; /* one more for writing before looking */
 } Checker;
 
 void checker_init(Checker *c, const Genome *g, const Query *q, int64_t n, int64_t k);

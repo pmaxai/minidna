@@ -45,6 +45,13 @@ _Noreturn void stop_guarded(void);
 /* Makes room for `need` items in an array that has `*cap`; at least doubles. */
 void *grow(void *p, int64_t *cap, int64_t need, size_t item);
 
+/* Fetches what a scan needs soon: the processor does that on its own, but
+ * only up to the end of a page of 4 KB, which halves the speed. */
+static inline void fetch_ahead(const void *p, int64_t bytes) {
+    enum { AHEAD = 2048, LINE = 64 };
+    for (int64_t i = 0; i < bytes; i += LINE) __builtin_prefetch((const char *)p + AHEAD + i);
+}
+
 static inline int64_t min64(int64_t a, int64_t b) { return a < b ? a : b; }
 static inline int64_t max64(int64_t a, int64_t b) { return a > b ? a : b; }
 
@@ -53,8 +60,10 @@ static inline int64_t max64(int64_t a, int64_t b) { return a > b ? a : b; }
 typedef void (*TaskFn)(void *ctx, int64_t task, int worker);
 void run_tasks(int threads, int64_t tasks, TaskFn fn, void *ctx);
 
-/* 0: plain C, 1: SSSE3, 2: AVX2, 3: AVX-512 (F, BW, DQ, VL). MINIDNA_CPU=plain|sse|avx2
+/* 0: plain C, 1: SSSE3, 2: AVX2, 3: AVX-512 (F, BW, DQ, VL), 4: also VBMI and
+ * VBMI2 (shuffles of single bytes across 64). MINIDNA_CPU=plain|sse|avx2|avx512
  * lowers it, for tests and comparisons. */
+enum { CPU_LEVELS = 5 };
 int cpu_level(void);
 
 /* The value of one of the MINIDNA_... variables, NULL if it is not set. The

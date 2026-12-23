@@ -4,18 +4,17 @@
  * shuffle can look up 32 or 64 at a time.
  *
  * Half a byte says little when words differ in many ways, so the words are
- * shared out among up to 64 groups, looked at in up to 8 rounds of 8. More
+ * shared out among up to 64 groups (word_groups.h), looked at in up to 8
+ * rounds of 8. More
  * rounds take longer but let fewer places pass that are none. (The idea is
  * that of "Teddy" in Hyperscan, Wang et al., NSDI 2019, with more rounds.) */
 #ifndef NIBBLE_FILTER_H
 #define NIBBLE_FILTER_H
-#include "seeds.h"
-
-enum { NIBBLE_MOST_ROUNDS = 8 };
+#include "word_groups.h"
 
 typedef struct {
     int rounds;
-    uint8_t half[NIBBLE_MOST_ROUNDS][6][16]; /* per round, nibble of a word and value: the groups that have it there */
+    uint8_t half[MOST_ROUNDS][6][16]; /* per round, nibble of a word and value: the groups that have it there */
     uint64_t whole[3][256];                  /* the same for whole bytes and all rounds, for plain C */
 } NibbleFilter;
 
@@ -27,9 +26,10 @@ typedef struct {
 } NibbleCosts;
 NibbleCosts nibble_filter_costs(int cpu_level);
 
-/* For the words s[0..n); picks the best number of rounds. Returns the expected
+/* For the words s[0..n); picks the best number of rounds for
+ * looking at so many positions. Returns the expected
  * share of positions that pass by chance. */
-double nibble_filter_make(NibbleFilter *f, const Seed *s, int64_t n, int cpu_level);
+double nibble_filter_make(NibbleFilter *f, const Seed *s, int64_t n, int cpu_level, int64_t positions);
 
 /* About that share, before the words are known. `chance`: that one of them
  * really stands somewhere. `exact`: they come from parts without errors, so

@@ -66,8 +66,12 @@ enum { SECTION = 64, SECTION_MOST_ERRORS = 20 };
 double seeds_check_time(const Query *q, int64_t k);
 
 /* The best cut for words of this shape. *cost gets the expected time for this
- * query, without looking at the positions. */
-Cut seeds_cut(const Query *q, int64_t k, Shape s, const SeedCosts *c, double *cost);
+ * query, without looking at the positions. Cuts that take `limit` or longer
+ * are of no interest: if there is no better one, there are no parts and *cost
+ * is infinite. */
+Cut seeds_cut(const Query *q, int64_t k, Shape s, const SeedCosts *c, double limit, double *cost);
+/* Whether two queries have the same cut. */
+static inline bool seeds_alike(const Query *a, const Query *b) { return a->m == b->m && a->plain && b->plain; }
 
 /* Appends the words of a query. */
 void seeds_list(Seeds *out, const Query *q, uint32_t index, int64_t k, Cut cut, Shape s);

@@ -70,8 +70,8 @@ def piece(r, letters):
 
 def other_ways(r):
     """settings that must not change any answer"""
-    env = {"MINIDNA_CPU": r.choice(["plain", "sse", "avx2", "best"]), "MINIDNA_INDEX": r.choice(["words", "none"]),
-           "MINIDNA_SCAN": r.choice(["auto", "seeds", "bytes", "nibbles", "lanes", "myers64"])}
+    env = {"MINIDNA_CPU": r.choice(["plain", "sse", "avx2", "avx512", "best"]), "MINIDNA_INDEX": r.choice(["words", "none"]),
+           "MINIDNA_SCAN": r.choice(["auto", "seeds", "triples", "nibbles", "lanes", "myers64"])}
     if r.random() < .5: env["MINIDNA_WORDS"] = f"{r.randint(6, 13)},{r.choice([1, 2, 4, 8, 12, 20])}"
     return env
 
