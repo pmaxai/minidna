@@ -4,6 +4,7 @@
  * Windows are cut into *slices* of limited length within one record. Slices
  * are worked on in rounds, several threads at once, and handed on in order
  * after each round; so memory stays limited however many hits there are. */
+#include "costs.h"
 #include "search.h"
 #include "starts.h"
 #include "util.h"
@@ -50,41 +51,81 @@ typedef struct {
     Workspace *ws;
 } Round;
 
-/* Adds the ends right behind the letters [j, j + n) of the workspace. */
-static void add_found(Workspace *w, const Round *r, const Query *q, int64_t from, int64_t j, int64_t n) {
+/* Adds the ends right behind the letters [j, j + n) of the task, whose first letter is `from` in the genome. */
+static void add_found(Workspace *w, const Round *r, const CostTask *t, int64_t from, int64_t j, int64_t n) {
     w->f = grow(w->f, &w->cap, w->count + n, sizeof *w->f);
     Found *f = w->f + w->count;
-    for (int64_t i = 0; i < n; i++) f[i] = (Found){from + j + i + 1, 0, w->cost[j + i]};
-    if (!r->o->no_starts) starts_find(&w->starts, q, w->code, j, n, w->cost + j, &f->len, sizeof *f / sizeof f->len);
+    for (int64_t i = 0; i < n; i++) f[i] = (Found){from + j + i + 1, 0, t->cost[j + i]};
+    if (!r->o->no_starts) starts_find(&w->starts, t->q, t->text, j, n, t->cost + j, &f->len, sizeof *f / sizeof f->len);
     w->count += n;
 }
 
-static void do_slice(Round *r, Slice *s, int worker) {
+/* The hits of a slice, whose costs have been computed. */
+static void collect(const Round *r, Slice *s, const CostTask *t, int worker) {
     Workspace *w = &r->ws[worker];
-    const Query *q = &r->q[s->query];
-    int64_t n = s->b - s->from, skip = s->a - s->from, k = r->o->k;
-    w->code = grow(w->code, &w->code_cap, n + STARTS_PAD, 1);
-    w->cost = grow(w->cost, &w->cost_cap, n, sizeof *w->cost);
-    genome_codes(r->g, s->from, n, w->code);
-    query_costs(q, w->code, n, k, w->cost);
+    const int32_t *cost = t->cost;
+    int64_t n = t->any ? t->n : 0, skip = s->a - s->from, k = r->o->k;
     s->worker = worker;
     s->first = w->count;
-    s->open_left = n > skip && w->cost[skip] <= k;
-    s->open_right = n > skip && w->cost[n - 1] <= k;
+    s->open_left = n > skip && cost[skip] <= k;
+    s->open_right = n > skip && cost[n - 1] <= k;
     for (int64_t j = skip; j < n; j++) {
-        if (w->cost[j] > k) continue;
+        if (cost[j] > k) continue;
         int64_t first = j, best = j;
-        for (; j < n && w->cost[j] <= k; j++)
-            if (w->cost[j] < w->cost[best]) best = j;
-        if (r->o->all) add_found(w, r, q, s->from, first, j - first);
-        else add_found(w, r, q, s->from, best, 1);
+        for (; j < n && cost[j] <= k; j++)
+            if (cost[j] < cost[best]) best = j;
+        if (r->o->all) add_found(w, r, t, s->from, first, j - first);
+        else add_found(w, r, t, s->from, best, 1);
     }
     s->count = w->count - s->first;
 }
 
+static void do_slice(const Round *r, Slice *s, int worker) {
+    Workspace *w = &r->ws[worker];
+    int64_t n = s->b - s->from;
+    CostTask t = {.q = &r->q[s->query], .n = n};
+    if (costs_hopeless(t.q, r->g, s->from, n, r->o->k, w->starts.level)) {
+        collect(r, s, &t, worker);
+        return;
+    }
+    w->code = grow(w->code, &w->code_cap, n + STARTS_PAD, 1);
+    w->cost = grow(w->cost, &w->cost_cap, n, sizeof *w->cost);
+    genome_codes(r->g, s->from, n, w->code);
+    query_costs(t.q, w->code, n, r->o->k, w->cost);
+    t.text = w->code, t.cost = w->cost, t.any = true;
+    collect(r, s, &t, worker);
+}
+
+/* Several small slices, whose costs are computed at once. */
+static void do_slices(const Round *r, Slice *const *s, int n, int worker) {
+    enum { EACH = COSTS_MOST_LETTERS + STARTS_PAD };
+    Workspace *w = &r->ws[worker];
+    w->code = grow(w->code, &w->code_cap, COSTS_LANES * EACH, 1);
+    w->cost = grow(w->cost, &w->cost_cap, COSTS_LANES * EACH, sizeof *w->cost);
+    CostTask t[COSTS_LANES];
+    for (int i = 0; i < n; i++) {
+        t[i] = (CostTask){&r->q[s[i]->query], w->code + i * EACH, s[i]->b - s[i]->from, w->cost + i * EACH, false};
+        genome_codes(r->g, s[i]->from, t[i].n, w->code + i * EACH);
+    }
+    costs_find(t, n, r->o->k, w->starts.level);
+    for (int i = 0; i < n; i++) collect(r, s[i], &t[i], worker);
+}
+
 static void do_group(void *ctx, int64_t task, int worker) {
-    Round *r = ctx;
-    for (int64_t i = r->group[task]; i < r->group[task + 1]; i++) do_slice(r, &r->slice[i], worker);
+    const Round *r = ctx;
+    Slice *wait[COSTS_LANES];
+    int waiting = 0;
+    for (int64_t i = r->group[task]; i < r->group[task + 1]; i++) {
+        Slice *s = &r->slice[i];
+        const Query *q = &r->q[s->query];
+        if (!costs_together(q, s->b - s->from, r->ws[worker].starts.level)) {
+            do_slice(r, s, worker);
+            continue;
+        }
+        if (waiting == COSTS_LANES || (waiting && r->q[wait[0]->query].words != q->words)) do_slices(r, wait, waiting, worker), waiting = 0;
+        wait[waiting++] = s;
+    }
+    if (waiting) do_slices(r, wait, waiting, worker);
 }
 
 /* --- cutting -------------------------------------------------------------- */
