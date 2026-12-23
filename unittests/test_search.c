@@ -1,0 +1,100 @@
+/* The same hits whatever the size of the pieces, the threads and the method.
+ * tests/run.py compares the default with the reference search; its genomes are
+ * too small to reach the borders between pieces, so they are made small here. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "genome.h"
+#include "pattern.h"
+#include "search.h"
+#include "util.h"
+
+static uint64_t seed = 12345;
+static int64_t below(int64_t n) {
+    seed ^= seed << 13, seed ^= seed >> 7, seed ^= seed << 17;
+    return (int64_t)(seed % (uint64_t)n);
+}
+
+typedef struct {
+    Hit *h;
+    int64_t *pattern, n, cap, cap2;
+} List;
+
+static void collect(void *ctx, int64_t pattern, const Hit *h, int64_t n) {
+    List *l = ctx;
+    l->h = grow(l->h, &l->cap, l->n + n, sizeof *h);
+    l->pattern = grow(l->pattern, &l->cap2, l->n + n, sizeof *l->pattern);
+    memcpy(l->h + l->n, h, (size_t)n * sizeof *h);
+    for (int64_t i = 0; i < n; i++) l->pattern[l->n + i] = pattern;
+    l->n += n;
+}
+
+static bool same(const List *a, const List *b) {
+    if (a->n != b->n) return false;
+    for (int64_t i = 0; i < a->n; i++) {
+        const Hit *x = &a->h[i], *y = &b->h[i];
+        if (a->pattern[i] != b->pattern[i] || x->record != y->record || x->start != y->start || x->end != y->end ||
+            x->cost != y->cost || x->strand != y->strand)
+            return false;
+    }
+    return true;
+}
+
+/* random letters, or repeats of a short unit with a few changes, some N */
+static char *make_fasta(int64_t n, char *text) {
+    char *fa = xmalloc((size_t)n * 2 + 1000), *p = fa;
+    int64_t at = 0;
+    int kind = (int)below(3), unit = (int)below(12) + 1;
+    for (int64_t i = 0; i < n; i++) {
+        text[i] = kind && i >= unit && below(30) ? text[i - unit] : "ACGT"[below(4)];
+        if (kind == 2 && !below(200)) kind = 0;
+        if (!below(300)) text[i] = 'N';
+    }
+    for (int rec = 0; at < n; rec++) {
+        p += sprintf(p, ">r%d\n", rec);
+        int64_t len = rec == 4 ? n - at : below(n - at + 1);
+        memcpy(p, text + at, (size_t)len);
+        p += len, at += len;
+        *p++ = '\n';
+    }
+    *p = 0;
+    return fa;
+}
+
+int main(void) {
+    int bad = 0;
+    for (int round = 0; round < 300 && !bad; round++) {
+        int64_t n = 200 + below(3000);
+        char *text = xcalloc((size_t)n + 200, 1), *fa = make_fasta(n, text);
+        Genome g = {0};
+        if (!fasta_parse(&g, fa, (int64_t)strlen(fa), "test")) return 1;
+        Patterns ps = {0};
+        int64_t m = below(4) ? 4 + below(60) : 65 + below(120);
+        for (int i = 0; i < 3; i++) {
+            char q[200];
+            int64_t at = below(n - m + 1);
+            for (int64_t j = 0; j < m; j++) q[j] = text[at + j] == 'N' || !below(15) ? "ACGT"[below(4)] : text[at + j];
+            if (!patterns_add(&ps, "q", q, m, false)) return 1;
+        }
+        SearchOptions o = {.k = below(5) ? below(min64(m, 6)) : below(m), .all = below(2), .threads = 1};
+        List want = {0};
+        search(&g, &ps, &o, collect, &want);
+        for (int t = 0; t < 4; t++) {
+            List got = {0};
+            SearchOptions p = o;
+            p.piece = 1 + below(t % 2 ? 20 : 400);
+            p.threads = 1 + (int)below(3);
+            search(&g, &ps, &p, collect, &got);
+            if (!same(&want, &got)) {
+                printf("round %d: m %lld k %lld all %d piece %lld: %lld hits, wanted %lld\n", round, (long long)m,
+                       (long long)o.k, o.all, (long long)p.piece, (long long)got.n, (long long)want.n);
+                bad = 1;
+            }
+            free(got.h), free(got.pattern);
+        }
+        free(want.h), free(want.pattern), free(text), free(fa);
+        patterns_free(&ps);
+        genome_close(&g);
+    }
+    return bad;
+}

@@ -1,20 +1,65 @@
-/* Sequences read from FASTA. A Genome owns its records; genome_free frees them. */
+/* A genome in memory: all records one after another, packed with 2 bits per
+ * letter (A C G T = 0 1 2 3; letter i in bits 2*(i%4) of byte i/4). Every
+ * other letter is stored as A and listed in `run`. It comes from a FASTA file
+ * or is mapped straight from a .mdna file.
+ *
+ * A Genome owns everything it points to; genome_close frees it. */
 #ifndef GENOME_H
 #define GENOME_H
 #include <stdbool.h>
 #include <stdint.h>
+
+/* Readable bytes behind the last packed one, so that reading 8 bytes (or one
+ * vector) at any letter is always allowed. */
+#define PACKED_PAD 128
+
 typedef struct {
-    char *id;
-    uint8_t *code; /* per letter: 0-3 for A C G T, 4 for anything else */
-    char *text;    /* the letters, upper case, U as T; only kept for patterns */
-    int64_t len;
+    char *name;
+    int64_t start, len; /* in letters, from the start of the genome */
 } Record;
+
 typedef struct {
+    int64_t start, len;
+    uint8_t letter; /* upper case */
+} Run;
+
+typedef struct {
+    const uint8_t *packed;
+    int64_t letters;
     Record *rec;
-    int64_t count;
+    int64_t records;
+    Run *run; /* sorted, not overlapping */
+    int64_t runs;
+    void *map; /* the mapped .mdna file, else NULL and `packed` is allocated */
+    int64_t map_size;
 } Genome;
-/* On failure prints the reason to stderr and returns false. */
-bool genome_load(Genome *g, const char *path, bool keep_text);
-bool genome_add(Genome *g, const char *id, const char *letters); /* keeps text */
-void genome_free(Genome *g);
+
+/* Opens a FASTA or .mdna file, recognised by its content. On failure prints
+ * the reason and returns false; *g is then empty. */
+bool genome_open(Genome *g, const char *path);
+void genome_close(Genome *g);
+
+/* The record that holds a letter; empty records are never returned. */
+int64_t genome_record_at(const Genome *g, int64_t pos);
+/* Letters [pos, pos+n) as codes 0-3, 4 for anything else. */
+void genome_codes(const Genome *g, int64_t pos, int64_t n, uint8_t *code);
+/* Letters [pos, pos+n) as text. */
+void genome_text(const Genome *g, int64_t pos, int64_t n, char *text);
+
+/* fasta.c: reads FASTA from memory. */
+bool fasta_parse(Genome *g, const char *data, int64_t size, const char *path);
+
+/* mdna.c: the packed file. */
+bool mdna_is(const void *data, int64_t size);
+bool mdna_open(Genome *g, void *map, int64_t size, const char *path); /* takes over the mapping if it succeeds */
+bool mdna_write(const Genome *g, const char *path);
+
+/* A whole file in memory: mapped if possible, else read. */
+typedef struct {
+    void *data;
+    int64_t size;
+    bool mapped;
+} FileData;
+bool file_load(FileData *f, const char *path);
+void file_free(FileData *f);
 #endif

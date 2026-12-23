@@ -2,23 +2,24 @@
 Updated: 2026-12-23 (setup)
 
 ## Session
-Focus: build | since: not started
+Focus: build | since: 2026-12-23
 Proposals: none waiting
-Last run: finished (the repository was set up; no agent has run yet)
+Last run: unfinished: first agent run in progress; see "Current task"
 
 ## Status
-stage1 155/155 | stage2 123/123 | stage3 105/105 | stages 4-9 not started
+stage1 155/155 | stage2 123/123 | stage3 105/105 | stage4 104/104 | stages 5-9 not started
 Benchmarks: see README.md
 
 ## Current task
-Stage 4: `pack`, `info`, `extract`, search on packed files.
+Scan method `seeds`: cut the pattern into parts, list every short word that must appear in the genome near a hit
+(also with 1-2 errors), look all words of all patterns up in one pass, verify what is left with `verify.c`.
 
 ## Done (latest 10, newest first)
+- Stage 4: packed genome in memory for FASTA and `.mdna`; search split into scan (windows) and verify (exact hits).
 - Setup: specification, tests with oracle, benchmark, first scan (Myers, one letter at a time).
 
 ## Next (at most 10)
-- Write `docs/ARCHITECTURE.md`, `docs/USAGE.md`, `docs/DEVELOPMENT.md`.
-- Stage 4, then a speed step on the scan: SIMD over several parts of the text at once.
+- `seeds` scan; SIMD Myers for high error rates; index (stage 5); stages 6-9; docs.
 
 ## Parked (tried 3 times)
 

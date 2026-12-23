@@ -1,0 +1,29 @@
+/* A query is one pattern on one strand, prepared for searching. For the minus
+ * strand it holds the reverse complement, so the text is always read forwards.
+ * The bit masks are those of Myers' algorithm (JACM 1999), in blocks of 64
+ * rows. Query owns its arrays; query_free frees them. */
+#ifndef QUERY_H
+#define QUERY_H
+#include <stdint.h>
+#include "pattern.h"
+
+typedef struct {
+    int64_t pattern; /* number of the pattern */
+    int strand;      /* 0: +, 1: - */
+    int64_t m;       /* letters */
+    uint8_t *set;    /* per letter, see pattern.h */
+    int64_t words;   /* (m + 63) / 64 */
+    uint64_t *eq;    /* eq[code * words + w], code 0-4; bit i: letter i matches */
+    uint64_t *back;  /* the same for the query read backwards */
+} Query;
+
+void query_make(Query *q, const Pattern *p, int64_t number, int strand);
+void query_free(Query *q);
+
+/* cost[j] = the smallest edit distance of the query to a piece of text that
+ * ends right behind text[j] (and starts anywhere in text). Codes 0-4. */
+void query_costs(const Query *q, const uint8_t *text, int64_t n, int32_t *cost);
+/* The shortest piece text[n-len, n) with exactly this distance, which must
+ * exist: returns len. */
+int64_t query_length(const Query *q, const uint8_t *text, int64_t n, int64_t cost);
+#endif
