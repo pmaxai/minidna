@@ -23,6 +23,7 @@
 | scan | seeds: every word marks two bits of one entry of the table (blocked Bloom filter) | default | 100m letters, 200 guides 168 -> 132 ms, 1000 guides 816 -> 646, ecoli/200 guides 16.4 -> 14.0; SSSE3 and plain C about the same as before. Smaller tables (16 or 8 bits per word) and larger ones (64) no better | exp/scan-seeds-two-bits |
 | scan | seeds: buckets and seeds of a whole block fetched ahead | default | 1000 guides 646 -> 554 ms, 200 guides 132 -> 125 | exp/scan-seeds-two-bits |
 | scan | seeds: cost model refitted from 60 measurements (table up to 130,000 words nearly free, then dear) | default | 1000 guides 554 -> 324 ms, 20 patterns of 100 letters with 10 errors 59 -> 29 | exp/scan-seeds-two-bits |
+| shell | an index in memory once the searches have taken as long as building it | default | 100m letters, 200 guides one after the other 4.2 -> 1.5 s; one search then 19 -> 2 ms | see git log |
 | check | waiting places as a ring, so that loading goes on while comparing | dropped | within the noise (3100m/guide-23-k3 443 -> 442 ms for 10 patterns) | not committed |
 | check | separate loop when all 16 candidates are of one query | kept | within the noise (index 0.87 -> 0.80 ms on ecoli/guide) | see git log |
 
@@ -40,7 +41,6 @@ Starting points, not a plan.
 - **check:** begin at the known word instead of at the start of the window (about 15 instead of 27 steps); a filter with popcount before Myers.
 - **library:** one short text still takes 2.4 µs, only about a third of it for comparing letters; a prepared pattern would help where texts come one at a time.
 - **nibbles on ARM:** `vqtbl1q_u8` does the same as the SSSE3 shuffle; not written because it can't be tested here.
-- **shell:** build an index in memory when the genome is FASTA (0.26 s for 100 million letters).
 - **index:** delta-coded positions (about 3 instead of 4 bytes).
 - **both strands:** the minus strand doubles the seeds; canonical words could halve them again.
 

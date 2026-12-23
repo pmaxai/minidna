@@ -88,7 +88,7 @@ CCANNNNACGTG
 
 ## shell
 
-`minidna shell [--threads N] GENOME` loads the genome once and then answers one search per line: the letters and, if wanted, the number of errors. `quit` ends it. On a terminal it also shows the letters it found, with the differences in colour.
+`minidna shell [--threads N] GENOME` loads the genome once and then answers one search per line: the letters and, if wanted, the number of errors. `quit` ends it. On a terminal it also shows the letters it found, with the differences in colour. If the genome has no index, one is built in memory as soon as the searches have taken about as long as that takes (genomes up to 500 million letters; 1.2 bytes per letter); from then on they are faster.
 
 ```
 $ printf 'ACGTACC 1\nACXT\nquit\n' | minidna shell demo.mdna

@@ -3,5 +3,5 @@
 #define SHELL_H
 #include "genome.h"
 
-bool shell(const Genome *g, int threads);
+bool shell(Genome *g, int threads);
 #endif

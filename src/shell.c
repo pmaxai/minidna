@@ -29,6 +29,7 @@ typedef struct {
     int threads;
     bool terminal, ok;
     int64_t number;
+    double ms; /* how long the search took */
 } Question;
 
 /* One search; q->ok is false after a mistake in the line. */
@@ -48,15 +49,39 @@ static void answer(void *ctx) {
         Printer p = {.g = q->g, .patterns = &ps, .colour = q->terminal};
         double start = now_ms();
         q->ok = search(q->g, &ps, &o, print_hits, &p);
+        q->ms = now_ms() - start;
         char line[64];
-        snprintf(line, sizeof line, "# %lld hit%s, %.2f ms\n", (long long)p.hits, p.hits == 1 ? "" : "s", now_ms() - start);
+        snprintf(line, sizeof line, "# %lld hit%s, %.2f ms\n", (long long)p.hits, p.hits == 1 ? "" : "s", q->ms);
         if (q->ok) out_str(line);
         printer_free(&p);
     }
     patterns_free(&ps);
 }
 
-bool shell(const Genome *g, int threads) {
+/* --- an index in memory --------------------------------------------------- */
+/* When the searches without an index have taken as long as building one, it is
+ * built. So a long session gets fast by itself, and a short one never takes
+ * more than twice as long as it had to. */
+enum { MOST_LETTERS = 500000000 }; /* about 2 seconds and 700 MB */
+static const double BUILD = 6e-6;  /* ms per letter on one thread */
+
+typedef struct {
+    Genome *g;
+    int threads;
+} Building;
+
+static void build(void *ctx) {
+    Building *b = ctx;
+    index_build(b->g, b->threads);
+}
+
+static bool index_wanted(const Genome *g) {
+    const char *method = setting("MINIDNA_INDEX");
+    return !g->index.step && g->letters <= MOST_LETTERS && (!method || strcmp(method, "none"));
+}
+
+bool shell(Genome *g, int threads) {
+    double spent = 0;
     bool terminal = isatty(STDIN_FILENO) && isatty(STDOUT_FILENO), ok = true;
     char *line = NULL, *word[3] = {NULL};
     size_t cap = 0;
@@ -70,9 +95,15 @@ bool shell(const Genome *g, int threads) {
         if (!n) continue;
         if (n == 1 && !strcmp(word[0], "quit")) break;
         char error[512] = "a line holds a pattern and the number of errors, nothing else";
-        Question q = {g, word[0], n > 1 ? word[1] : NULL, threads, terminal, false, number};
+        Question q = {g, word[0], n > 1 ? word[1] : NULL, threads, terminal, false, number, 0};
         if (n < 3 && run_guarded(answer, &q, error, sizeof error) == RUN_DONE && q.ok) {
             number++;
+            spent += q.ms;
+            if (spent * threads > BUILD * (double)g->letters && index_wanted(g)) {
+                ok = out_flush();
+                run_guarded(build, &(Building){g, threads}, error, sizeof error); /* without memory for it, it goes on without */
+                spent = 0;
+            }
             continue;
         }
         out_str("# error: ");
