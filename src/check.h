@@ -5,7 +5,7 @@
  * N count as A, so a survivor may still turn out to be none. Longer queries
  * survive when an exact part is there completely; verify.c does the rest.
  *
- * One Checker per thread; checker_free frees everything in it. */
+ * One Checker per thread; checkers_finish frees everything in them. */
 #ifndef CHECK_H
 #define CHECK_H
 #include "search.h"
@@ -15,6 +15,16 @@ typedef struct {
     uint32_t query;
     Window w;
 } Survivor;
+
+typedef struct {
+    Survivor *s;
+    int64_t count, cap;
+} Survivors;
+
+/* A window that touches the last one is joined with it if it is of the same query. */
+void survivors_add(Survivors *s, uint32_t query, int64_t lo, int64_t hi);
+/* Moves the survivors of all threads into the windows of their queries and frees the lists. */
+void survivors_collect(Survivors *s, int threads, Windows *windows);
 
 typedef struct {
     const Seed *seed;
@@ -28,8 +38,7 @@ typedef struct {
     const Query *q;
     int64_t n, k;
     int level; /* cpu_level() */
-    Survivor *s;
-    int64_t count, cap;
+    Survivors found;
     int32_t *last; /* per query: its newest survivor since checker_begin, or -1 */
     int64_t *spent; /* per query: letters compared since checker_begin */
     int64_t from, to; /* the piece of the genome being looked at */
@@ -38,7 +47,6 @@ typedef struct {
 } Checker;
 
 void checker_init(Checker *c, const Genome *g, const Query *q, int64_t n, int64_t k);
-void checker_free(Checker *c);
 
 /* Starts on the letters [from, to). A query with so many candidates there that
  * a plain scan would be faster gets the whole piece as a window. */
@@ -53,6 +61,6 @@ static inline void checker_add(Checker *c, const Seed *seed, int64_t pos) {
     c->wait[c->waiting++] = (Candidate){seed, pos};
 }
 
-/* Moves the survivors of all threads into the windows of their queries. */
-void checkers_collect(const Checker *c, int threads, Windows *windows);
+/* Like survivors_collect, and frees the checkers. */
+void checkers_finish(Checker *c, int threads, Windows *windows);
 #endif

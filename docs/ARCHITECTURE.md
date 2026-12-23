@@ -1,0 +1,49 @@
+# Architecture
+
+A search has two steps:
+
+1. **Find windows.** A method finds pieces of the genome that together contain every hit with its whole match. It may return too much (that costs time) but never too little (that would lose hits).
+2. **Verify.** `verify.c` computes exact costs inside the windows, picks the hits, finds their starts and hands them on in order. Every answer comes from here, so all methods give identical output.
+
+## Modules
+
+| File | What |
+|---|---|
+| `main.c`, `shell.c`, `print.c` | command line, `minidna shell`, output |
+| `genome.c`, `fasta.c`, `mdna.c` | a genome in memory (2 bits per letter); reading FASTA; reading and writing `.mdna` |
+| `pattern.c`, `query.c` | patterns as sets of letters; a pattern on one strand with its bit masks, exact costs and starts (Myers' algorithm, one letter at a time) |
+| `search.c` | picks the methods, runs both steps for batches of 1024 patterns |
+| `seeds.c` | cuts patterns into parts and lists the words that must stand near a hit |
+| `scan_seeds.c`, `word_filter.c` | scan method `seeds`: looks up all words of all patterns in one pass |
+| `scan_myers.c`, `lanes_template.h` | scan method `lanes`: Myers' algorithm on 8 or 16 parts of the genome at once |
+| `index.c`, `find_index.c` | building the index; finding windows with it |
+| `check.c` | compares places where a word was found, 8 or 16 at a time |
+| `verify.c`, `align.c` | step 2; alignments |
+| `util.c` | errors, memory, output, threads, processor (the only global state: output buffer, last error, trace clock) |
+
+## Areas and methods
+
+`MINIDNA_<AREA>=<method>` picks one; the first is the default.
+
+| Area | Methods |
+|---|---|
+| `SCAN` | `seeds` (uses `lanes` for patterns that seeds don't help), `lanes`, `myers64` (everything is a window) |
+| `INDEX` | `words`, `none` (always scan) |
+
+For tests and measurements: `MINIDNA_CPU=plain` or `avx2` limits the instructions used, `MINIDNA_WORDS=LETTERS,STEP` fixes the words of the seed scan, `MINIDNA_TRACE=1` prints the time of every step to stderr.
+
+## Decisions
+
+- **One form of the genome.** FASTA is packed while reading, so the search only knows packed letters. Letters other than ACGT are stored as A plus a list of runs. The fast steps ignore the list: an N taken for an A can only add windows, and `verify.c` looks at the list.
+- **Seeds instead of comparing everything.** If k errors are shared out over parts, one part has few. For 23 letters and 3 errors, one half has at most 1 error; about 150 of the 4 million words of 11 letters are within 1 error of a half, so nearly the whole genome is skipped after one table lookup. If the parts are longer than the words, only every 2nd to 64th position has to be read.
+- **A cost model picks the word length, step and parts** (`choose_shape`), with nanoseconds measured by `tools/words.sh`. Mistakes there cost time, not hits.
+- **All patterns in one pass.** The table holds the words of up to 1024 patterns, so many patterns cost little more than one.
+- **Bad cases stay bounded.** When a pattern has so many candidates in a piece of the genome that comparing everything would be faster, the whole piece becomes a window.
+- **The index is a sorted list of positions** (every 4th) with a table of the first letters. Words that begin alike lie together, so one index serves all shorter words. It knows how many places a pattern leads to, and the scan is used if that is faster.
+- **Slices and rounds in `verify.c`** keep memory limited however many hits there are, and split a long window over several threads.
+
+## The `.mdna` file (version 1)
+
+Little-endian: header with checksum (192 bytes), letters with 2 bits each, 128 zero bytes, list of records and runs of other letters (checksum in the header), then optionally the index: table and positions with 4 bytes per number. `mdna.c` has the details.
+
+Header and list are checked when the file is opened. Letters and index are not, because that would take as long as reading the whole file: damage there can change answers but never leads to a crash. An index that contradicts itself is ignored and the genome is scanned.

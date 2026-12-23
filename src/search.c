@@ -25,7 +25,7 @@ typedef struct {
     FindFn find;
 } Method;
 /* The first one is the default. */
-static const Method scans[] = {{"seeds", scan_seeds}, {"myers64", find_all}, {NULL, NULL}};
+static const Method scans[] = {{"seeds", scan_seeds}, {"lanes", scan_lanes}, {"myers64", find_all}, {NULL, NULL}};
 static const Method indexes[] = {{"words", NULL}, {"none", NULL}, {NULL, NULL}};
 
 /* The method that the environment variable names, else the first one. */

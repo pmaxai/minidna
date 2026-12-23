@@ -20,7 +20,7 @@ enum {
 
 /* Nanoseconds, measured on one processor with tools/words.sh; only their
  * proportions matter. The arrays go by cpu_level(). */
-static const double PER_WORD = 60, PER_SCANNED = 2;
+static const double PER_WORD = 60;
 static const double PER_CANDIDATE[4] = {90, 90, 60, 45};
 static double per_position(int step, double words, int cpu) {
     static const double base[4] = {1.7, 1.7, 1, .62};
@@ -52,8 +52,6 @@ typedef struct {
 } Scan;
 
 /* --- choosing ------------------------------------------------------------- */
-static double scan_time(const Query *q, const Genome *g) { return PER_SCANNED * (double)q->words * (double)g->letters; }
-
 static const int steps[] = {1, 2, 4, 8, 12, 16, 20, 24, 32, 48, 64};
 static int most_letters(int step) { return step == 1 ? 13 : step == 2 ? 14 : 16; } /* see word_filter.h */
 
@@ -73,7 +71,7 @@ static Shape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k,
     Shape best = {0};
     double best_time = 0;
     int64_t sample = min64(n, SAMPLE);
-    for (int64_t i = 0; i < sample; i++) best_time += scan_time(&q[i * n / sample], g);
+    for (int64_t i = 0; i < sample; i++) best_time += scan_lanes_time(g, &q[i * n / sample], k);
     for (size_t s = 0; s < sizeof steps / sizeof *steps; s++) {
         double positions = (double)g->letters / steps[s];
         SeedCosts c = {PER_WORD, PER_CANDIDATE[cpu], positions};
@@ -83,11 +81,12 @@ static Shape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k,
             const Query *before = NULL;
             for (int64_t i = 0; i < sample && time < best_time; i++) {
                 const Query *now = &q[i * n / sample];
+                double other = scan_lanes_time(g, now, k);
                 if (!before || before->m != now->m || !before->plain || !now->plain)
                     cut = seeds_cut(now, k, letters, steps[s], &c, &cost);
                 before = now;
-                if (cost < scan_time(now, g)) time += cost, words += cut.words;
-                else time += scan_time(now, g);
+                if (cost < other) time += cost, words += cut.words;
+                else time += other;
             }
             double share = (double)sample / (double)n; /* one pass serves all queries */
             time += positions * per_position(steps[s], words / share, cpu) * share;
@@ -161,6 +160,23 @@ static void do_chunk(void *ctx, int64_t task, int worker) {
 }
 
 /* --- all together --------------------------------------------------------- */
+/* One pass over the genome for all seeds. */
+static void look_for(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Shape shape, Seeds *seeds,
+                     Windows *windows) {
+    Scan c = {.g = g, .shape = shape, .table = make_table(seeds), .filter = word_filter(cpu_level())};
+    int64_t chunk = o->piece ? o->piece : CHUNK;
+    c.chunk = (chunk / shape.step / 64 + 1) * 64;
+    c.check = xmalloc((size_t)o->threads * sizeof *c.check);
+    for (int i = 0; i < o->threads; i++) checker_init(&c.check[i], g, q, n, o->k);
+    trace("table with %d bits", 32 - c.table.shift);
+    int64_t each = c.chunk * shape.step;
+    run_tasks(o->threads, (g->letters + each - 1) / each, do_chunk, &c);
+    trace("scanned");
+    checkers_finish(c.check, o->threads, windows);
+    free(c.check);
+    free(c.table.bits), free(c.table.first), free(c.table.seed);
+}
+
 void scan_seeds(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows) {
     int cpu = cpu_level();
     double time;
@@ -168,30 +184,20 @@ void scan_seeds(const Genome *g, const Query *q, int64_t n, const SearchOptions 
     bool given = shape_given(&shape);
     Seeds seeds = {0};
     SeedCosts costs = {PER_WORD, PER_CANDIDATE[cpu], (double)g->letters / max64(shape.step, 1)};
-    trace("chose words of %d letters at every %d. position, %.3f ms expected", shape.letters,
-          shape.step, time / 1e6);
+    trace("chose words of %d letters at every %d. position, %.3f ms expected", shape.letters, shape.step, time / 1e6);
+    int64_t rest = 0; /* queries that are faster without seeds */
     for (int64_t i = 0; i < n; i++) {
         double cost = INFINITY;
         Cut cut = {0};
         if (shape.step) cut = seeds_cut(&q[i], o->k, shape.letters, shape.step, &costs, &cost);
-        if (cut.parts && (given || cost < scan_time(&q[i], g))) seeds_list(&seeds, &q[i], (uint32_t)i, o->k, cut, shape.letters, shape.step);
-        else windows_add(&windows[i], 0, g->letters);
+        if (cut.parts && (given || cost < scan_lanes_time(g, &q[i], o->k))) {
+            seeds_list(&seeds, &q[i], (uint32_t)i, o->k, cut, shape.letters, shape.step);
+        } else {
+            scan_lanes(g, &q[i], 1, o, &windows[i]);
+            rest++;
+        }
     }
-    trace("%lld seeds", (long long)seeds.count);
-    if (seeds.count) {
-        Scan c = {.g = g, .shape = shape, .table = make_table(&seeds), .filter = word_filter(cpu)};
-        int64_t chunk = o->piece ? o->piece : CHUNK;
-        c.chunk = (chunk / shape.step / 64 + 1) * 64;
-        c.check = xmalloc((size_t)o->threads * sizeof *c.check);
-        for (int i = 0; i < o->threads; i++) checker_init(&c.check[i], g, q, n, o->k);
-        trace("table with %d bits", 32 - c.table.shift);
-        int64_t each = c.chunk * shape.step;
-        run_tasks(o->threads, (g->letters + each - 1) / each, do_chunk, &c);
-        trace("scanned");
-        checkers_collect(c.check, o->threads, windows);
-        for (int i = 0; i < o->threads; i++) checker_free(&c.check[i]);
-        free(c.check);
-        free(c.table.bits), free(c.table.first), free(c.table.seed);
-    }
+    trace("%lld seeds, %lld queries scanned without", (long long)seeds.count, (long long)rest);
+    if (seeds.count) look_for(g, q, n, o, shape, &seeds, windows);
     free(seeds.s);
 }

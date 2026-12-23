@@ -10,12 +10,6 @@ void checker_init(Checker *c, const Genome *g, const Query *q, int64_t n, int64_
     c->spent = xmalloc((size_t)n * sizeof *c->spent);
 }
 
-void checker_free(Checker *c) {
-    free(c->s);
-    free(c->last);
-    free(c->spent);
-}
-
 void checker_begin(Checker *c, int64_t from, int64_t to) {
     c->from = from;
     c->to = to;
@@ -92,6 +86,18 @@ static const CompareFn compare[4][2] = {{compare16_plain, compare8_plain}, {comp
 #endif
 
 /* --- survivors ------------------------------------------------------------ */
+static void survivors_push(Survivors *s, uint32_t query, Window w) {
+    s->s = grow(s->s, &s->cap, s->count + 1, sizeof *s->s);
+    s->s[s->count++] = (Survivor){query, w};
+}
+
+void survivors_add(Survivors *s, uint32_t query, int64_t lo, int64_t hi) {
+    Survivor *last = s->count ? &s->s[s->count - 1] : NULL;
+    if (last && last->query == query && lo <= last->w.hi && hi >= last->w.lo)
+        last->w = (Window){min64(lo, last->w.lo), max64(hi, last->w.hi)};
+    else survivors_push(s, query, (Window){lo, hi});
+}
+
 static Window place(const Checker *c, const Candidate *x) {
     int64_t start = x->pos - x->seed->at;
     return (Window){max64(start - c->k, 0), min64(start + c->q[x->seed->query].m + c->k, c->g->letters)};
@@ -99,18 +105,17 @@ static Window place(const Checker *c, const Candidate *x) {
 
 static bool known(const Checker *c, uint32_t query, Window w) {
     int32_t i = c->last[query];
-    return i >= 0 && w.lo >= c->s[i].w.lo && w.hi <= c->s[i].w.hi;
+    return i >= 0 && w.lo >= c->found.s[i].w.lo && w.hi <= c->found.s[i].w.hi;
 }
 
 static void survive(Checker *c, uint32_t query, Window w) {
     int32_t i = c->last[query];
-    if (i >= 0 && w.lo <= c->s[i].w.hi && w.hi >= c->s[i].w.lo) {
-        c->s[i].w = (Window){min64(w.lo, c->s[i].w.lo), max64(w.hi, c->s[i].w.hi)};
+    if (i >= 0 && w.lo <= c->found.s[i].w.hi && w.hi >= c->found.s[i].w.lo) {
+        c->found.s[i].w = (Window){min64(w.lo, c->found.s[i].w.lo), max64(w.hi, c->found.s[i].w.hi)};
         return;
     }
-    c->s = grow(c->s, &c->cap, c->count + 1, sizeof *c->s);
-    c->last[query] = (int32_t)c->count;
-    c->s[c->count++] = (Survivor){query, w};
+    c->last[query] = (int32_t)c->found.count;
+    survivors_push(&c->found, query, w);
 }
 
 typedef struct {
@@ -169,16 +174,29 @@ static int by_place(const void *a, const void *b) {
     return (x->w.lo > y->w.lo) - (x->w.lo < y->w.lo);
 }
 
-void checkers_collect(const Checker *c, int threads, Windows *windows) {
+void survivors_collect(Survivors *s, int threads, Windows *windows) {
     int64_t n = 0;
-    for (int i = 0; i < threads; i++) n += c[i].count;
+    for (int i = 0; i < threads; i++) n += s[i].count;
     Survivor *all = xmalloc((size_t)n * sizeof *all);
     n = 0;
     for (int i = 0; i < threads; i++) {
-        if (c[i].count) memcpy(all + n, c[i].s, (size_t)c[i].count * sizeof *all);
-        n += c[i].count;
+        if (s[i].count) memcpy(all + n, s[i].s, (size_t)s[i].count * sizeof *all);
+        n += s[i].count;
+        free(s[i].s);
+        s[i] = (Survivors){0};
     }
     qsort(all, (size_t)n, sizeof *all, by_place);
     for (int64_t i = 0; i < n; i++) windows_add(&windows[all[i].query], all[i].w.lo, all[i].w.hi);
     free(all);
+}
+
+void checkers_finish(Checker *c, int threads, Windows *windows) {
+    Survivors *s = xmalloc((size_t)threads * sizeof *s);
+    for (int i = 0; i < threads; i++) {
+        s[i] = c[i].found;
+        free(c[i].last);
+        free(c[i].spent);
+    }
+    survivors_collect(s, threads, windows);
+    free(s);
 }

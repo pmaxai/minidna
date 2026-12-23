@@ -4,7 +4,11 @@
 #include "search.h"
 
 void scan_seeds(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows);
-/* About how long the scan will take, in nanoseconds on one thread. */
+void scan_lanes(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows);
+/* Its time for one query, in nanoseconds on one thread. */
+double scan_lanes_time(const Genome *g, const Query *q, int64_t k);
+
+/* About how long scan_seeds will take, in nanoseconds on one thread. */
 double scan_seeds_time(const Genome *g, const Query *q, int64_t n, int64_t k);
 
 /* find_index.c: finds the windows of the queries for which the index is faster than a scan

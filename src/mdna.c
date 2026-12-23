@@ -76,7 +76,7 @@ static void put_number(Bytes *b, uint64_t v) {
 }
 
 static Bytes make_list(const Genome *g) {
-    Bytes b = {0};
+    Bytes b = {xmalloc(16), 0, 16}; /* never NULL, even for an empty genome */
     for (int64_t i = 0; i < g->records; i++) {
         int64_t n = (int64_t)strlen(g->rec[i].name);
         put_number(&b, (uint64_t)g->rec[i].len);

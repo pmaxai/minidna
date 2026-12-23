@@ -116,8 +116,10 @@ bool find_with_index(const Genome *g, const Query *q, int64_t n, const SearchOpt
         }
         run_tasks(o->threads, (seeds.count + GROUP - 1) / GROUP, do_group, &l);
         damaged = atomic_load(&l.damaged);
-        if (!damaged) checkers_collect(l.check, o->threads, windows);
-        for (int i = 0; i < o->threads; i++) checker_free(&l.check[i]);
+        Windows *unused = damaged ? xcalloc((size_t)n, sizeof *unused) : NULL;
+        checkers_finish(l.check, o->threads, damaged ? unused : windows);
+        for (int64_t i = 0; damaged && i < n; i++) free(unused[i].w);
+        free(unused);
         free(l.check);
         trace("looked up");
     }

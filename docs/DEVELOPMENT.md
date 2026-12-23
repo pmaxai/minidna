@@ -1,0 +1,31 @@
+# Development
+
+## Build and test
+
+```
+./build.sh                          # ./minidna, for this processor
+./build.sh check                    # ./minidna-check, with address and undefined-behaviour sanitizers
+./build.sh unit                     # unittests/test_*.c
+python3 tests/run.py                # all public tests (--quick, --check, --seed random, --stage N)
+tools/fuzz.sh 600                   # random and damaged input against ./minidna-check for 600 seconds
+tools/setup.sh                      # gets the rivals and the E. coli genome
+python3 tests/bench.py              # benchmarks (--quick, --only NAME, --no-rivals)
+```
+
+- `unittests/test_search.c` compares all scan methods, processors, word shapes and thread counts on small pieces, so that every border between pieces gets tested. A new method goes into its list.
+- `unittests/test_align.c` tests alignments that need the divide-and-conquer path.
+- gcc 13 aligns arrays wrongly for AVX-512 in the checking build (GCC bug 110027). Code with AVX-512 intrinsics therefore builds its constants without arrays on the stack.
+
+## Measure
+
+- `MINIDNA_TRACE=1 ./minidna search …` prints the time of every step and what the cost model expected.
+- `tools/words.sh "-k 3 --forward-only -f p.fa" g.mdna 11,1 11,2 10,4` measures the seed scan for given word lengths and steps. The numbers at the top of `scan_seeds.c` come from it.
+- `perf` is missing on the usual machine, and valgrind does not know AVX-512. `gcc -pg` works: compile `src/*.c` with `-O2 -march=native -pg` and run `gprof`.
+- In the native build even `MINIDNA_CPU=plain` contains AVX-512, because the compiler uses it everywhere. For honest numbers use `./build.sh portable`.
+- The machine is noisy: compare old and new alternately, several times, and take the best or middle values. Never run the fuzzer at the same time.
+
+## Add a method
+
+1. Write a `FindFn` (`search.h`): it gets queries and fills each one's windows. Every hit must lie in one window with its whole match, and windows are sorted and don't touch (`survivors_add` and `survivors_collect` in `check.h` take care of that).
+2. Add it to the list in `search.c` and to `unittests/test_search.c`.
+3. Measure it against the default and record it in `EXPERIMENTS.md`, also when it is dropped.
