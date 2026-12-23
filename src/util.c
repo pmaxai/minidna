@@ -289,6 +289,14 @@ int cpu_level(void) {
     return level;
 }
 
+bool cpu_byte_tables(void) {
+#if defined(__x86_64__)
+    return cpu_level() >= 3 && __builtin_cpu_supports("avx512vbmi") && __builtin_cpu_supports("avx512vbmi2");
+#else
+    return false;
+#endif
+}
+
 double now_ms(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);

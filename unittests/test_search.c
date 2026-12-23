@@ -61,7 +61,7 @@ static char *make_fasta(int64_t n, char *text) {
     return fa;
 }
 
-static const char *const scans[] = {"seeds", "bytes", "nibbles", "auto", "lanes", "myers64"}, *const cpus[] = {"plain", "sse", "avx2", "best"};
+static const char *const scans[] = {"seeds", "triples", "bytes", "nibbles", "auto", "lanes", "myers64"}, *const cpus[] = {"plain", "sse", "avx2", "best"};
 enum { SCANS = sizeof scans / sizeof *scans };
 
 int main(void) {

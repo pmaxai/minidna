@@ -33,9 +33,10 @@ static FindFn fastest(const Genome *g, const Query *q, int64_t n, int64_t k, dou
     }
     FindFn best = scan_seeds;
     *time = scan_seeds_time(g, q, n, k);
-    double bytes = scan_bytes_time(g, q, n, k), nibbles = scan_nibbles_time(g, q, n, k);
+    double bytes = scan_bytes_time(g, q, n, k), nibbles = scan_nibbles_time(g, q, n, k), triples = scan_triples_time(g, q, n, k);
     if (bytes < *time) *time = bytes, best = scan_bytes;
     if (nibbles < *time) *time = nibbles, best = scan_nibbles;
+    if (triples < *time) *time = triples, best = scan_triples;
     return best;
 }
 
@@ -55,7 +56,7 @@ typedef struct {
     FindFn find;
 } Method;
 /* The first one is the default. */
-static const Method scans[] = {{"auto", find_fastest}, {"seeds", scan_seeds}, {"bytes", scan_bytes}, {"nibbles", scan_nibbles}, {"lanes", scan_lanes}, {"myers64", find_all}, {NULL, NULL}};
+static const Method scans[] = {{"auto", find_fastest}, {"seeds", scan_seeds}, {"triples", scan_triples}, {"bytes", scan_bytes}, {"nibbles", scan_nibbles}, {"lanes", scan_lanes}, {"myers64", find_all}, {NULL, NULL}};
 static const Method indexes[] = {{"words", NULL}, {"none", NULL}, {NULL, NULL}};
 
 /* The method that the environment variable names, else the first one. */

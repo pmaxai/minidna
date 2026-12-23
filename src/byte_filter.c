@@ -105,6 +105,7 @@ VBMI static int64_t filter_vbmi(const ByteFilter *f, const uint8_t *packed, int6
     const __m512i *t = (const __m512i *)(const void *)f->groups;
     int64_t n = 0;
     for (int64_t i = 0; i < count; i += 64) {
+        fetch_ahead(packed + i, 64);
         __m512i a = look(t, _mm512_loadu_si512(packed + i)), b = look(t + 4, _mm512_loadu_si512(packed + i + 1));
         __m512i c = look(t + 8, _mm512_loadu_si512(packed + i + 2));
         uint64_t hit = _mm512_test_epi8_mask(_mm512_and_si512(a, b), c);
@@ -114,17 +115,9 @@ VBMI static int64_t filter_vbmi(const ByteFilter *f, const uint8_t *packed, int6
 }
 #endif
 
-bool byte_filter_fast(void) {
-#if defined(__x86_64__)
-    return cpu_level() >= 3 && __builtin_cpu_supports("avx512vbmi");
-#else
-    return false;
-#endif
-}
-
 ByteFilterFn byte_filter(void) {
 #if defined(__x86_64__)
-    if (byte_filter_fast()) return filter_vbmi;
+    if (cpu_byte_tables()) return filter_vbmi;
 #endif
     return filter_plain;
 }

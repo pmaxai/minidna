@@ -45,6 +45,13 @@ _Noreturn void stop_guarded(void);
 /* Makes room for `need` items in an array that has `*cap`; at least doubles. */
 void *grow(void *p, int64_t *cap, int64_t need, size_t item);
 
+/* Fetches what a scan needs soon: the processor does that on its own, but
+ * only up to the end of a page of 4 KB, which halves the speed. */
+static inline void fetch_ahead(const void *p, int64_t bytes) {
+    enum { AHEAD = 2048, LINE = 64 };
+    for (int64_t i = 0; i < bytes; i += LINE) __builtin_prefetch((const char *)p + AHEAD + i);
+}
+
 static inline int64_t min64(int64_t a, int64_t b) { return a < b ? a : b; }
 static inline int64_t max64(int64_t a, int64_t b) { return a > b ? a : b; }
 
@@ -56,6 +63,7 @@ void run_tasks(int threads, int64_t tasks, TaskFn fn, void *ctx);
 /* 0: plain C, 1: SSSE3, 2: AVX2, 3: AVX-512 (F, BW, DQ, VL). MINIDNA_CPU=plain|sse|avx2
  * lowers it, for tests and comparisons. */
 int cpu_level(void);
+bool cpu_byte_tables(void); /* level 3 with AVX-512 VBMI and VBMI2: shuffles of 64 bytes with tables of 64 or more entries */
 
 /* The value of one of the MINIDNA_... variables, NULL if it is not set. The
  * library does not look at the environment: that takes longer than a search in

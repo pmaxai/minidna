@@ -23,5 +23,4 @@ double byte_filter_make(ByteFilter *f, const Seed *s, int64_t n, const Query *q)
  * needs room for count + 64. Returns how many. */
 typedef int64_t (*ByteFilterFn)(const ByteFilter *f, const uint8_t *packed, int64_t count, uint16_t *out);
 ByteFilterFn byte_filter(void);
-bool byte_filter_fast(void); /* whether this processor has the instructions (AVX-512 VBMI) */
 #endif

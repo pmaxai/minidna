@@ -2,6 +2,7 @@
  * for AVX-512 in the checking build (GCC bug 110027). All versions read 4 bytes (16 letters) at a byte, and for
  * steps 1 and 2 shift them to get the words between the bytes. */
 #include "word_filter.h"
+#include "util.h"
 #include <string.h>
 
 static int64_t filter_plain(const WordFilter *f, int64_t from, int64_t count, uint32_t *out) {
@@ -43,6 +44,7 @@ __attribute__((target("avx2"))) static int64_t filter_avx2(const WordFilter *f, 
     const __m256i shuffle = _mm256_add_epi32(_mm256_mullo_epi32(_mm256_and_si256(lane, _mm256_set1_epi32(3)),
                                                                 _mm256_set1_epi32((t & 7) * 0x01010101)), _mm256_set1_epi32(0x03020100));
     for (int64_t i = 0; i < count / per_byte; i += 8, p += 8 * t) {
+        fetch_ahead(p, 8 * t);
         __m256i v;
         if (t <= 4) v = _mm256_shuffle_epi8(_mm256_permutevar8x32_epi32(_mm256_loadu_si256((const __m256i *)p), dwords), shuffle);
         else v = _mm256_setr_epi32(at4(p), at4(p + t), at4(p + 2 * t), at4(p + 3 * t), at4(p + 4 * t), at4(p + 5 * t),
@@ -78,6 +80,7 @@ __attribute__((target("avx512f,avx512bw,avx512dq,avx512vl"))) static int64_t fil
     __m512i at = _mm512_slli_epi32(offset, 2);
     const __m512i next = _mm512_set1_epi32(16 * t * 4), next_shift = _mm512_set1_epi32(f->step);
     for (int64_t i = 0; i < count / per_byte; i += 16, p += 16 * t, at = _mm512_add_epi32(at, next)) {
+        fetch_ahead(p, 16 * t);
         __m512i v, pos = at;
         if (t <= 4) v = _mm512_shuffle_epi8(_mm512_permutexvar_epi32(dwords, _mm512_loadu_si512(p)), shuffle);
         else v = _mm512_setr_epi32(at4(p), at4(p + t), at4(p + 2 * t), at4(p + 3 * t), at4(p + 4 * t), at4(p + 5 * t),
