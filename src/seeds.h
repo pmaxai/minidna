@@ -25,7 +25,7 @@
 #include "query.h"
 #include "sections.h"
 
-enum { SEED_MOST_EXACT = 29 /* as many as genome_letters29 loads */, SEED_MAX_LETTERS = 16, SEED_MAX_ERRORS = 2, SEED_MAX_PARTS = 256, SEED_MAX_STEP = 64 };
+enum { SEED_MOST_EXACT = 29 /* as many as genome_letters29 loads */, SEED_MAX_LETTERS = 16, SEED_MAX_ERRORS = 3, SEED_MAX_PARTS = 256, SEED_MAX_STEP = 64 };
 
 /* 16 bytes, because there may be hundreds of thousands. */
 typedef struct {

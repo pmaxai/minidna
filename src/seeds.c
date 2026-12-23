@@ -7,7 +7,7 @@
 
 /* --- cutting -------------------------------------------------------------- */
 /* How many letters more a part with so many errors gets. */
-static double extra_letters(int64_t errors) { return errors <= 0 ? 0 : errors == 1 ? 3 : 5.5; }
+static double extra_letters(int64_t errors) { return errors <= 0 ? 0 : errors == 1 ? 3 : errors == 2 ? 5.5 : 7.5; }
 
 /* Shares k + 1 "errors + 1" out among the parts as evenly as possible. Parts
  * that may have more errors get more letters, so all are about as rare. */
@@ -36,7 +36,8 @@ static double count_words(int letters, int64_t len, int errors, double *tail) {
     *tail = pow4(letters - inside);
     if (!errors) return 1;
     double one = 1 + (len == letters ? 8.2 : 6) * (double)inside;
-    return errors == 1 ? one : .36 * one * one + one;
+    if (errors == 1) return one;
+    return errors == 2 ? .36 * one * one + one : (len == letters ? .05 : .092) * one * one * one;
 }
 
 /* Letters like N in the query multiply the words. */
@@ -120,7 +121,7 @@ static int find_kinds(const Query *q, int64_t k, int parts, const SeedCosts *c, 
     int64_t errors = (k + 1) / parts, more = (k + 1) % parts; /* so many parts have one error more than the others */
     double each = (double)q->m / parts, units = (double)(k + 1) / parts, extra = (extra_letters(errors) - extra_letters(errors - 1));
     int64_t in_block = q->m / ((q->m + SECTION - 1) / SECTION);
-    Part one = {0, (int32_t)each, 0}, pair = {0, (int32_t)(2 * each), (int32_t)(2 * units + .5) - 1};
+    Part one = {0, (int32_t)each, (int32_t)(units + .5) - 1}, pair = {0, (int32_t)(2 * each), (int32_t)(2 * units + .5) - 1};
     Part block = {0, (int32_t)in_block, (int32_t)(units * (double)in_block / each) - 1};
     double check = check_time(c, q, k, &one, &pair, &block);
     int kinds = 0;
@@ -178,10 +179,10 @@ Cut seeds_cut(const Query *q, int64_t k, Shape s, const SeedCosts *c, double lim
     /* a shorter part would give too many words, or too many places for them */
     int least = s.open ? (letters < 6 ? letters : 6) + step - 1 : (letters > 4 ? letters - 4 : 0) + step;
     int64_t most = min64(min64(k + 1, SEED_MAX_PARTS), q->m / least);
-    int64_t fewest = (k + 1 + SEED_MAX_ERRORS) / (SEED_MAX_ERRORS + 1), half = (k + 2) / 2;
+    int64_t fewest = (k + 1 + SEED_MAX_ERRORS) / (SEED_MAX_ERRORS + 1), half = (k + 2) / 2, third = (k + 3) / 3;
     for (int64_t parts = most; parts >= fewest; parts--) {
-        /* the best are as many as possible, or those that all have 1 or all have 2 errors */
-        if (parts < most - 3 && parts > fewest + 1 && (parts < half - 1 || parts > half + 1)) continue;
+        /* the best are as many as possible, or those that all have 1, 2 or 3 errors */
+        if (parts < most - 3 && parts > fewest + 1 && (parts < half - 1 || parts > half + 1) && (parts < third - 1 || parts > third + 1)) continue;
         double time = cut_time(q, k, (int)parts, least, s, c, *cost, &best);
         if (time < *cost) *cost = time;
     }
