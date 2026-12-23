@@ -8,7 +8,7 @@
 | index | words (sorted positions of every 4th word, table of the first 4-14 letters) | default | synth100m/read-100-k4 0.25 ms, guide-23-k3 1.9 ms; 1.2 bytes per letter | see git log |
 | index | building: one counting sort -> two steps with 1024 buckets | default | 100m letters 1.3 -> 0.26 s, 3100m letters 94 -> 21 s | see git log |
 | packing | 2 bits per letter, list of runs for other letters | default (the only one) | 0.25 bytes per letter | stage 4 |
-| check | candidates one by one -> 16 or 8 at once with SIMD | default | 60 -> 20 ns per candidate | see git log |
+| check | candidates one by one -> 16 or 8 at once with SIMD | default | ecoli/batch-23-k3 scan 21 -> 14 ms (single runs, noisy) | see git log |
 | check | separate loop when all 16 candidates are of one query | kept | within the noise (index 0.87 -> 0.80 ms on ecoli/guide) | see git log |
 
 Status is one of: default, kept, dropped, returned, in progress.
@@ -30,8 +30,8 @@ Starting points, not a plan.
 ## Details
 
 - **Goal S5 on *E. coli*.** `guide-23-k3` 20 times faster than Sassy would be about 0.18-0.21 ms per pattern, 1.8-2.1 ms for the whole run. An empty static program, started by `tests/bench.py` in the same way, already takes 1.8-2.0 ms (`--bin` with a program that only returns). So this is impossible for a new process per run on this machine. The search itself takes 0.13 ms per pattern (`MINIDNA_TRACE=1`). On 100 million letters the goal is reached (100 times faster).
-- **Why seeds win.** Words of 11 letters within one error of half a guide: about 150 of 4 million. So the scan is one table lookup per 1, 2 or 4 letters, and only about 1 of 1000 places has to be compared. With longer parts only every 8th to 64th letter is read. Wu & Manber 1992, Navarro & Raffinot 2002 (pigeonhole with errors in the parts).
-- **Leading extra letters** of a part are never listed: they can be counted as belonging to the part before. That saves about a third of the words.
+- **Why seeds win.** A guide with 3 errors has about 150 words of 11 letters (both halves with at most one error), of 4 million possible ones. So the scan is one table lookup per 1, 2 or 4 letters, and by chance only 1 of 27,000 places has to be compared. With longer parts only every 8th to 64th letter is read. Wu & Manber 1992, Navarro & Raffinot 2002 (pigeonhole with errors in the parts).
+- **Leading extra letters** of a part are never listed: they can be counted as belonging to the part before. That saves only 4% of the words (1583 -> 1523 for 10 guides, 11 letters, step 1).
 - **Reading ahead.** For few places in a mapped file `MADV_RANDOM` helps (3100m/read-100-k4: 20 -> 10 ms warm); for a million places it makes the first run 7 times slower (4 -> 30 s). So it depends on the number of places.
 - **MADV_HUGEPAGE** for the index arrays while building was measured only together with the two-step sort.
 
