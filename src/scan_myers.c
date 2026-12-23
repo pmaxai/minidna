@@ -9,6 +9,8 @@
 #include "columns.h"
 #include "scan.h"
 #include "util.h"
+#include "wave.h"
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -96,25 +98,32 @@ static void do_part(void *ctx, int64_t task, int worker) {
     xfree(hit);
 }
 
-double scan_lanes_time(const Genome *g, const Query *q, int64_t k) {
+/* The time without looking for windows first: verify.c does everything. What
+ * it needs for one hit does not count, as for the other methods. */
+static double all_time(const Genome *g, const Query *q, int64_t k) {
+    int level = cpu_level();
+    if (wave_fits(q, level)) return wave_time(q, g->letters, k, level) - wave_time(q, min64(g->letters, q->m + 2 * k), k, level);
+    return 4 * (double)min64(q->words, 1 + (2 * k + 40) / 64) * (double)g->letters;
+}
+
+/* The time with lanes. A hit in a long query is dear: all lanes compute all its rows. */
+static double lanes_time(const Genome *g, const Query *q, int64_t k) {
     /* ns per letter, by size and cpu_level() */
     static const double one[3][CPU_LEVELS] = {{.8, .8, .36, .25, .25}, {1.25, 1.25, .5, .34, .34}, {2.5, 2.5, 1, .57, .57}};
     Layout y = layout(g, q, k, 0);
-    double words = (double)min64(q->words, 1 + (2 * k + 40) / 64);
-    return one[size_of(q)][cpu_level()] * words * (double)((y.lane + y.before) * y.lanes * y.tasks);
+    double words = (double)min64(q->words, 1 + (2 * k + 40) / 64), each = one[size_of(q)][cpu_level()];
+    double hit = 4 * each * (double)(q->m * (q->words - 1));
+    return 250 + each * words * (double)((y.lane + y.before) * y.lanes * y.tasks) + hit;
 }
 
-/* Then query.c, one letter at a time, is faster. */
-static bool too_short(const Genome *g, const Query *q, int64_t k) {
-    return 4 * (double)min64(q->words, 1 + (2 * k + 40) / 64) * (double)g->letters < scan_lanes_time(g, q, k) + 250;
-}
+double scan_lanes_time(const Genome *g, const Query *q, int64_t k) { return fmin(lanes_time(g, q, k), all_time(g, q, k)); }
 
 void scan_lanes(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows) {
     Scan c = {.g = g, .q = q, .n = n, .k = o->k, .piece = o->piece, .level = cpu_level()};
     c.first = xcalloc((size_t)n + 1, sizeof *c.first);
     c.found = xcalloc((size_t)o->threads, sizeof *c.found);
     for (int64_t i = 0; i < n; i++) {
-        bool all = !o->piece && too_short(g, &q[i], o->k);
+        bool all = !o->piece && all_time(g, &q[i], o->k) < lanes_time(g, &q[i], o->k);
         if (all) windows_add(&windows[i], 0, g->letters);
         c.first[i + 1] = c.first[i] + (all ? 0 : layout(g, &q[i], o->k, o->piece).tasks);
     }

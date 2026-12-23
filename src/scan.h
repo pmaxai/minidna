@@ -6,7 +6,8 @@
 
 void scan_seeds(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows);
 void scan_lanes(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows);
-/* Its time for one query, in nanoseconds on one thread. */
+/* Its time for one query with one hit, in nanoseconds on one thread. In a
+ * short genome it makes everything a window if that is faster. */
 double scan_lanes_time(const Genome *g, const Query *q, int64_t k);
 
 /* About how long scan_seeds will take, in nanoseconds on one thread; some
@@ -15,10 +16,10 @@ double scan_seeds_time(const Genome *g, const Query *q, int64_t n, int64_t k, do
 
 /* For few queries, on processors with AVX-512 VBMI (else its time is infinite). */
 void scan_triples(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows);
-double scan_triples_time(const Genome *g, const Query *q, int64_t n, int64_t k);
 /* For few queries, on every processor. */
 void scan_nibbles(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows);
-double scan_nibbles_time(const Genome *g, const Query *q, int64_t n, int64_t k);
+/* About how long both take, like scan_seeds_time. */
+void scan_few_times(const Genome *g, const Query *q, int64_t n, int64_t k, double limit, double *nibbles, double *triples);
 
 /* The expected time of the scan that will be used, in nanoseconds on one thread. */
 typedef double (*TimeFn)(const Genome *g, const Query *q, int64_t n, int64_t k);

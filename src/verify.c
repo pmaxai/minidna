@@ -8,6 +8,7 @@
 #include "search.h"
 #include "starts.h"
 #include "util.h"
+#include "wave.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -91,13 +92,18 @@ static void do_slice(const Round *r, Slice *s, int worker) {
     w->code = grow(w->code, &w->code_cap, n + STARTS_PAD, 1);
     w->cost = grow(w->cost, &w->cost_cap, n, sizeof *w->cost);
     genome_codes(r->g, s->from, n, w->code);
-    query_costs(t.q, w->code, n, r->o->k, w->cost);
+    if (wave_fits(t.q, w->starts.level)) wave_costs(t.q, w->code, n, r->o->k, w->cost, w->starts.level);
+    else query_costs(t.q, w->code, n, r->o->k, w->cost);
     t.text = w->code, t.cost = w->cost, t.any = true;
     collect(r, s, &t, worker);
 }
 
 /* Several small slices, whose costs are computed at once. */
 static void do_slices(const Round *r, Slice *const *s, int n, int worker) {
+    if (n <= r->q[s[0]->query].words + 1) { /* too few to fill the lanes */
+        for (int i = 0; i < n; i++) do_slice(r, s[i], worker);
+        return;
+    }
     enum { EACH = COSTS_MOST_LETTERS + STARTS_PAD };
     Workspace *w = &r->ws[worker];
     w->code = grow(w->code, &w->code_cap, COSTS_LANES * EACH, 1);

@@ -132,26 +132,34 @@ static bool joins(Share *s, Cut cut, int64_t k, Kind kind) {
     return yes;
 }
 
-static double shared_time(const Genome *g, const Query *q, int64_t n, int64_t k, Kind kind) {
-    SeedCosts costs = costs_of(g);
-    double time = FIXED + costs.positions * READING, last = 0; /* last: for the pass so far */
-    Share share = {0};
-    double cost = 0;
-    Cut cut = {0};
-    for (int64_t i = 0; i < n; i++) {
-        if (!i || !seeds_alike(&q[i], &q[i - 1])) cut = seeds_cut(&q[i], k, shape, &costs, INFINITY, &cost);
-        if (!cut.parts || cut.words > MOST_WORDS) return INFINITY;
-        if (!joins(&share, cut, k, kind)) time += last;
-        last = costs.positions * look_time(share, kind);
-        time += cost;
-    }
-    return time + last;
+/* The passes of one kind, while queries are added. */
+typedef struct {
+    double time, last; /* last: of the pass so far, not in `time` yet */
+    Share share;
+} Passes;
+
+static void add_query(Passes *p, Cut cut, double cost, int64_t k, double positions, Kind kind) {
+    if (!joins(&p->share, cut, k, kind)) p->time += p->last;
+    p->last = positions * look_time(p->share, kind);
+    p->time += cost;
 }
 
-double scan_nibbles_time(const Genome *g, const Query *q, int64_t n, int64_t k) { return shared_time(g, q, n, k, NIBBLES); }
-
-double scan_triples_time(const Genome *g, const Query *q, int64_t n, int64_t k) {
-    return cpu_level() >= 4 ? shared_time(g, q, n, k, THREES) : INFINITY;
+void scan_few_times(const Genome *g, const Query *q, int64_t n, int64_t k, double limit, double *nibbles, double *triples) {
+    SeedCosts costs = costs_of(g);
+    double begin = FIXED + costs.positions * READING, cost = 0;
+    Passes p[2] = {{.time = begin}, {.time = begin}};
+    Cut cut = {0};
+    bool have_triples = cpu_level() >= 4;
+    *nibbles = *triples = INFINITY;
+    for (int64_t i = 0; i < n; i++) {
+        /* one query that takes that long on its own is enough to know that others are faster */
+        if (!i || !seeds_alike(&q[i], &q[i - 1])) cut = seeds_cut(&q[i], k, shape, &costs, limit, &cost);
+        if (!cut.parts || cut.words > MOST_WORDS) return;
+        add_query(&p[NIBBLES], cut, cost, k, costs.positions, NIBBLES);
+        if (have_triples) add_query(&p[THREES], cut, cost, k, costs.positions, THREES);
+    }
+    *nibbles = p[NIBBLES].time + p[NIBBLES].last;
+    if (have_triples) *triples = p[THREES].time + p[THREES].last;
 }
 
 static void scan(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows, Kind kind) {

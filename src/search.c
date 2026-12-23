@@ -2,6 +2,7 @@
 #include "search.h"
 #include "scan.h"
 #include "util.h"
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -26,16 +27,17 @@ static double ready_after(int64_t k) { return 25000 + 500 * (double)min64(k, 200
 
 /* The scan that should be fastest for these queries, and its time. */
 static FindFn fastest(const Genome *g, const Query *q, int64_t n, int64_t k, double *time, Shape *shape) {
-    double least = 0, ready = ready_after(k);
-    for (int64_t i = 0; i < n && least < ready; i++) least += scan_lanes_time(g, &q[i], k);
-    if (least < ready) {
-        *time = least;
+    double lanes = 0, ready = ready_after(k);
+    for (int64_t i = 0; i < n; i++) lanes += scan_lanes_time(g, &q[i], k);
+    if (lanes < ready) {
+        *time = lanes;
         return scan_lanes;
     }
+    double nibbles, triples;
+    scan_few_times(g, q, n, k, lanes, &nibbles, &triples);
     FindFn best = scan_nibbles;
-    *time = scan_nibbles_time(g, q, n, k);
-    double triples = scan_triples_time(g, q, n, k);
-    if (triples < *time) *time = triples, best = scan_triples;
+    *time = fmin(nibbles, triples);
+    if (triples < nibbles) best = scan_triples;
     double seeds = scan_seeds_time(g, q, n, k, *time, shape);
     if (seeds < *time) *time = seeds, best = scan_seeds;
     return best;

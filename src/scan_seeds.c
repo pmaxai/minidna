@@ -97,8 +97,12 @@ static Shape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k,
     for (size_t s = 0; s < sizeof steps / sizeof *steps; s++) {
         double positions = (double)g->letters / steps[s];
         SeedCosts c = {PER_WORD, PER_PLACE[cpu], PER_COMPARE[cpu], positions, true};
+        /* a part with e errors makes at least e + 1 words per offset, however long they are */
+        double fewest = 0;
+        for (int64_t i = 0; i < sample; i++) fewest += fmin(other[i], (double)((k + 1) * steps[s]) * PER_WORD);
         for (int letters = MIN_LETTERS; letters <= most_letters(steps[s]); letters++) {
             double least = positions * per_position(letters, steps[s], 0, cpu, delay) * share, time = least, cost = 0, words = 0;
+            if (least + fewest >= best_time) continue;
             Cut cut = {0};
             for (int64_t i = 0; i < sample && time < best_time; i++) {
                 if (!i || !seeds_alike(use[i], use[i - 1]))
