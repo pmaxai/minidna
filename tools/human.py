@@ -20,8 +20,10 @@ GENOME = ("https://s3-us-west-2.amazonaws.com/human-pangenomics/T2T/CHM13/assemb
 GUIDES = ("https://raw.githubusercontent.com/rickbeeloo/sassy-crispr-bench/f498a4d96a313dbbd832f1c46fa94939743adff6/data/curated_guides_with_PAM.txt", "sha256",
           "668173e54066c77da43a53e11c59f2c407c0620085619545cba112acaa97218c")
 SASSY = ("https://conda.anaconda.org/bioconda/linux-64/sassy-0.2.2-h4349ce8_0.conda", "sha256", "a06623a37cd34a678506374230ef084c429ae59e33be2da6a32cc294d92ce858")
-# the newest version; its makers publish no checksum, so only the address and the version are checked
-SASSY_NEW, NEW = ("https://github.com/RagnarGrootKoerkamp/sassy/releases/download/v0.3.1/sassy-x86_64-unknown-linux-gnu", None, None), "0.3.1"
+# the newest version is built from its source on crates.io, with a compiler that is only unpacked into the folder
+NEW, CONDA = "0.3.1", "https://conda.anaconda.org/conda-forge/"
+RUST = [(CONDA + "linux-64/rust-1.100.1-h7b7a376_0.conda", "sha256", "ae04fd1812ee0bfcfe70837dc31f15f658ccfdc8a134340c89873392b31c9379"),
+        (CONDA + "noarch/rust-std-x86_64-unknown-linux-gnu-1.100.1-h480d76f_0.conda", "sha256", "f45db161af8ce8e7867e6a76a05f3da9dcde7e20a30825f7a2ea2b3c5a12e9f0")]
 GB = 1 << 30
 A = None
 
@@ -63,7 +65,7 @@ def run(cmd, out=None, runs=1, cwd=None):
         if t > 30: break
     return low, peak, ""
 
-def get(source, path, must=True):
+def get(source, path):
     url, kind, want = source
     if os.path.exists(path): return
     part = path + ".part"; have = os.path.getsize(part) if os.path.exists(part) else 0
@@ -78,52 +80,53 @@ def get(source, path, must=True):
                     if size > 10 ** 8 and time.monotonic() - shown > 1: shown = time.monotonic(); print(f"\r  {have / 1e6:,.0f} of {size / 1e6:,.0f} MB", end="", flush=True)
             if size > 10 ** 8: print()
     except urllib.error.HTTPError as e:
-        if e.code != 416 and must: sys.exit(f"Could not download {url}: {e}")
-        if e.code != 416: return
-    except OSError as e:
-        if not must: return
-        sys.exit(f"\nThe download stopped ({e}). Start again to go on from here.")
-    if not kind: return os.rename(part, path)
+        if e.code != 416: sys.exit(f"Could not download {url}: {e}")
+    except OSError as e: sys.exit(f"\nThe download stopped ({e}). Start again to go on from here.")
     h = hashlib.new(kind)
     with open(part, "rb") as f:
         while b := f.read(1 << 22): h.update(b)
     if h.hexdigest() != want: os.remove(part); sys.exit(f"{url}: the checksum is wrong, so the file was deleted. Please start again.")
     os.rename(part, path)
 
+def package(path):
+    """the content of a .conda package as an open tar file"""
+    lib = A.dir + "/python"
+    if not os.path.exists(lib):
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", "--break-system-packages", "--target", lib + ".tmp", "zstandard"], check=True); os.rename(lib + ".tmp", lib)
+    if lib not in sys.path: sys.path.insert(0, lib)
+    import io, tarfile, zipfile, zstandard
+    with zipfile.ZipFile(path) as z: raw = z.read(next(n for n in z.namelist() if n.startswith("pkg-")))
+    return tarfile.open(fileobj=zstandard.ZstdDecompressor().stream_reader(io.BytesIO(raw)), mode="r|")
+
 def get_sassy():
     exe = A.dir + "/sassy"  # version 0.2.1
     if os.path.exists(exe): return exe
     say("Getting Sassy (the official Bioconda program) …"); get(SASSY, A.dir + "/sassy.conda")
-    lib = A.dir + "/python"
-    if not os.path.exists(lib):
-        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", "--break-system-packages", "--target", lib + ".tmp", "zstandard"], check=True); os.rename(lib + ".tmp", lib)
-    sys.path.insert(0, lib)
-    import io, tarfile, zipfile, zstandard
-    with zipfile.ZipFile(A.dir + "/sassy.conda") as z:
-        raw = z.read(next(n for n in z.namelist() if n.startswith("pkg-")))
-    with tarfile.open(fileobj=zstandard.ZstdDecompressor().stream_reader(io.BytesIO(raw)), mode="r|") as t:
+    with package(A.dir + "/sassy.conda") as t:
         for m in t:
             if m.name == "bin/sassy":
                 with open(exe + ".tmp", "wb") as o: shutil.copyfileobj(t.extractfile(m), o)
     os.chmod(exe + ".tmp", 0o755); os.rename(exe + ".tmp", exe); return exe
 
 def get_new_sassy():
-    """the makers' own program, else built with cargo if that is there; None if neither works"""
-    exe = A.dir + "/sassy-" + NEW
-    works = lambda f: os.path.exists(f) and NEW in (subprocess.run([f, "--version"], capture_output=True, text=True).stdout if os.access(f, os.X_OK) else "")
-    if works(exe): return exe
-    say(f"Getting Sassy {NEW}, the newest version …"); get(SASSY_NEW, exe, must=False)
-    if os.path.exists(exe): os.chmod(exe, 0o755)
-    try:
-        if works(exe): return exe
-    except OSError: pass
-    if os.path.exists(exe): os.remove(exe)
-    if shutil.which("cargo"):
-        say("  no ready-made program; building it, which takes some minutes …")
-        r = subprocess.run(["cargo", "install", "-q", "sassy", "--version", NEW, "--locked", "--profile", "dist", "--root", A.dir + "/cargo", "--target-dir", A.dir + "/cargo/build"],
-                           env=dict(os.environ, RUSTFLAGS="-C target-cpu=native"), stderr=subprocess.PIPE)
-        if r.returncode == 0 and works(A.dir + "/cargo/bin/sassy"): shutil.copy(A.dir + "/cargo/bin/sassy", exe); return exe
-    say(f"  NOT AVAILABLE: only the older version will run. You can download it from\n  https://github.com/RagnarGrootKoerkamp/sassy/releases and save it as {exe}"); return None
+    """the newest version, built for this processor; None if that fails"""
+    exe, rust, work = A.dir + "/sassy-" + NEW, A.dir + "/rust", A.dir + "/build"
+    if os.path.exists(exe): return exe
+    say(f"Getting Sassy {NEW}, the newest version: about 250 MB, then some minutes of building (only once) …")
+    if not os.path.exists(rust):
+        shutil.rmtree(rust + ".tmp", ignore_errors=True)
+        for i, x in enumerate(RUST):
+            f = f"{A.dir}/rust-{i}.conda"; get(x, f)
+            with package(f) as t: t.extractall(rust + ".tmp", **({"filter": "tar"} if sys.version_info >= (3, 12) else {}))
+            os.remove(f)
+        os.rename(rust + ".tmp", rust)
+    env = dict(os.environ, PATH=rust + "/bin:" + os.environ.get("PATH", ""), CARGO_HOME=work + "/home", RUSTFLAGS="-C target-cpu=native -C linker=gcc")
+    for x in ("RUSTC", "RUSTC_WRAPPER", "RUSTUP_TOOLCHAIN", "CARGO_BUILD_TARGET"): env.pop(x, None)
+    p = subprocess.run([rust + "/bin/cargo", "install", "-q", "sassy", "--version", NEW, "--locked", "--profile", "dist", "--jobs", str(A.threads), "--root", work + "/out", "--target-dir", work + "/target"],
+                       env=env, cwd=A.dir, stderr=subprocess.PIPE, text=True, preexec_fn=None if A.normal_priority else lambda: os.nice(19) and None)
+    if p.returncode:
+        say("  This did not work, so only the older version will run. Please send these lines along:\n" + "\n".join("  " + x for x in p.stderr.strip().split("\n")[-15:])); return None
+    os.rename(work + "/out/bin/sassy", exe); shutil.rmtree(work, ignore_errors=True); shutil.rmtree(rust, ignore_errors=True); return exe
 
 def distance(a, b):
     d = list(range(len(b) + 1))
