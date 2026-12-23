@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "genome.h"
+#include "index.h"
 #include "pattern.h"
 #include "search.h"
 #include "util.h"
@@ -72,6 +73,7 @@ int main(void) {
         char *text = xcalloc((size_t)n + 200, 1), *fa = make_fasta(n, text);
         Genome g = {0};
         if (!fasta_parse(&g, fa, (int64_t)strlen(fa), "test")) return 1;
+        if (!index_build(&g, 1)) return 1;
         Patterns ps = {0};
         int64_t m = below(4) ? 4 + below(60) : 65 + below(120);
         for (int i = 0; i < 3; i++) {
@@ -80,7 +82,7 @@ int main(void) {
             for (int64_t j = 0; j < m; j++) q[j] = text[at + j] == 'N' || !below(15) ? "ACGT"[below(4)] : text[at + j];
             if (!patterns_add(&ps, "q", q, m, false)) return 1;
         }
-        setenv("MINIDNA_SCAN", "myers64", 1);
+        setenv("MINIDNA_SCAN", "myers64", 1), setenv("MINIDNA_INDEX", "none", 1);
         SearchOptions o = {.k = below(5) ? below(min64(m, 6)) : below(m), .all = below(2), .threads = 1};
         if (below(2)) { /* exact letters; fewer errors than letters between them */
             int64_t free = m - o.k - 1;
@@ -95,6 +97,7 @@ int main(void) {
             SearchOptions p = o;
             const char *scan = scans[below(SCANS)], *cpu = cpus[below(sizeof cpus / sizeof *cpus)];
             setenv("MINIDNA_SCAN", scan, 1), setenv("MINIDNA_CPU", cpu, 1);
+            setenv("MINIDNA_INDEX", below(3) ? "none" : "always", 1);
             char words[32]; /* mostly a shape that is taken, else ignored */
             snprintf(words, sizeof words, "%d,%d", (int)below(14) + 1, below(2) ? 1 << below(7) : 4 * (int)below(17));
             if (below(2)) { /* with words next to exact letters, and perhaps no others */

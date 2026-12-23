@@ -6,6 +6,8 @@
 #include <string.h>
 
 /* --- cutting -------------------------------------------------------------- */
+static double pow4(int64_t n) { return (double)(1ull << (2 * n)); }
+
 /* How many letters more a part with so many errors gets. */
 static double extra_letters(int64_t errors) { return errors <= 0 ? 0 : errors == 1 ? 3 : errors == 2 ? 5.5 : 7.5; }
 
@@ -27,6 +29,41 @@ static bool is_plain(const Query *q, const Part *p) {
     uint8_t several = 0;
     for (int64_t i = p->start; i < p->start + p->len; i++) several |= q->set[i] & (q->set[i] - 1);
     return !several;
+}
+
+/* About how many words a part gives at one offset, where `len` letters are
+ * left of it. Behind the part any letters may follow: *tail gets their number of choices. */
+static double count_words(int letters, int64_t len, int errors, double *tail) {
+    int64_t inside = max64(min64(letters, len), 0);
+    *tail = pow4(letters - inside);
+    if (!errors) return 1;
+    double one = 1 + (len == letters ? 8.2 : 6) * (double)inside;
+    if (errors == 1) return one;
+    return errors == 2 ? .36 * one * one + one : (len == letters ? .05 : .092) * one * one * one;
+}
+
+/* The same for a part of this query and an offset that may be negative. */
+static double words_at(const Query *q, const Part *p, int offset, int letters, double *tail) {
+    int before = offset < 0 ? -offset : 0;
+    double n = pow4(before) * count_words(letters - before, p->len - offset - before, p->errors, tail);
+    return p->plain ? n : n * count_choices(q, p, offset + before, letters - before);
+}
+
+/* The same for open words: where they lead to few places without being too many. At least one letter of the
+ * part has to be there without an error: else a word could have no letters, or stand where the genome has only N. */
+static int choose_skip_open(const Query *q, const Part *p, Shape s) {
+    double cost[2 * SEED_MAX_STEP], best = INFINITY;
+    int skip = 0, first = 1 - s.step;
+    for (int i = 0; i < 2 * s.step - 1; i++) {
+        double tail, n = words_at(q, p, first + i, s.letters, &tail);
+        cost[i] = first + i + p->errors < p->len ? n * (1 + tail * s.place) : INFINITY;
+    }
+    for (int i = 0; i < s.step; i++) {
+        double all = 0;
+        for (int j = 0; j < s.step; j++) all += cost[i + j];
+        if (all < best) best = all, skip = first + i;
+    }
+    return skip;
 }
 
 /* Where the words of a part begin: behind letters like N if there is room,
@@ -66,7 +103,8 @@ static void cut_region(const Query *q, int64_t from, int64_t to, int64_t k, int 
             while (at < to && before + weight(q, at) <= end + .5) before += weight(q, at++);
         p[i].len = (int32_t)(at - p[i].start);
         p[i].plain = q->plain || is_plain(q, &p[i]);
-        p[i].skip = p[i].plain ? 0 : choose_skip(q, &p[i], s);
+        if (s.open && i && p[i].plain && p[i - 1].plain && p[i].len == p[i - 1].len && p[i].errors == p[i - 1].errors) p[i].skip = p[i - 1].skip;
+        else p[i].skip = s.open ? choose_skip_open(q, &p[i], s) : p[i].plain ? 0 : choose_skip(q, &p[i], s);
     }
 }
 
@@ -85,19 +123,6 @@ static void make_parts(const Query *q, int64_t k, const Cut *cut, Shape s, Part 
     *a = (Part){.start = (int32_t)(right ? q->m - len : 0), .len = (int32_t)len, .errors = cut->anchor_errors, .anchored = true};
     a->skip = (int32_t)(right ? cut->anchor_letters - s.anchored : exact_letters(q));
     a->plain = is_plain(q, a);
-}
-
-static double pow4(int64_t n) { return (double)(1ull << (2 * n)); }
-
-/* About how many words a part gives at one offset, where `len` letters are
- * left of it. Behind the part any letters may follow: *tail gets their number of choices. */
-static double count_words(int letters, int64_t len, int errors, double *tail) {
-    int64_t inside = max64(min64(letters, len), 0);
-    *tail = pow4(letters - inside);
-    if (!errors) return 1;
-    double one = 1 + (len == letters ? 8.2 : 6) * (double)inside;
-    if (errors == 1) return one;
-    return errors == 2 ? .36 * one * one + one : (len == letters ? .05 : .092) * one * one * one;
 }
 
 /* The parts that belong together with each one; see seeds.h. */
@@ -213,8 +238,7 @@ static double cut_time(const Query *q, int64_t k, Cut try, int least, Shape s, c
         } else {
             int skip = now->part ? now->part->skip : 0;
             for (int o = skip; o < skip + step && listed + mine_listed < 1e6; o++) {
-                double tail, n = count_words(letters, now->len - o, now->errors, &tail);
-                if (now->part && !now->part->plain) n *= count_choices(q, now->part, o, letters);
+                double tail, n = now->part ? words_at(q, now->part, o, letters, &tail) : count_words(letters, now->len - o, now->errors, &tail);
                 mine += n * tail;
                 mine_listed += s.open ? n : n * tail;
             }
@@ -239,7 +263,7 @@ static double cut_time(const Query *q, int64_t k, Cut try, int least, Shape s, c
 static void try_parts(const Query *q, int64_t k, int64_t m, int64_t rest, Cut with, Shape s, const SeedCosts *c, double *cost, Cut *best) {
     int letters = s.letters, step = s.step;
     /* a shorter part would give too many words, or too many places for them */
-    int least = s.open ? (letters < 6 ? letters : 6) + step - 1 : (letters > 4 ? letters - 4 : 0) + step;
+    int least = s.open ? (letters < 6 ? letters : 6) : (letters > 4 ? letters - 4 : 0) + step;
     int64_t more = with.anchor_letters ? 1 : 0, most = min64(min64(rest + 1, SEED_MAX_PARTS - more), m / least);
     int64_t fewest = (rest + 1 + SEED_MAX_ERRORS) / (SEED_MAX_ERRORS + 1), half = (rest + 2) / 2, third = (rest + 3) / 3;
     for (int64_t parts = most; parts >= fewest; parts--) {
@@ -398,13 +422,17 @@ static void list_anchored(Seeds *out, const Query *q, const Part *p, int64_t num
     extend(&l, state, 0, 0);
 }
 
+/* Up to how many letters before the part its words begin. */
+static int ahead_of(const Part *p) { return p->skip < 0 ? -p->skip : 0; }
+
 static void list_part(Seeds *out, const Query *q, const Part *p, int64_t number, Shape s) {
     int letters = s.letters;
     for (int o = p->skip; o < p->skip + s.step; o++) {
         Lister l = {.out = out, .errors = p->errors, .letters = letters, .open = s.open};
-        l.ref.part = (uint32_t)number & (SEEDS_MOST_PARTS - 1), l.ref.offset = (uint32_t)o & 63;
+        l.ref.part = (uint32_t)number & (SEEDS_MOST_PARTS - 1), l.ref.offset = (uint32_t)(o + ahead_of(p)) & 63;
+        int before = o < 0 ? -o : 0; /* letters of the word that stand before the part */
         /* without errors only the letters from the offset on are needed */
-        int from = p->errors ? 0 : (int)min64(o, p->len), len = (int)min64(p->len - from, 62);
+        int inside = o + before, from = p->errors ? 0 : (int)min64(inside, p->len), len = (int)min64(p->len - from, 62);
         l.set = q->set + p->start + from;
         l.packed = q->plain ? q->packed : NULL;
         l.at = p->start + from;
@@ -412,9 +440,9 @@ static void list_part(Seeds *out, const Query *q, const Part *p, int64_t number,
         set_masks(&l);
         uint64_t state[SEED_MAX_ERRORS + 1] = {0};
         for (int d = 0; d <= p->errors; d++)
-            for (int i = (int)max64(o - from - d, 0); i <= min64(o - from + d, len); i++)
-                if (i || o == from) state[d] |= 1ull << i;
-        extend(&l, state, 0, 0);
+            for (int i = (int)max64(inside - from - d, 0); i <= min64(inside - from + d, len); i++)
+                if (i || inside == from) state[d] |= 1ull << i;
+        for (uint32_t any = 0; any < 1u << 2 * before; any++) extend(&l, state, before, any);
     }
 }
 
@@ -450,9 +478,10 @@ void seeds_list(Seeds *out, Seeds *anchored, const Query *q, uint32_t index, int
             *section = section_make(q, p[i].start, p[i].start + p[i].len, p[i].errors, pair->start, pair->start + pair->len, pair->errors);
         section->query = index & 0x7fff;
         section->exact = !p[i].errors && p[i].plain;
-        section->from -= p[i].start;
+        section->from -= p[i].start - ahead_of(&p[i]);
         out->part[first + i] = (PartInfo){
-            .start = p[i].start,
+            .start = p[i].start - ahead_of(&p[i]),
+            .ahead = (uint8_t)ahead_of(&p[i]),
             .exact = !p[i].errors && p[i].plain ? p[i].len : 0,
             /* no letters before the first part, so no errors there either; the same behind the last one */
             .before = (uint8_t)(p[i].start ? ALL_ERRORS : p[i].errors),

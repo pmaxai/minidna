@@ -9,22 +9,23 @@
 
 void checker_init(Checker *c, const Genome *g, const Query *q, int64_t n, int64_t k, const Seeds *seeds) {
     *c = (Checker){.g = g, .q = q, .n = n, .k = k, .level = cpu_level(), .seeds = seeds};
-    c->last = xmalloc((size_t)n * sizeof *c->last);
+    c->recent = xmalloc(RECENT * sizeof *c->recent);
+    memset(c->recent, -1, RECENT * sizeof *c->recent);
     c->spent = xmalloc((size_t)n * sizeof *c->spent);
 }
 
 void checker_begin(Checker *c, int64_t from, int64_t to) {
     c->from = from;
     c->to = to;
-    memset(c->last, -1, (size_t)c->n * sizeof *c->last);
     memset(c->spent, 0, (size_t)c->n * sizeof *c->spent);
 }
 
 /* Whether the letters of an exact part stand around its word: as many as one load gives. */
 static bool exact_part_there(const Query *q, const PartInfo *p, SeedRef s, const uint8_t *packed, int64_t pos) {
-    int64_t left = min64(s.offset, SEED_MOST_EXACT - s.letters), len = min64(SEED_MOST_EXACT, p->exact - s.offset + left);
-    if (pos < left) return false;
-    return !((genome_letters29(packed, pos - left) ^ genome_letters29(q->packed, p->start + s.offset - left)) << (64 - 2 * len));
+    int64_t offset = (int64_t)s.offset - p->ahead; /* in the part */
+    int64_t first = max64(offset + s.letters - SEED_MOST_EXACT, 0), len = min64(SEED_MOST_EXACT, p->exact - first), at = pos - offset + first;
+    if (at < 0) return false;
+    return !((genome_letters29(packed, at) ^ genome_letters29(q->packed, p->start + p->ahead + first)) << (64 - 2 * len));
 }
 
 /* --- survivors ------------------------------------------------------------ */
@@ -46,18 +47,26 @@ static Window place(const Checker *c, SeedRef ref, int64_t pos, const Query *q) 
     return (Window){max64(start - before, 0), min64(start + q->m + after, c->g->letters)};
 }
 
+/* Where the number of the survivor stands that this window may touch, or -1. Many words lead to the same hit, and with an index they
+ * come in no order: so what is known for each stretch of the genome has to be remembered, not only the last one. */
+static int32_t *recent(const Checker *c, uint32_t query, Window w) {
+    enum { STRETCH = 1024 };
+    uint64_t key = (uint64_t)(w.lo / STRETCH) << 15 | query;
+    return &c->recent[key * 0x9e3779b97f4a7c15u >> 32 & (RECENT - 1)];
+}
+
 static bool known(const Checker *c, uint32_t query, Window w) {
-    int32_t i = c->last[query];
-    return i >= 0 && w.lo >= c->found.s[i].w.lo && w.hi <= c->found.s[i].w.hi;
+    int32_t i = *recent(c, query, w);
+    return i >= 0 && c->found.s[i].query == query && w.lo >= c->found.s[i].w.lo && w.hi <= c->found.s[i].w.hi;
 }
 
 static void survive(Checker *c, uint32_t query, Window w) {
-    int32_t i = c->last[query];
-    if (i >= 0 && w.lo <= c->found.s[i].w.hi && w.hi >= c->found.s[i].w.lo) {
+    int32_t *newest = recent(c, query, w), i = *newest;
+    if (i >= 0 && c->found.s[i].query == query && w.lo <= c->found.s[i].w.hi && w.hi >= c->found.s[i].w.lo) {
         c->found.s[i].w = (Window){min64(w.lo, c->found.s[i].w.lo), max64(w.hi, c->found.s[i].w.hi)};
         return;
     }
-    c->last[query] = (int32_t)c->found.count;
+    *newest = (int32_t)c->found.count;
     survivors_push(&c->found, query, w);
 }
 
@@ -144,7 +153,23 @@ static void drop_most(Checker *c) {
 
 #if defined(__x86_64__)
 #include <immintrin.h>
-/* The same with everything that belongs to 8 places loaded at once. */
+/* Whether at one of the waiting places the word is not there. */
+__attribute__((target("avx512f,avx512bw,avx512dq,avx512vl"))) static bool word_missing_avx512(const Checker *c) {
+    __mmask8 wrong = 0;
+    for (int i = 0; i < c->waiting; i += 8) {
+        __mmask8 some = (__mmask8)(c->waiting - i < 8 ? (1 << (c->waiting - i)) - 1 : 255);
+        __m512i pos = _mm512_maskz_loadu_epi64(some, c->pos + i), two = _mm512_slli_epi64(_mm512_and_si512(pos, _mm512_set1_epi64(3)), 1);
+        __m512i there = _mm512_srlv_epi64(_mm512_mask_i64gather_epi64(_mm512_setzero_si512(), some, _mm512_srli_epi64(pos, 2), c->g->packed, 1), two);
+        __m256i ref = _mm256_maskz_loadu_epi32(some, c->ref + i), letters = _mm256_and_si256(_mm256_srli_epi32(ref, 25), _mm256_set1_epi32(31));
+        __m256i unused = _mm256_sub_epi32(_mm256_set1_epi32(32), _mm256_add_epi32(letters, letters)); /* bits; if all 32, the shift gives 0 */
+        __m256i other = _mm256_xor_si256(_mm512_cvtepi64_epi32(there), _mm256_maskz_loadu_epi32(some, c->word + i));
+        other = _mm256_sllv_epi32(other, unused);
+        wrong |= _mm256_mask_test_epi32_mask(some, other, other);
+    }
+    return wrong;
+}
+
+/* The same as drop_most with everything that belongs to 8 places loaded at once. */
 __attribute__((target("avx512f,avx512bw,avx512dq,avx512vl"))) static void drop_most_avx512(Checker *c) {
     _Static_assert(sizeof(Section) == 16 && offsetof(Section, from) == 8 && offsetof(Section, m) == 14 && offsetof(Section, errors) == 15, "taken apart here");
     const Section *sections = c->seeds->section;
@@ -213,8 +238,10 @@ static bool exact_near(const Checker *c, const Query *q, Window w) {
 
 void checker_flush(Checker *c) {
 #if defined(__x86_64__)
-    if (c->level >= 3 && !c->doubt) drop_most_avx512(c);
-    else
+    if (c->level >= 3) {
+        if (c->doubt && word_missing_avx512(c)) c->wrong = true;
+        drop_most_avx512(c);
+    } else
 #endif
         drop_most(c);
     Batch small = {.lanes = 16}, large = {.lanes = 8};
@@ -265,7 +292,7 @@ void checkers_finish(Checker *c, int threads, Windows *windows) {
     Survivors *s = xmalloc((size_t)threads * sizeof *s);
     for (int i = 0; i < threads; i++) {
         s[i] = c[i].found;
-        xfree(c[i].last);
+        xfree(c[i].recent);
         xfree(c[i].spent);
     }
     survivors_collect(s, threads, windows);

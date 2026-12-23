@@ -26,6 +26,7 @@ void survivors_add(Survivors *s, uint32_t query, int64_t lo, int64_t hi);
 /* Moves the survivors of all threads into the windows of their queries and frees the lists. */
 void survivors_collect(Survivors *s, int threads, Windows *windows);
 
+enum { RECENT = 1 << 13 };
 enum { CHECK_BUFFER = 256, CHECK_ROOM = CHECK_BUFFER + 16 }; /* places that wait; more room, for writing before looking */
 
 typedef struct {
@@ -35,7 +36,7 @@ typedef struct {
     int level; /* cpu_level() */
     const Seeds *seeds;
     Survivors found;
-    int32_t *last; /* per query: its newest survivor since checker_begin, or -1 */
+    int32_t *recent; /* the newest survivor for a query and a stretch of the genome, or -1; a table with RECENT entries */
     int64_t *spent; /* per query: letters compared since checker_begin */
     int64_t from, to; /* the piece of the genome being looked at */
     bool doubt;    /* the places come from an index: is the word really there? */

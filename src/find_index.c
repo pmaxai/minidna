@@ -12,14 +12,22 @@
 
 /* Nanoseconds, see scan_seeds.c. A place found with the index is usually not
  * in the cache, which the scan has already paid for. */
-static const double PER_WORD = 80;
+static const double PER_WORD = 170; /* listing it, too */
 static const double PER_PLACE[CPU_LEVELS] = {30, 30, 21, 17, 14}, PER_COMPARE[CPU_LEVELS] = {50, 50, 34, 25, 22};
 enum { GROUP = 64 }; /* words per task */
 
 /* A place in a genome that is larger than the caches takes longer: for 775 MB
- * (3.1 billion letters) more than twice as long as for 25 MB. */
+ * (3.1 billion letters) nearly twice as long as for 25 MB. */
 static double per_place(const Genome *g) {
-    return PER_PLACE[cpu_level()] + 4 * fmax(0, log2((double)g->letters / 4 / (32 << 20)));
+    return PER_PLACE[cpu_level()] + 2.6 * fmax(0, log2((double)g->letters / 4 / (32 << 20)));
+}
+
+/* The system maps a file's pages, 16 at a time, when they are used for the first time. */
+static double mapping_time(const Genome *g, double words, double places) {
+    static const double PER_FAULT = 1000, AT_ONCE = 65536;
+    if (!g->map) return 0;
+    double pages = (double)g->map->size / AT_ONCE;
+    return PER_FAULT * pages * (1 - exp(-(2 * words + places) / pages));
 }
 
 typedef struct {
@@ -116,10 +124,10 @@ static double list_words(const Genome *g, const Query *q, uint32_t number, int64
                          bool *damaged) {
     const Index *x = &g->index;
     int64_t before = seeds->count;
-    /* Open words have at least 6 letters inside their part and at most 3 errors, so
-     * they never stand where there is only N, which the index leaves out. */
-    Shape shape = {.letters = x->letters, .step = x->step, .open = true};
+    /* Open words hold at least one letter of their part without an error, so they
+     * never stand where there is only N, which the index leaves out. */
     const SeedCosts costs = {.per_word = PER_WORD, .per_place = per_place(g), .per_compare = PER_COMPARE[cpu_level()], .positions = (double)x->count};
+    const Shape shape = {.letters = x->letters, .step = x->step, .open = true, .place = costs.positions / exp2(2 * x->letters) * costs.per_place / PER_WORD};
     Cut cut = seeds_cut(q, k, shape, &costs, INFINITY, estimate);
     if (!cut.parts || cut.words * PER_WORD > limit || *estimate > share * SURELY) return INFINITY;
     seeds_list(seeds, NULL, q, number, k, cut, shape);
@@ -194,8 +202,10 @@ bool find_with_index(const Genome *g, const Query *q, int64_t n, const SearchOpt
         total = list_queries(g, q, n, o->k, scan / (double)n, false, &seeds, found, &left_out, &damaged);
         if (left_out && seeds.count && total + rest_time(g, q, n, o->k, found, scan_time) > scan) seeds.count = 0;
     }
+    double places = damaged ? 0 : count_places(&g->index, &seeds);
+    if (seeds.count && !left_out && (total += mapping_time(g, (double)seeds.count, places)) > scan) seeds.count = 0;
     if (!seeds.count) memset(found, 0, (size_t)n * sizeof *found);
-    trace("index: %lld words, %.3f ms expected, scan %.3f ms", (long long)seeds.count, total / 1e6, scan / 1e6);
+    trace("index: %lld words, %.0f places, %.3f ms expected, scan %.3f ms", (long long)seeds.count, places, total / 1e6, scan / 1e6);
     if (!damaged && seeds.count) {
         Lookup l = {.g = g, .seeds = &seeds, .check = xmalloc((size_t)o->threads * sizeof *l.check)};
         atomic_init(&l.damaged, false);
@@ -205,7 +215,7 @@ bool find_with_index(const Genome *g, const Query *q, int64_t n, const SearchOpt
             l.check[i].doubt = true;
         }
         /* Reading ahead (128 KB at a time) only pays off when most of the file gets touched. */
-        genome_expect(g, g->map && count_places(&g->index, &seeds) < (double)(g->map->size >> 17));
+        genome_expect(g, g->map && places < (double)(g->map->size >> 17));
         run_tasks(o->threads, (seeds.count + GROUP - 1) / GROUP, do_group, &l);
         genome_expect(g, false);
         damaged = atomic_load(&l.damaged);

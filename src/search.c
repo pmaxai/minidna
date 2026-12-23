@@ -66,7 +66,7 @@ typedef struct {
 } Method;
 /* The first one is the default. */
 static const Method scans[] = {{"auto", find_fastest}, {"seeds", scan_seeds}, {"triples", scan_triples}, {"nibbles", scan_nibbles}, {"lanes", scan_lanes}, {"myers64", find_all}, {NULL, NULL}};
-static const Method indexes[] = {{"words", NULL}, {"none", NULL}, {NULL, NULL}};
+static const Method indexes[] = {{"words", NULL}, {"none", NULL}, {"always", NULL}, {NULL, NULL}};
 
 /* The method that the environment variable names, else the first one. */
 static const Method *choose(const char *variable, const Method *m) {
@@ -81,15 +81,21 @@ static const Method *choose(const char *variable, const Method *m) {
     return NULL;
 }
 
+/* For INDEX=always: the index is used wherever it can be, for tests. */
+static double endless(const Genome *g, const Query *q, int64_t n, int64_t k) {
+    (void)g, (void)q, (void)n, (void)k;
+    return INFINITY;
+}
+
 /* With the index what is faster that way, and the rest with a scan. */
-static void find_windows(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, bool use_index, FindFn scan,
+static void find_windows(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, TimeFn scan_time, FindFn scan,
                          Windows *windows) {
-    if (!use_index || !g->index.step) {
+    if (!scan_time || !g->index.step) {
         scan(g, q, n, o, windows);
         return;
     }
     bool *found = xcalloc((size_t)n, sizeof *found);
-    find_with_index(g, q, n, o, fastest_time, windows, found);
+    find_with_index(g, q, n, o, scan_time, windows, found);
     Query *rest = xmalloc((size_t)n * sizeof *rest);
     Windows *more = xcalloc((size_t)n, sizeof *more);
     int64_t left = 0;
@@ -106,6 +112,7 @@ bool search(const Genome *g, const Patterns *ps, const SearchOptions *o, HitFn f
     enum { BATCH = 1024 };
     const Method *scan = choose("MINIDNA_SCAN", scans), *index = choose("MINIDNA_INDEX", indexes);
     if (!scan || !index) return false;
+    const TimeFn scan_time = index == indexes ? fastest_time : index == indexes + 2 ? endless : NULL;
     int strands = o->forward_only ? 1 : 2;
     int64_t most = min64(BATCH, ps->count) * 2;
     Query *q = xmalloc((size_t)most * sizeof *q);
@@ -116,7 +123,7 @@ bool search(const Genome *g, const Patterns *ps, const SearchOptions *o, HitFn f
             for (int s = 0; s < strands; s++, n++) query_make(&q[n], &ps->p[i], i, s), query_exact(&q[n], o->exact_start, o->exact_end);
         memset(windows, 0, (size_t)n * sizeof *windows);
         trace("%lld queries", (long long)n);
-        find_windows(g, q, n, o, index == indexes, scan->find, windows);
+        find_windows(g, q, n, o, scan_time, scan->find, windows);
         trace("windows found");
         verify(g, q, n, windows, o, fn, ctx);
         trace("windows verified");

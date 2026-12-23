@@ -21,6 +21,11 @@
  * have to be listed for each of the `step` offsets inside the part, but only
  * every step-th position of the genome has to be read (or indexed).
  *
+ * Open words (Shape.open, for the index) may also begin before their part, with
+ * any letters there. At an offset inside the part some of its letters are
+ * missing in the word, and each of them makes 4 times as many places; a letter
+ * before the part only makes 4 times as many words.
+ *
  * If the queries have exact letters, the part with these can be anchored: its
  * words are only looked up where the exact letters stand, so it may have more
  * errors than the others, which then need fewer. */
@@ -37,7 +42,7 @@ enum { SEED_MOST_EXACT = 29 /* as many as genome_letters29 loads */, SEED_MAX_LE
  * take it apart as a number, the first field in the lowest bits. */
 typedef struct {
     uint32_t part : 19;   /* number of the part, among those of all queries */
-    uint32_t offset : 6;  /* the word begins so many letters behind the beginning of the part, if there are no errors before it */
+    uint32_t offset : 6;  /* the word begins so many letters behind PartInfo.start, if there are no errors before it */
     uint32_t letters : 5; /* in the word, 1 to 16 */
     uint32_t errors : 2;  /* that the part has at least where this word stands */
 } SeedRef;
@@ -49,8 +54,9 @@ typedef struct {
 } Seed;
 
 typedef struct {
-    int32_t start; /* first letter in the query */
+    int32_t start; /* first letter in the query, minus `ahead` */
     int32_t exact; /* letters of a part that must be there exactly, else 0 */
+    uint8_t ahead; /* its words begin up to so many letters before it */
     uint8_t before, after; /* a hit starts at most `before` letters before the place where the query would without errors,
                               and ends at most `after` letters behind; ALL_ERRORS stands for k */
 } PartInfo;
@@ -74,7 +80,7 @@ typedef struct {
 
 typedef struct {
     int32_t start, len, errors;
-    int32_t skip; /* its words begin so many letters behind its start, or up to `step` - 1 more */
+    int32_t skip; /* its words begin so many letters behind its start (before it, if negative), or up to `step` - 1 more */
     bool plain;   /* only A, C, G, T */
     bool anchored; /* it holds the exact letters of the query's anchor (anchors.h), and its words stand right next to them */
 } Part;
@@ -106,6 +112,7 @@ typedef struct {
 typedef struct {
     int letters, step;
     bool open;
+    double place; /* only for `open`: a place for a word of full length costs as much as listing so many words, times the places it has by chance */
     int anchored; /* letters of the words next to anchors; 0: no parts are anchored. `letters` may be 0, too: then all are */
 } Shape;
 
