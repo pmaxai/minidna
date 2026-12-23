@@ -130,14 +130,19 @@ void *xrealloc(void *p, size_t n) {
     return bigger + 1;
 }
 
-void *xmalloc_large(size_t n) {
-    void *p = xmalloc(n);
+/* Asks for large pages for a new block. */
+static void *with_large_pages(void *p, size_t n) {
 #ifdef MADV_HUGEPAGE
     const uintptr_t page = (uintptr_t)1 << 21, from = ((uintptr_t)p + page - 1) / page * page, to = ((uintptr_t)p + n) / page * page;
     if (to > from) madvise((void *)from, to - from, MADV_HUGEPAGE);
+#else
+    (void)n;
 #endif
     return p;
 }
+
+void *xmalloc_large(size_t n) { return with_large_pages(xmalloc(n), n); }
+void *xcalloc_large(size_t n) { return with_large_pages(xcalloc(1, n), n); }
 
 static void free_block(Head *h) {
     if (h->is_map) {

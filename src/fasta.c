@@ -11,7 +11,7 @@ typedef struct {
     Genome *g;
     uint8_t *packed;
     int64_t rec_cap, run_cap;
-    bool fast;         /* AVX2 is there */
+    int level;         /* cpu_level() */
     uint8_t code[256]; /* 0-3, OTHER or SPACE */
 } Parser;
 
@@ -108,6 +108,7 @@ __attribute__((target("avx2,bmi"))) static bool pack_fast(const uint8_t *s, int6
 __attribute__((target("avx2,bmi"))) static const uint8_t *add_fast(Parser *p, const uint8_t *s, const uint8_t *end) {
     int64_t letters = p->g->letters;
     while (end - s >= 33) {
+        fetch_ahead(s, 32);
         uint32_t bad;
         uint64_t w = pack32(_mm256_loadu_si256((const __m256i *)s), &bad);
         int n = bad ? __builtin_ctz(bad) : 32;
@@ -133,6 +134,39 @@ __attribute__((target("avx2,bmi"))) static const uint8_t *add_fast(Parser *p, co
     p->g->letters = letters;
     return s;
 }
+
+/* 64 characters at once, and line ends in between are just left out: up to
+ * the first character that is neither a letter of DNA nor a line end. */
+__attribute__((target("avx512f,avx512bw,avx512vbmi2,bmi,popcnt"))) static const uint8_t *add_fastest(Parser *p, const uint8_t *s,
+                                                                                                     const uint8_t *end) {
+    /* the only right letter for each value of the lowest 4 bits, as in pack32 */
+    const __m512i right = _mm512_broadcast_i32x4(_mm_setr_epi8(1, 'A', 0, 'C', 'T', 'U', 0, 'G', 0, 0, 0, 0, 0, 0, 0, 0));
+    int64_t letters = p->g->letters;
+    uint64_t special = 0;
+    for (; !special && end - s >= 64; s += 64) {
+        fetch_ahead(s, 64);
+        __m512i c = _mm512_loadu_si512(s), want = _mm512_shuffle_epi8(right, _mm512_and_si512(c, _mm512_set1_epi8(15)));
+        uint64_t good = _mm512_cmpeq_epi8_mask(_mm512_and_si512(c, _mm512_set1_epi8((char)0xdf)), want);
+        special = ~(good | _mm512_cmpeq_epi8_mask(c, _mm512_set1_epi8('\n')) | _mm512_cmpeq_epi8_mask(c, _mm512_set1_epi8('\r')));
+        good &= _blsmsk_u64(special); /* those before the special one, which is not good itself */
+        /* bits 1 and 2 of the letter give A C T G = 0 1 2 3; then swap the last two */
+        __m512i x = _mm512_and_si512(_mm512_srli_epi16(c, 1), _mm512_set1_epi8(3));
+        x = _mm512_xor_si512(x, _mm512_and_si512(_mm512_srli_epi16(x, 1), _mm512_set1_epi8(1)));
+        x = _mm512_maskz_compress_epi8(good, x);
+        x = _mm512_madd_epi16(_mm512_maddubs_epi16(x, _mm512_set1_epi16(0x0401)), _mm512_set1_epi32(0x00100001));
+        __m128i packed = _mm512_cvtepi32_epi8(x);
+        uint64_t low = (uint64_t)_mm_cvtsi128_si64(packed), high = (uint64_t)_mm_extract_epi64(packed, 1);
+        uint8_t *to = p->packed + letters / 4;
+        int shift = (int)(letters % 4) * 2;
+        /* behind the last letter everything is still zero; >> 1 because shift may be 0 */
+        uint64_t moved[2] = {*to | low << shift, high << shift | low >> 1 >> (63 - shift)};
+        memcpy(to, moved, 16);
+        to[16] = (uint8_t)(high >> 1 >> (63 - shift));
+        letters += _mm_popcnt_u64(good);
+    }
+    p->g->letters = letters;
+    return special ? s - 64 + __builtin_ctzll(special) : s;
+}
 #endif
 
 /* Reads a header line behind its '>' and returns the next line. */
@@ -151,10 +185,10 @@ static const uint8_t *add_record(Parser *p, const uint8_t *s, const uint8_t *end
 }
 
 static void start(Parser *p, Genome *g, int64_t size) {
-    *p = (Parser){.g = g, .fast = cpu_level() >= 2};
+    *p = (Parser){.g = g, .level = cpu_level()};
     fill_codes(p->code);
     /* every letter takes at least a byte in the file; untouched pages cost nothing */
-    p->packed = xcalloc(1, (size_t)(size / 4 + 1 + PACKED_PAD));
+    p->packed = xcalloc_large((size_t)(size / 4 + 1 + PACKED_PAD));
     g->packed = g->owner = p->packed;
 }
 
@@ -162,11 +196,14 @@ static void start(Parser *p, Genome *g, int64_t size) {
 static const uint8_t *add_some(Parser *p, const uint8_t *s, const uint8_t *end) {
     const uint8_t *before = s;
 #if defined(__x86_64__)
-    if (p->fast && end - s < 33 && end - s >= 8) { /* the zeros behind the last letters stop it */
+    if (p->level >= 2 && end - s < 33 && end - s >= 8) { /* the zeros behind the last letters stop it */
         uint8_t last[33 + 32] = {0};
         memcpy(last, s, (size_t)(end - s));
         s += add_fast(p, last, last + sizeof last) - last;
-    } else s = p->fast ? add_fast(p, s, end) : add_plain(p, s, end);
+    } else {
+        if (p->level >= 4) s = add_fastest(p, s, end);
+        s = p->level >= 2 ? add_fast(p, s, end) : add_plain(p, s, end);
+    }
 #else
     s = add_plain(p, s, end);
 #endif

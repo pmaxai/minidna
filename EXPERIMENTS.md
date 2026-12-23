@@ -17,6 +17,7 @@
 | scan | bytes (three table lookups for whole bytes, 64 at a time, AVX-512 VBMI) | dropped | needs the same processor as `triples` and was never the best in 32 kinds of pattern (28 letters 2 errors, 5 patterns: 29 against 12 ms). Against `nibbles`: about equal with errors, 3 times slower with exact parts | removed in exp/scan-triples |
 | index | words (sorted positions of every 4th word, table of the first 4-14 letters) | default | synth100m/read-100-k4 0.25 ms, guide-23-k3 1.9 ms; 1.2 bytes per letter | see git log |
 | index | building: one counting sort -> two steps with 1024 buckets | default | 100m letters 1.3 -> 0.26 s, 3100m letters 94 -> 21 s | see git log |
+| fasta | 64 characters at once, line ends taken out with byte compress (AVX-512 VBMI2); 2 KB fetched ahead; result in large pages | default | 100m letters, lines of 80: 39 -> 22 ms (AVX2, fetching ahead and large pages only: 43 -> 30), ecoli 1.6 -> 0.9 | see git log |
 | packing | 2 bits per letter, list of runs for other letters | default (the only one) | 0.25 bytes per letter | stage 4 |
 | check | candidates one by one -> 16 or 8 at once with SIMD | default | ecoli/batch-23-k3 scan 21 -> 14 ms (single runs, noisy) | see git log |
 | index | open words: a word ends where its part ends, instead of all 4^n ways to go on | default | synth100m/guide-23-k3 56,154 -> 4,605 words for the same places; time within the noise | see git log |

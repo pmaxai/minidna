@@ -18,6 +18,7 @@ bool parse_number(const char *s, int64_t *out);
 void *xmalloc(size_t n);
 void *xmalloc_large(size_t n); /* in pages of 2 MB where possible: faster when used all over */
 void *xcalloc(size_t count, size_t size);
+void *xcalloc_large(size_t n); /* zeros, in large pages */
 void *xrealloc(void *p, size_t n);
 void xfree(void *p); /* for all of them, and for a Mapping */
 

@@ -25,8 +25,51 @@ static Genome read_with(const char *cpu, const char *fa, size_t size, bool text)
     return g;
 }
 
+/* Longer pieces with all that a file may hold: lines of any length, both kinds
+ * of line ends, empty lines, records, N, spaces. */
+static int mixed_files(void) {
+    enum { MOST = 1000 };
+    static const char *const cpus[] = {"sse", "avx2", "avx512", "best"};
+    static const char *const special[] = {"\n", "\r\n", "\n\n", "\n>x y\n", "N", "NNNNNNN", " ", "\n>\n", ">", "nR", "\r"};
+    unsigned state = 1;
+    for (int round = 0; round < 4000; round++) {
+        char fa[MOST + 20] = ">r\n";
+        size_t size = 3, most = 20 + (size_t)round % (MOST - 20);
+        unsigned usual = round % 5 ? 0 : 11, every = 1 + (unsigned)round % 97; /* what comes between the letters, and how often */
+        while (size < most) {
+            state = state * 1103515245 + 12345;
+            unsigned r = state >> 16;
+            if (r % every) {
+                fa[size++] = "ACGTacguTTGA"[r / 97 % 12];
+                continue;
+            }
+            const char *s = special[r / 97 % (usual ? usual : 2)];
+            memcpy(fa + size, s, strlen(s));
+            size += strlen(s);
+        }
+        /* a block of exactly this size, so that the checking build notices reading behind it */
+        char *exact = malloc(size);
+        memcpy(exact, fa, size);
+        for (int text = 0; text < 2; text++) {
+            Genome plain = read_with("plain", exact, size, text);
+            for (size_t c = 0; c < sizeof cpus / sizeof *cpus; c++) {
+                Genome fast = read_with(cpus[c], exact, size, text);
+                if (!same(&plain, &fast)) {
+                    printf("round %d, %s, text %d: %lld and %lld letters\n", round, cpus[c], text, (long long)plain.letters,
+                           (long long)fast.letters);
+                    return 1;
+                }
+                genome_close(&fast);
+            }
+            genome_close(&plain);
+        }
+        free(exact);
+    }
+    return 0;
+}
+
 int main(void) {
-    int bad = 0;
+    int bad = mixed_files();
     for (int byte = 0; byte < 256; byte++)
         for (int at = 0; at < 70 && !bad; at++)
             for (size_t size = 4 + (size_t)at; size < 140; size += 19) {
