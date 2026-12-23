@@ -4,6 +4,7 @@
  * little more than one. */
 #include "buckets.h"
 #include "check.h"
+#include "ranks.h"
 #include "scan.h"
 #include "util.h"
 #include "word_filter.h"
@@ -31,6 +32,8 @@ static double passes_for(double words) { return ceil(fmax(words, 1) / MOST_WORDS
 /* Larger tables of pairs don't fit into the second cache. */
 static bool use_pairs(int letters, int step) { return step <= 2 && letters >= step && pair_table_size(letters, step) <= 1 << 20; }
 
+static double word_count(int letters) { return (double)(1ull << 2 * letters); }
+
 /* For looking at one position; `delay`: see word_filter_delay. */
 static double per_position(int letters, int step, double words, int cpu, double delay) {
     if (use_pairs(letters, step)) { /* one load for two positions */
@@ -40,17 +43,22 @@ static double per_position(int letters, int step, double words, int cpu, double 
     }
     static const double base[CPU_LEVELS] = {1.75, 1.75, .47, .37, .36}, more[CPU_LEVELS] = {.025, .025, .012, .011, .008};
     double size = words > 5000 ? .12 * log2(words / 5000) : 0; /* the table leaves the first cache */
-    if (words > SECOND_CACHE) size += log2(words / SECOND_CACHE);
+    /* a table with a bit for every word (make_table) grows no further */
+    double most = letters <= RANKS_MOST_LETTERS ? word_count(letters) / 32 : INFINITY;
+    if (words > SECOND_CACHE) size += log2(fmax(fmin(words, most) / SECOND_CACHE, 1));
     if (cpu >= 2 && step > 16) size += .35; /* letters loaded one by one */
     return base[cpu] + size + more[cpu] * step + delay;
 }
 
 /* The words of all seeds. */
 typedef struct {
+    bool ranked; /* which of the next two is used */
     Buckets buckets;
-    uint32_t *bits; /* one of these two, the other is NULL */
+    Ranks ranks;
+    uint32_t *bits; /* one of these two, the other is NULL; perhaps those of `ranks` */
     void *pairs;
-    int shift;  /* as in WordFilter */
+    uint32_t factor; /* this and the shifts: as in WordFilter */
+    int shift, shift_second;
     bool often; /* the same */
 } Table;
 
@@ -77,8 +85,6 @@ static bool shape_given(Shape *shape) {
     *shape = s;
     return true;
 }
-
-static double word_count(int letters) { return (double)(1ull << 2 * letters); }
 
 /* The fastest shape for these queries, and its time; step 0: none is faster
  * than scan_lanes for all of them, or than `limit`. */
@@ -114,7 +120,8 @@ static Shape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k,
             time += positions * per_position(letters, steps[s], each, cpu, delay) * passes * share - least;
             if (use_pairs(letters, steps[s])) time += .1 * (double)pair_table_size(letters, steps[s]) * passes * share; /* emptying the table */
             /* the seed of a candidate then has to be loaded first */
-            if (each > SECOND_CACHE) time += positions * words / word_count(letters) * 5 * log2(each / SECOND_CACHE);
+            if (each > SECOND_CACHE)
+                time += positions * words / word_count(letters) * (letters <= RANKS_MOST_LETTERS ? 1 : 5) * log2(each / SECOND_CACHE);
             if (time < best_time) best_time = time, best = (Shape){letters, steps[s], false};
         }
     }
@@ -132,7 +139,9 @@ double scan_seeds_time(const Genome *g, const Query *q, int64_t n, int64_t k, do
 static Table make_table(const Seeds *s, int letters, int step) {
     int bits = MIN_BITS; /* 32 per word, but only 16 where the table is larger than half of the second cache */
     while (bits < MAX_BITS && s->count << (bits < LARGE_BITS ? 5 : 4) > 1ll << bits) bits++;
-    Table t = {buckets_make(s->s, s->count, bits > 12 + 4 ? bits - 4 : 12), NULL, NULL, 32 - bits, false};
+    Table t = {.ranked = ranks_fit(s->count, letters), .factor = WORD_HASH, .shift = 32 - bits, .shift_second = 27 - bits};
+    if (t.ranked) t.ranks = ranks_make(s->s, s->count, letters);
+    else t.buckets = buckets_make(s->s, s->count, bits > 12 + 4 ? bits - 4 : 12);
     double count = (double)s->count, marked = 1 - exp(-2 * count / (double)(1ll << bits)); /* share of the bits */
     t.often = marked * marked + count / word_count(letters) > .01;
     if (use_pairs(letters, step)) {
@@ -141,9 +150,27 @@ static Table make_table(const Seeds *s, int letters, int step) {
         for (int64_t i = 0; i < s->count; i++) pair_mark(t.pairs, s->s[i].word, letters, step);
         return t;
     }
+    if (t.ranked && 2 * letters <= bits + 1) { /* the bits that are there anyway, and no false hits */
+        t.bits = t.ranks.bits;
+        t.factor = 1, t.shift = t.shift_second = 0;
+        t.often = count / word_count(letters) > .01;
+        return t;
+    }
     t.bits = xcalloc((size_t)1 << (bits - 5), 4);
     for (int64_t i = 0; i < s->count; i++) t.bits[(s->s[i].word * WORD_HASH >> t.shift) / 32] |= word_bits(s->s[i].word, t.shift);
     return t;
+}
+
+static void free_table(Table *t) {
+    if (!t->ranked || t->bits != t->ranks.bits) xfree(t->bits);
+    xfree(t->pairs);
+    if (t->ranked) ranks_free(&t->ranks);
+    else buckets_free(&t->buckets);
+}
+
+static void look_up(const Table *t, Checker *check, const uint8_t *packed, int64_t from, const uint32_t *place, int64_t n) {
+    if (t->ranked) ranks_look_up(&t->ranks, check, packed, from, place, n);
+    else buckets_look_up(&t->buckets, check, packed, from, place, n);
 }
 
 /* --- scanning ------------------------------------------------------------- */
@@ -154,16 +181,17 @@ static void do_chunk(void *ctx, int64_t task, int worker) {
     int step = c->shape.step;
     uint32_t found[BLOCK + 16];
     int64_t from = task * c->chunk * step, end = min64(from + c->chunk * step, c->g->letters);
-    WordFilter f = {packed, c->shape.letters, step, c->table.bits, c->table.shift, c->table.pairs, c->table.often};
+    const Table *t = &c->table;
+    WordFilter f = {packed, c->shape.letters, step, t->bits, t->factor, t->shift, t->shift_second, t->pairs, t->often};
     checker_begin(check, from, end);
     while (from < end) {
         int64_t count = min64((end - from) / step / 64 * 64, BLOCK);
         if (count) {
             int64_t n = c->filter(&f, from, count, found);
-            buckets_look_up(&c->table.buckets, check, packed, from, found, n);
+            look_up(&c->table, check, packed, from, found, n);
             from += count * step;
         } else { /* the last few: the filter would read too far */
-            buckets_look_up(&c->table.buckets, check, packed, from, &(uint32_t){0}, 1);
+            look_up(&c->table, check, packed, from, &(uint32_t){0}, 1);
             from += step;
         }
     }
@@ -180,14 +208,13 @@ static void look_for(const Genome *g, const Query *q, int64_t n, const SearchOpt
     c.chunk = (chunk / shape.step / 64 + 1) * 64;
     c.check = xmalloc((size_t)o->threads * sizeof *c.check);
     for (int i = 0; i < o->threads; i++) checker_init(&c.check[i], g, q, n, o->k, seeds);
-    trace("table with %d bits", 32 - c.table.shift);
+    trace("table for the words");
     int64_t each = c.chunk * shape.step;
     run_tasks(o->threads, (g->letters + each - 1) / each, do_chunk, &c);
     trace("scanned");
     checkers_finish(c.check, o->threads, windows);
     xfree(c.check);
-    xfree(c.table.bits), xfree(c.table.pairs);
-    buckets_free(&c.table.buckets);
+    free_table(&c.table);
 }
 
 void scan_seeds(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows) {

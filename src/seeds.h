@@ -27,7 +27,10 @@ enum { SEED_MOST_EXACT = 29 /* as many as genome_letters29 loads */, SEED_MAX_LE
 
 /* 16 bytes, because there may be hundreds of thousands. */
 typedef struct {
-    uint32_t word;  /* q letters, 2 bits each, the first one lowest */
+    union {
+        uint32_t word; /* q letters, 2 bits each, the first one lowest */
+        uint32_t next; /* in ranks.h, where the place of a seed tells its word: another seed for it, or 0 */
+    };
     int32_t at;     /* the word's place in the query, if there are no errors before it */
     uint32_t part : 27;   /* number of the part, among those of all queries */
     uint32_t letters : 5; /* in the word, 1 to 16 */

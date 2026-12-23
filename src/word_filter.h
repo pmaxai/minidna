@@ -4,6 +4,9 @@
  * Every word marks two bits of the same entry (a "blocked" Bloom filter, Putze,
  * Sanders & Singler 2007): one load tells both.
  *
+ * Where there are so many words that this table would be as large as one with a
+ * bit for every possible word, it is that one: then there are no false hits.
+ *
  * Or, for steps 1 and 2 and words that are not too long, without false hits and
  * with half as many loads ("pairs"): the words at two neighbouring positions
  * share all letters but `step` at each end. So one entry for the letters in the
@@ -21,7 +24,9 @@ typedef struct {
     int letters;           /* per word, up to 16; up to 14 for step 2, up to 13 for step 1 */
     int step;              /* 1, 2 or a multiple of 4: distance of the positions */
     const uint32_t *bits;  /* the table: word_bits() of bits[hash / 32] */
-    int shift;             /* 32 - log2(size of the table in bits); 5 to 27 */
+    uint32_t factor;       /* hash = word * factor >> shift; WORD_HASH, or 1 where the table has a bit for every word */
+    int shift;             /* 32 - log2(size of the table in bits), 5 to 27; with a bit for every word 0 */
+    int shift_second;      /* for the second bit: 5 less, or also 0 */
     const void *pairs;     /* the other kind of table (pair_mark), 4 more bytes readable, or NULL */
     bool often;            /* whether more than about one of 100 positions is found: changes only the speed */
 } WordFilter;

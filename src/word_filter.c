@@ -15,9 +15,9 @@ static int64_t filter_plain(const WordFilter *f, int64_t from, int64_t count, ui
         uint32_t v;
         memcpy(&v, p + i * stride, 4);
         for (int r = 0; r < per_byte; r++) {
-            uint32_t product = (v >> (2 * r * f->step) & mask) * WORD_HASH, h = product >> f->shift, bits = f->bits[h / 32];
+            uint32_t product = (v >> (2 * r * f->step) & mask) * f->factor, h = product >> f->shift, bits = f->bits[h / 32];
             out[n] = (uint32_t)(i * stride * 4 + r * f->step);
-            n += bits >> (h % 32) & bits >> (product >> (f->shift - 5)) % 32 & 1;
+            n += bits >> (h % 32) & bits >> (product >> f->shift_second) % 32 & 1;
         }
     }
     return n;
@@ -141,8 +141,8 @@ __attribute__((target("avx2,popcnt"), always_inline)) static inline int64_t look
     int64_t n = 0;
     const uint8_t *p = f->packed + from / 4;
     int per_byte = f->step < 4 ? 4 / f->step : 1, t = f->step < 4 ? 1 : f->step / 4;
-    const __m256i mask = _mm256_set1_epi32((int)word_mask(f->letters)), mul = _mm256_set1_epi32((int)WORD_HASH);
-    const __m128i shift = _mm_cvtsi32_si128(f->shift), between = _mm_cvtsi32_si128(2 * f->step), shift_second = _mm_cvtsi32_si128(f->shift - 5);
+    const __m256i mask = _mm256_set1_epi32((int)word_mask(f->letters)), mul = _mm256_set1_epi32((int)f->factor);
+    const __m128i shift = _mm_cvtsi32_si128(f->shift), between = _mm_cvtsi32_si128(2 * f->step), shift_second = _mm_cvtsi32_si128(f->shift_second);
     const __m256i lane = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
     const __m256i dwords = _mm256_setr_epi32(0, 1, 2, 3, t, t + 1, t + 2, t + 3);
     const __m256i shuffle = _mm256_add_epi32(_mm256_mullo_epi32(_mm256_and_si256(lane, _mm256_set1_epi32(3)),
@@ -181,8 +181,8 @@ __attribute__((target("avx512f,avx512bw,avx512dq,avx512vl"))) static int64_t fil
     int64_t n = 0;
     const uint8_t *p = f->packed + from / 4;
     int per_byte = f->step < 4 ? 4 / f->step : 1, t = f->step < 4 ? 1 : f->step / 4;
-    const __m512i mask = _mm512_set1_epi32((int)word_mask(f->letters)), mul = _mm512_set1_epi32((int)WORD_HASH);
-    const __m128i shift = _mm_cvtsi32_si128(f->shift), between = _mm_cvtsi32_si128(2 * f->step), shift_second = _mm_cvtsi32_si128(f->shift - 5);
+    const __m512i mask = _mm512_set1_epi32((int)word_mask(f->letters)), mul = _mm512_set1_epi32((int)f->factor);
+    const __m128i shift = _mm_cvtsi32_si128(f->shift), between = _mm_cvtsi32_si128(2 * f->step), shift_second = _mm_cvtsi32_si128(f->shift_second);
     const __m512i lane = _mm512_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
     const __m512i offset = _mm512_mullo_epi32(lane, _mm512_set1_epi32(t)), one = _mm512_set1_epi32(1);
     const __m512i dwords = _mm512_add_epi32(_mm512_and_si512(lane, _mm512_set1_epi32(3)),
