@@ -1,5 +1,6 @@
 /* See seeds.h. */
 #include "seeds.h"
+#include "genome.h"
 #include "util.h"
 #include <math.h>
 #include <string.h>
@@ -115,6 +116,8 @@ typedef struct {
     Seeds *out;
     Seed seed;
     const uint8_t *set; /* of the part */
+    const uint8_t *packed; /* the same letters if there is only one in each set, else NULL */
+    int64_t at;            /* where the part begins in there */
     uint64_t match[4];  /* bit i: letter i of the part matches */
     uint64_t end;       /* the bit behind the last letter: everything goes from there on */
     int len;            /* letters of the part, at most 62 */
@@ -123,7 +126,7 @@ typedef struct {
 } Lister;
 
 static void add_seed(Lister *l, uint32_t word, int letters) {
-    l->out->s = grow(l->out->s, &l->out->cap, l->out->count + 1, sizeof(Seed));
+    if (l->out->count == l->out->cap) l->out->s = grow(l->out->s, &l->out->cap, l->out->count + 1, sizeof(Seed));
     Seed *s = &l->out->s[l->out->count++];
     *s = l->seed;
     s->word = word;
@@ -133,12 +136,33 @@ static void add_seed(Lister *l, uint32_t word, int letters) {
 /* All errors are used up and the word stands right before letter i of the
  * part: only the exact letters can follow, and anything behind the part. */
 static void follow(Lister *l, int i, int depth, uint32_t word) {
+    if (l->packed && i < l->len && depth < l->letters) {
+        int n = l->len - i < l->letters - depth ? l->len - i : l->letters - depth; /* at most 16 */
+        word |= (uint32_t)(genome_letters29(l->packed, l->at + i) & ((1ull << 2 * n) - 1)) << 2 * depth;
+        i += n, depth += n;
+    }
     for (; depth < l->letters && !(l->open && i >= l->len); depth++, i++) {
         uint32_t set = i >= l->len ? 15 : l->set[i];
         for (; set & (set - 1); set &= set - 1) follow(l, i + 1, depth + 1, word | (uint32_t)__builtin_ctz(set) << (2 * depth));
         word |= (uint32_t)__builtin_ctz(set) << (2 * depth);
     }
     add_seed(l, word, depth);
+}
+
+/* The same if it may stand before any of the letters in `state`. */
+static void follow_all(Lister *l, uint64_t state, int depth, uint32_t word) {
+    if (!(state & (state - 1))) {
+        follow(l, __builtin_ctzll(state), depth, word);
+        return;
+    }
+    if (depth == l->letters || (l->open && (state & l->end))) {
+        add_seed(l, word, depth);
+        return;
+    }
+    for (uint32_t c = 0; c < 4; c++) {
+        uint64_t next = (state & l->match[c]) << 1 | (state & l->end);
+        if (next) follow_all(l, next, depth + 1, word | c << (2 * depth));
+    }
 }
 
 /* state[d]: bit i is set when the first i letters of the part can stand before
@@ -149,14 +173,14 @@ static void extend(Lister *l, const uint64_t *state, int depth, uint32_t word) {
         add_seed(l, word, depth);
         return;
     }
-    uint64_t last = state[l->errors], others = last & (last - 1);
-    for (int d = 0; d < l->errors; d++) others |= state[d];
-    if (l->open && ((last | others) & l->end)) { /* through the part: every letter fits from here on */
-        add_seed(l, word, depth);
+    uint64_t fewer = 0; /* with errors left */
+    for (int d = 0; d < l->errors; d++) fewer |= state[d];
+    if (!fewer) {
+        follow_all(l, state[l->errors], depth, word);
         return;
     }
-    if (!others) {
-        follow(l, __builtin_ctzll(last), depth, word);
+    if (l->open && ((state[l->errors] | fewer) & l->end)) { /* through the part: every letter fits from here on */
+        add_seed(l, word, depth);
         return;
     }
     for (uint32_t c = 0; c < 4; c++) {
@@ -183,6 +207,8 @@ static void list_part(Seeds *out, const Query *q, uint32_t index, const Part *p,
         /* without errors only the letters from the offset on are needed */
         int from = p->errors ? 0 : (int)min64(o, p->len), len = (int)min64(p->len - from, 62);
         l.set = q->set + p->start + from;
+        l.packed = q->plain ? q->packed : NULL;
+        l.at = p->start + from;
         l.len = len;
         l.end = 1ull << len;
         for (int i = 0; p->errors && i < len; i++)

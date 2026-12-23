@@ -22,7 +22,7 @@ typedef enum { NIBBLES, THREES } Kind; /* THREES: triples */
 static const Shape shape = {12, 4, true};
 
 /* Nanoseconds, like in scan_seeds.c. READING is for the first pass only. */
-static const double PER_WORD = 100, PER_CANDIDATE[CPU_LEVELS] = {80, 80, 60, 40, 34}, PER_LOOK_UP = 6, READING = .04, FIXED = 40000;
+static const double PER_WORD = 170, PER_CANDIDATE[CPU_LEVELS] = {80, 80, 60, 40, 34}, PER_LOOK_UP = 6, READING = .04, FIXED = 40000;
 
 /* One query, or a few: the filter, and the seeds sorted by the hash of their first letters. */
 typedef struct {

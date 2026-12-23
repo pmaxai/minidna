@@ -41,6 +41,7 @@
 | scan | positions found written down without asking whether there are any (`nibbles`; `seeds` with AVX2 if more than 1% are found) | default | one guide, `nibbles`: SSSE3 50 -> 35 ms, AVX2 32 -> 23, AVX-512 17 -> 14.6; `seeds` with AVX2, 200 guides 158 -> 124 ms, but 100 letters 10 errors 21 -> 25 if always done | see git log |
 | check | queries longer than 64 letters: the section of 64 lies next to the seed's part, not around it, and is prepared once | default | 100m letters with repeats, 1000 reads of 150 letters 166 -> 155 ms, 300 of 100 letters 10 errors 273 -> 253; index, 3 of 200 letters 20 errors 23.3 -> 20.4 | see git log |
 | scan | seeds: 16 instead of 32 bits per word where the table takes more than half of the second cache | default | 1000 guides 351 -> 312 ms | see git log |
+| scan | listing words: once all errors are used up the other letters come from the packed query, and the automaton goes on with one state; sharing words out with 8 groups at a time (VPOPCNTDQ) | default | 62,000 words 2.6 -> 1.7 ms, 1.8 million 94 -> 48; ecoli/200 guides 11.7 -> 10.1 ms, 300 of 100 letters 10 errors 24.8 -> 21.0 | see git log |
 
 Status is one of: default, kept, dropped, returned, in progress.
 

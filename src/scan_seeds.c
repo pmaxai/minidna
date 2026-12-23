@@ -21,7 +21,7 @@ enum {
 
 /* Nanoseconds, measured on one processor with tools/words.sh; only their
  * proportions matter. The arrays go by cpu_level(). */
-static const double PER_WORD = 80;
+static const double PER_WORD = 55;
 static const double FIXED = 30000; /* choosing, and the tables: a short genome is done before that */
 static const double PER_CANDIDATE[CPU_LEVELS] = {90, 90, 60, 45, 38};
 static const double SECOND_CACHE = 130000; /* with more words the table and the seeds don't fit in there */
