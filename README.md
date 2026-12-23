@@ -6,25 +6,24 @@ The goal is to be the fastest exact search of its kind on an ordinary computer, 
 
 ## State (2026-12-23)
 
-This is the starting point, before the first agent run: a simple scan that gives the right answers and is not fast yet.
+All nine stages of [SPEC.md](SPEC.md) pass their public tests (1012 of 1012): scan, packed files, seed index, IUPAC letters, alignments, shell, damaged files. minidna gives exactly the hits that Sassy finds in every benchmark.
 
-| Stage | What | Public tests |
-|---|---|---|
-| 1 | scan, patterns up to 64 letters | 155/155 |
-| 2 | FASTA as it comes, counting, errors | 123/123 |
-| 3 | long patterns, many errors, many patterns | 105/105 |
-| 4–9 | packed files, index, IUPAC letters, alignments, shell, damaged files | not started |
+Milliseconds per pattern, one thread, forward strand, all hits (2 cores, Intel Xeon @ 2.10GHz with AVX-512; `python3 tests/bench.py`). minidna is timed from start to exit, the others for the search alone; Edlib only finds the best places, the other two all of them.
 
-Milliseconds per pattern, one thread (2 cores, Intel Xeon @ 2.10GHz; `python3 tests/bench.py`). minidna is timed including the start and reading the FASTA file, the others for the search alone; Edlib only finds the best places, the other two all of them.
+| Genome | Pattern | minidna, FASTA | packed | index | Edlib | Sassy |
+|---|---|---|---|---|---|---|
+| *E. coli*, 4.9 million letters | 23 letters, 3 errors | 0.74 | 0.41 | 0.35 | 29 | 4.1 |
+| | 100 letters, 4 errors | 0.56 | 0.24 | 0.21 | 30 | 3.5 |
+| | 1000 letters, 40 errors | 2.5 | 1.3 | 1.4 | 60 | 15 |
+| | 200 patterns of 23 letters, 3 errors | 0.08 | 0.07 | 0.10 | | 3.8 |
+| synthetic, 100 million letters | 23 letters, 3 errors | 12 | 4.0 | 1.9 | 1064 | 210 |
+| | 100 letters, 4 errors | 7.8 | 1.2 | 0.25 | 654 | 334 |
+| | 1000 letters, 40 errors | 24 | 2.9 | 1.2 | 996 | 333 |
+| | 200 patterns of 23 letters, 3 errors | 1.2 | 0.87 | 1.0 | | |
 
-| Genome | Pattern | minidna | Edlib | Sassy |
-|---|---|---|---|---|
-| *E. coli*, 4.9 million letters | 23 letters, 3 errors | 32 | 38 | 4.5 |
-| | 100 letters, 4 errors | 40 | 44 | 4.5 |
-| | 1000 letters, 40 errors | 294 | 57 | 14 |
-| synthetic, 100 million letters | 23 letters, 3 errors | 656 | 689 | 168 |
-| | 100 letters, 4 errors | 959 | 610 | 211 |
-| | 1000 letters, 40 errors | 4978 | 1352 | 322 |
+The rows without a number of patterns use 10 patterns (4 for 1000 letters), and minidna answers them all in one pass while the others take one after the other. With a single pattern in the packed 100 million letters, minidna needs 18 ms for 23 letters and 8 ms for 100 letters, Sassy 159 and 212 ms (best of several runs).
+
+A synthetic genome as large as the human one (3.1 billion letters) works on a computer with 8 GB of memory: packing it with the index takes 31 seconds (0.78 GB for the letters, 3.4 GB for the index), and finding 10 patterns of 100 letters with up to 4 errors takes about 15 ms once the file is in the system's cache.
 
 ## Quick start
 
@@ -37,12 +36,21 @@ p1	demo	4	10	-	1
 p2	demo	12	17	-	0
 ```
 
+Packed files open at once and are searched faster, most of all with an index:
+
+```
+$ ./minidna pack --index genome.fa -o genome.mdna
+$ ./minidna search -k 3 -p ACGTTGCATTGCAGGATCCATGG genome.mdna
+$ ./minidna shell genome.mdna
+```
+
 The columns: pattern, record, start, end, strand, number of errors. Positions count from 0, and the end is not included. `gcc` or `clang` is enough to build it.
 
 ## Files
 
 - [SPEC.md](SPEC.md): what minidna must do, the stages and the speed goals.
 - [AGENTS.md](AGENTS.md): how the agents work.
+- [docs/USAGE.md](docs/USAGE.md): every command with examples. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how it works. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): building, testing, measuring.
 - [PROGRESS.md](PROGRESS.md), [EXPERIMENTS.md](EXPERIMENTS.md): where they are and what they tried.
 - `tests/run.py` (tests), `tests/oracle.c` (the slow reference search that defines the answers), `tests/bench.py` (benchmarks), `tools/setup.sh` (gets the rivals and the *E. coli* genome).
 
