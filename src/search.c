@@ -20,14 +20,25 @@ static void find_all(const Genome *g, const Query *q, int64_t n, const SearchOpt
     for (int64_t i = 0; i < n; i++) windows_add(&windows[i], 0, g->letters);
 }
 
+/* The scan that should be fastest for these queries, and its time. */
+static FindFn fastest(const Genome *g, const Query *q, int64_t n, int64_t k, double *time) {
+    FindFn best = scan_seeds;
+    *time = scan_seeds_time(g, q, n, k);
+    double bytes = scan_bytes_time(g, q, n, k), nibbles = scan_nibbles_time(g, q, n, k);
+    if (bytes < *time) *time = bytes, best = scan_bytes;
+    if (nibbles < *time) *time = nibbles, best = scan_nibbles;
+    return best;
+}
+
 static void find_fastest(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows) {
-    FindFn find = scan_bytes_time(g, q, n, o->k) < scan_seeds_time(g, q, n, o->k) ? scan_bytes : scan_seeds;
-    find(g, q, n, o, windows);
+    double time;
+    fastest(g, q, n, o->k, &time)(g, q, n, o, windows);
 }
 
 static double fastest_time(const Genome *g, const Query *q, int64_t n, int64_t k) {
-    double a = scan_seeds_time(g, q, n, k), b = scan_bytes_time(g, q, n, k);
-    return a < b ? a : b;
+    double time;
+    fastest(g, q, n, k, &time);
+    return time;
 }
 
 typedef struct {
@@ -35,7 +46,7 @@ typedef struct {
     FindFn find;
 } Method;
 /* The first one is the default. */
-static const Method scans[] = {{"auto", find_fastest}, {"seeds", scan_seeds}, {"bytes", scan_bytes}, {"lanes", scan_lanes}, {"myers64", find_all}, {NULL, NULL}};
+static const Method scans[] = {{"auto", find_fastest}, {"seeds", scan_seeds}, {"bytes", scan_bytes}, {"nibbles", scan_nibbles}, {"lanes", scan_lanes}, {"myers64", find_all}, {NULL, NULL}};
 static const Method indexes[] = {{"words", NULL}, {"none", NULL}, {NULL, NULL}};
 
 /* The method that the environment variable names, else the first one. */

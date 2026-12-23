@@ -1,8 +1,10 @@
-/* The scan method "bytes": seeds like in scan_seeds.c, but found with a filter
- * for whole bytes (byte_filter.h). It is several times faster per query, and
- * takes one pass per query; so it is for few queries. */
+/* The scan methods "bytes" and "nibbles": seeds like in scan_seeds.c, but found
+ * with a filter for whole bytes (byte_filter.h) or half ones
+ * (nibble_filter.h). They are several times faster per query, and take one
+ * pass per query; so they are for few queries. */
 #include "byte_filter.h"
 #include "check.h"
+#include "nibble_filter.h"
 #include "scan.h"
 #include "util.h"
 #include <math.h>
@@ -13,17 +15,23 @@ enum {
     CHUNK = 1 << 19, /* bytes per task */
     BLOCK = 1 << 13, /* bytes looked at for one query after the other, so that they stay in the first cache */
     BUCKET_BITS = 10,
-    MOST_WORDS = 2200, /* more fill the 8 groups of the filter so that it lets nearly everything pass */
+    MOST_WORDS = 2200, /* more fill the 8 groups of the byte filter so that it lets nearly everything pass */
+    MOST_WORDS_NIBBLES = 20000,
 };
 static const Shape shape = {12, 4, true};
 
-/* Nanoseconds, like in scan_seeds.c. A candidate comes with about 8 places
- * where the filter was wrong. READING is for the first query only. */
+/* Nanoseconds, like in scan_seeds.c. A candidate of the byte filter comes with
+ * about 8 places where the filter was wrong; for the nibble filter these are
+ * counted on their own. READING is for the first query only. */
 static const double PER_WORD = 100, PER_CANDIDATE = 120, PER_POSITION = .1, READING = .18, FIXED = 40000;
+static const double PER_CANDIDATE_NIBBLES[4] = {100, 100, 70, 55}, READING_NIBBLES = .1;
 
 /* One query: its filter, and its seeds sorted by the hash of their first letters. */
 typedef struct {
-    ByteFilter filter;
+    union {
+        ByteFilter bytes;
+        NibbleFilter nibbles;
+    } filter;
     Seed *seed;
     uint32_t *first;
     uint32_t mask; /* the letters that all seeds have */
@@ -34,13 +42,14 @@ typedef struct {
     const Genome *g;
     Pass *pass;
     int64_t passes, chunk;
-    ByteFilterFn filter;
+    ByteFilterFn bytes; /* one of these */
+    NibbleFilterFn nibbles;
     Checker *check; /* one per thread */
 } Scan;
 
 static uint32_t bucket(const Pass *p, uint32_t word) { return (word & p->mask) * 0x9e3779b1u >> (32 - BUCKET_BITS); }
 
-static double make_pass(Pass *p, const Seed *s, int64_t n, const Query *q) {
+static double make_pass(Pass *p, const Seed *s, int64_t n, const Query *q, bool nibbles) {
     int least = SEED_MAX_LETTERS;
     for (int64_t i = 0; i < n; i++) least = s[i].letters < least ? s[i].letters : least;
     p->mask = (1u << 2 * least) - 1;
@@ -56,7 +65,7 @@ static double make_pass(Pass *p, const Seed *s, int64_t n, const Query *q) {
         uint32_t known = s[i].letters < 8 ? 1u << 2 * s[i].letters : 1u << 16;
         for (uint32_t w = s[i].word & (known - 1); w < 1u << 16; w += known) p->begin[w / 8] |= (uint8_t)(1u << w % 8);
     }
-    return byte_filter_make(&p->filter, s, n, q);
+    return nibbles ? nibble_filter_make(&p->filter.nibbles, s, n, cpu_level()) : byte_filter_make(&p->filter.bytes, s, n, q);
 }
 
 static void look_up(const Pass *p, Checker *check, uint32_t text, int64_t pos) {
@@ -76,41 +85,62 @@ static void do_chunk(void *ctx, int64_t task, int worker) {
         /* up to 63 bytes too many: there are PACKED_PAD of them */
         int64_t count = (min64(end - from, BLOCK) + 63) / 64 * 64;
         for (int64_t p = 0; p < c->passes; p++) {
-            int64_t n = c->filter(&c->pass[p].filter, packed + from, count, found);
+            const Pass *pass = &c->pass[p];
+            int64_t n = c->bytes ? c->bytes(&pass->filter.bytes, packed + from, count, found)
+                                 : c->nibbles(&pass->filter.nibbles, packed + from, count, found);
             /* a second look, at 8 letters together; without a branch, because it often says no */
             int64_t kept = 0;
             for (int64_t i = 0; i < n; i++) {
                 uint16_t at = found[i], w;
                 memcpy(&w, packed + from + at, 2);
                 found[kept] = at;
-                kept += c->pass[p].begin[w / 8] >> w % 8 & 1;
+                kept += pass->begin[w / 8] >> w % 8 & 1;
             }
             for (int64_t i = 0; i < kept; i++) {
                 int64_t pos = (from + found[i]) * 4;
-                if (pos < c->g->letters) look_up(&c->pass[p], check, (uint32_t)genome_letters32(packed, pos), pos);
+                if (pos < c->g->letters) look_up(pass, check, (uint32_t)genome_letters32(packed, pos), pos);
             }
         }
     }
     checker_flush(check);
 }
 
+static SeedCosts costs_of(const Genome *g, bool nibbles) {
+    return (SeedCosts){PER_WORD, nibbles ? PER_CANDIDATE_NIBBLES[cpu_level()] : PER_CANDIDATE, (double)g->letters / 4};
+}
+
 double scan_bytes_time(const Genome *g, const Query *q, int64_t n, int64_t k) {
     if (!byte_filter_fast()) return INFINITY;
-    double positions = (double)g->letters / 4, time = FIXED + positions * READING;
-    SeedCosts costs = {PER_WORD, PER_CANDIDATE, positions};
+    SeedCosts costs = costs_of(g, false);
+    double time = FIXED + costs.positions * READING;
     for (int64_t i = 0; i < n; i++) {
         double cost;
         Cut cut = seeds_cut(&q[i], k, shape, &costs, &cost);
         if (!cut.parts || cut.words > MOST_WORDS) return INFINITY;
-        time += cost + positions * PER_POSITION;
+        time += cost + costs.positions * PER_POSITION;
     }
     return time;
 }
 
-void scan_bytes(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows) {
-    Scan c = {.g = g, .filter = byte_filter()};
+double scan_nibbles_time(const Genome *g, const Query *q, int64_t n, int64_t k) {
+    SeedCosts costs = costs_of(g, true);
+    NibbleCosts filter = nibble_filter_costs(cpu_level());
+    double time = FIXED + costs.positions * READING_NIBBLES;
+    for (int64_t i = 0; i < n; i++) {
+        double cost, look = INFINITY;
+        Cut cut = seeds_cut(&q[i], k, shape, &costs, &cost);
+        if (!cut.parts || cut.words > MOST_WORDS_NIBBLES) return INFINITY;
+        for (int rounds = 1; rounds <= NIBBLE_MOST_ROUNDS; rounds *= 2)
+            look = fmin(look, rounds * filter.round + nibble_filter_guess(cut.words, rounds) * filter.passed);
+        time += cost + costs.positions * (look + filter.fixed);
+    }
+    return time;
+}
+
+static void scan(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows, bool nibbles) {
+    Scan c = {.g = g, .bytes = nibbles ? NULL : byte_filter(), .nibbles = nibble_filter(cpu_level())};
     Seeds seeds = {0};
-    SeedCosts costs = {PER_WORD, PER_CANDIDATE, (double)g->letters / 4};
+    SeedCosts costs = costs_of(g, nibbles);
     char *memory = xmalloc((size_t)n * sizeof(Pass) + 64);
     c.pass = (Pass *)(void *)(memory + (64 - (uintptr_t)memory % 64));
     double chance = 0;
@@ -123,9 +153,9 @@ void scan_bytes(const Genome *g, const Query *q, int64_t n, const SearchOptions 
         }
         seeds.count = 0;
         seeds_list(&seeds, &q[i], (uint32_t)i, o->k, cut, shape);
-        chance += make_pass(&c.pass[c.passes++], seeds.s, seeds.count, &q[i]);
+        chance += make_pass(&c.pass[c.passes++], seeds.s, seeds.count, &q[i], nibbles);
     }
-    trace("bytes: %lld queries, %.4f %% of the positions pass by chance", (long long)c.passes, chance * 100);
+    trace("%s: %lld queries, %.4f %% of the positions pass by chance", nibbles ? "nibbles" : "bytes", (long long)c.passes, chance * 100);
     if (c.passes) {
         c.chunk = o->piece ? o->piece * 64 : CHUNK;
         c.check = xmalloc((size_t)o->threads * sizeof *c.check);
@@ -138,4 +168,12 @@ void scan_bytes(const Genome *g, const Query *q, int64_t n, const SearchOptions 
     for (int64_t i = 0; i < c.passes; i++) xfree(c.pass[i].seed), xfree(c.pass[i].first);
     xfree(memory);
     xfree(seeds.s);
+}
+
+void scan_bytes(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows) {
+    scan(g, q, n, o, windows, false);
+}
+
+void scan_nibbles(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows) {
+    scan(g, q, n, o, windows, true);
 }
