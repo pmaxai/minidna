@@ -82,6 +82,10 @@ void genome_close(Genome *g) {
     *g = (Genome){0};
 }
 
+void genome_expect(const Genome *g, bool scattered) {
+    if (g->map) madvise(g->map, (size_t)g->map_size, scattered ? MADV_RANDOM : MADV_NORMAL);
+}
+
 int64_t genome_record_at(const Genome *g, int64_t pos) {
     int64_t lo = 0, hi = g->records - 1; /* the last record that starts at or before pos */
     while (lo < hi) {

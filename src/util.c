@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -46,6 +47,14 @@ static void *checked(void *p) {
 }
 
 void *xmalloc(size_t n) { return checked(malloc(n ? n : 1)); }
+void *xmalloc_large(size_t n) {
+    size_t page = (size_t)1 << 21, size = (n + page) / page * page;
+    void *p = checked(aligned_alloc(page, size));
+#ifdef MADV_HUGEPAGE
+    madvise(p, size, MADV_HUGEPAGE);
+#endif
+    return p;
+}
 void *xcalloc(size_t count, size_t size) { return checked(calloc(count ? count : 1, size ? size : 1)); }
 void *xrealloc(void *p, size_t n) { return checked(realloc(p, n ? n : 1)); }
 

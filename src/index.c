@@ -1,16 +1,23 @@
-/* Building the index: counting sort. Each thread takes a range of words and
- * reads the whole genome for it, so no thread needs a table of its own. */
+/* Building the index: a counting sort in two steps, so that the memory being
+ * written to stays small. First the positions go into up to 1024 buckets by the
+ * first letters of their word, right inside the final array. Then each bucket
+ * is sorted by itself, reading the words again from the genome. */
 #include "index.h"
 #include "genome.h"
 #include "util.h"
 #include <stdlib.h>
 #include <string.h>
 
+enum { BUCKET_BITS = 10, AHEAD = 32 };
+
 typedef struct {
     const Genome *g;
-    int letters, step, parts;
+    int letters, step, parts, buckets, down; /* bucket = word >> down */
     uint32_t *first, *pos;
-    bool placing; /* second pass */
+    int64_t *next;    /* next[part * buckets + bucket]: how many, then where the next one goes */
+    int64_t *begin;   /* of each bucket, and the end */
+    uint32_t **spare; /* per thread: a copy of a bucket, and the words in it */
+    bool placing;
 } Build;
 
 /* The pieces between long runs of letters like N, whose words would be useless. */
@@ -28,20 +35,45 @@ static bool next_piece(const Genome *g, int letters, int64_t *run, Piece *p) {
     return true;
 }
 
-static void do_words(void *ctx, int64_t part, int worker) {
+static inline uint32_t word_at(const Build *b, int64_t i) {
+    return genome_word_first_high((uint32_t)genome_letters32(b->g->packed, i * b->step), b->letters);
+}
+
+/* First step, for one part of the genome. */
+static void do_part(void *ctx, int64_t part, int worker) {
     (void)worker;
     Build *b = ctx;
-    int64_t words = 1ll << 2 * b->letters;
-    uint32_t low = (uint32_t)(words * part / b->parts), high = (uint32_t)(words * (part + 1) / b->parts - 1);
-    int64_t run = 0;
+    int64_t *next = b->next + part * b->buckets, positions = b->g->letters / b->step + 1;
+    int64_t low = positions * part / b->parts, high = positions * (part + 1) / b->parts, run = 0;
     Piece p;
-    while (next_piece(b->g, b->letters, &run, &p))
-        for (int64_t i = (max64(p.from, 0) + b->step - 1) / b->step * b->step; i < p.to; i += b->step) {
-            uint32_t w = genome_word_first_high((uint32_t)genome_letters32(b->g->packed, i), b->letters);
-            if (w - low > high - low) continue;
-            if (b->placing) b->pos[b->first[w + 1]++] = (uint32_t)(i / b->step);
-            else b->first[w + 2]++;
-        }
+    while (next_piece(b->g, b->letters, &run, &p)) {
+        int64_t i = max64(low, (max64(p.from, 0) + b->step - 1) / b->step), end = min64(high, (p.to + b->step - 1) / b->step);
+        if (b->placing)
+            for (; i < end; i++) b->pos[next[word_at(b, i) >> b->down]++] = (uint32_t)i;
+        else
+            for (; i < end; i++) next[word_at(b, i) >> b->down]++;
+    }
+}
+
+/* Second step, for one bucket. */
+static void do_bucket(void *ctx, int64_t bucket, int worker) {
+    Build *b = ctx;
+    uint32_t *pos = b->pos + b->begin[bucket], *copy = b->spare[worker], mask = (1u << b->down) - 1;
+    int64_t n = b->begin[bucket + 1] - b->begin[bucket];
+    uint32_t *word = copy + n, *first = b->first + (bucket << b->down);
+    memcpy(copy, pos, (size_t)n * sizeof *copy);
+    uint32_t *count = xcalloc((size_t)mask + 2, sizeof *count);
+    for (int64_t i = 0; i < n; i++) {
+        if (i + AHEAD < n) __builtin_prefetch(b->g->packed + (int64_t)copy[i + AHEAD] * b->step / 4);
+        word[i] = word_at(b, copy[i]) & mask;
+        count[word[i] + 1]++;
+    }
+    for (int64_t w = 0; w <= mask; w++) {
+        count[w + 1] += count[w];
+        first[w] = (uint32_t)b->begin[bucket] + count[w];
+    }
+    for (int64_t i = 0; i < n; i++) pos[count[word[i]]++] = copy[i];
+    free(count);
 }
 
 bool index_build(Genome *g, int threads) {
@@ -49,15 +81,36 @@ bool index_build(Genome *g, int threads) {
     int64_t positions = g->letters / b.step + 1;
     if (positions >= UINT32_MAX) return fail("the genome is too large for an index (at most 17 billion letters)");
     while (b.letters < INDEX_MAX_LETTERS && 1ll << 2 * (b.letters + 1) <= positions / 4) b.letters++;
-    int64_t words = 1ll << 2 * b.letters;
-    b.first = xcalloc((size_t)words + 2, sizeof *b.first);
-    run_tasks(threads, b.parts, do_words, &b); /* counts the word w in first[w + 2] */
-    for (int64_t w = 2; w <= words + 1; w++) b.first[w] += b.first[w - 1];
-    /* first[w + 1] is now where w begins; placing moves it to where w ends */
-    int64_t count = b.first[words + 1];
-    b.pos = xmalloc((size_t)count * sizeof *b.pos);
+    int bits = (int)min64(BUCKET_BITS, 2 * b.letters);
+    b.buckets = 1 << bits;
+    b.down = 2 * b.letters - bits;
+    b.next = xcalloc((size_t)b.parts * (size_t)b.buckets, sizeof *b.next);
+    b.begin = xcalloc((size_t)b.buckets + 1, sizeof *b.begin);
+    run_tasks(threads, b.parts, do_part, &b);
+    int64_t count = 0, largest = 0;
+    for (int64_t i = 0; i < b.buckets; i++) {
+        b.begin[i] = count;
+        for (int64_t p = 0; p < b.parts; p++) {
+            int64_t n = b.next[p * b.buckets + i];
+            b.next[p * b.buckets + i] = count;
+            count += n;
+        }
+        largest = max64(largest, count - b.begin[i]);
+    }
+    b.begin[b.buckets] = count;
+    trace("counted");
+    b.pos = xmalloc_large((size_t)count * sizeof *b.pos);
     b.placing = true;
-    run_tasks(threads, b.parts, do_words, &b);
+    run_tasks(threads, b.parts, do_part, &b);
+    trace("put into %d buckets", b.buckets);
+    int64_t words = 1ll << 2 * b.letters;
+    b.first = xmalloc_large((size_t)(words + 1) * sizeof *b.first);
+    b.first[words] = (uint32_t)count;
+    b.spare = xmalloc((size_t)threads * sizeof *b.spare);
+    for (int i = 0; i < threads; i++) b.spare[i] = xmalloc((size_t)largest * 2 * sizeof **b.spare);
+    run_tasks(threads, b.buckets, do_bucket, &b);
+    for (int i = 0; i < threads; i++) free(b.spare[i]);
+    free(b.spare), free(b.next), free(b.begin);
     g->index = (Index){b.letters, b.step, count, b.first, b.pos, false};
     return true;
 }

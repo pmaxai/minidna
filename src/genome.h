@@ -42,6 +42,10 @@ typedef struct Genome {
 bool genome_open(Genome *g, const char *path);
 void genome_close(Genome *g);
 
+/* Tells the system how a mapped file will be read next: here and there (it
+ * then doesn't read ahead), or from the beginning to the end. */
+void genome_expect(const Genome *g, bool scattered);
+
 /* The record that holds a letter; empty records are never returned. */
 int64_t genome_record_at(const Genome *g, int64_t pos);
 /* Letters [pos, pos+n) as codes 0-3, 4 for anything else. */
