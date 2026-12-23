@@ -10,6 +10,12 @@
 
 /* Prints "error: ..." as one line to stderr and returns false. */
 bool fail(const char *format, ...) PRINTF_LIKE(1, 2);
+/* Quietly: only keeps the text, without "error: ", for fail_text(). */
+void fail_quietly(bool quiet);
+const char *fail_text(void);
+
+/* A whole number from 0 up, and nothing else. */
+bool parse_number(const char *s, int64_t *out);
 
 /* Allocation; ends the program with an error when memory runs out. */
 void *xmalloc(size_t n);

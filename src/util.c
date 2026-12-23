@@ -1,4 +1,4 @@
-/* See util.h. Global state: the output buffer and the clock of trace(). */
+/* See util.h. Global state: the output buffer, the last error and the clock of trace(). */
 #include "util.h"
 #include <errno.h>
 #include <pthread.h>
@@ -10,20 +10,35 @@
 #include <time.h>
 #include <unistd.h>
 
+static char fail_line[1024];
+static bool fail_quiet;
+
+void fail_quietly(bool quiet) { fail_quiet = quiet; }
+const char *fail_text(void) { return fail_line; }
+
 bool fail(const char *format, ...) {
-    char line[1024];
     va_list args;
     va_start(args, format);
-    vsnprintf(line, sizeof line, format, args);
+    vsnprintf(fail_line, sizeof fail_line, format, args);
     va_end(args);
-    for (char *c = line; *c; c++)
+    for (char *c = fail_line; *c; c++)
         if ((unsigned char)*c < ' ') *c = '?'; /* stays one line, whatever a file name holds */
-    fprintf(stderr, "error: %s\n", line);
+    if (!fail_quiet) fprintf(stderr, "error: %s\n", fail_line);
     return false;
+}
+
+bool parse_number(const char *s, int64_t *out) {
+    char *end;
+    errno = 0;
+    long long v = strtoll(s, &end, 10);
+    if (errno || *s < '0' || *s > '9' || *end) return false;
+    *out = v;
+    return true;
 }
 
 static void *checked(void *p) {
     if (!p) {
+        fail_quiet = false;
         fail("out of memory");
         _exit(2);
     }
@@ -51,6 +66,7 @@ static void out_write(const char *s, size_t n) {
         if (w < 0 && errno == EINTR) continue;
         if (w <= 0) {
             out_failed = true;
+            fail_quiet = false;
             fail("cannot write the output: %s", strerror(errno));
             return;
         }

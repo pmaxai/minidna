@@ -1,9 +1,10 @@
 /* The command line. See SPEC.md "Command line". */
 #include "genome.h"
 #include "pattern.h"
+#include "print.h"
 #include "search.h"
+#include "shell.h"
 #include "util.h"
-#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,20 +12,11 @@
 
 enum { MAX_THREADS = 256 };
 
-static bool number(const char *s, int64_t *out) {
-    char *end;
-    errno = 0;
-    long long v = strtoll(s, &end, 10);
-    if (errno || end == s || *end || v < 0) return false;
-    *out = v;
-    return true;
-}
-
 /* Everything one command was given. */
 typedef struct {
     Patterns patterns;
     SearchOptions o;
-    bool count, iupac, index;
+    bool count, iupac, index, align;
     const char *output;
     const char *plain[4]; /* the arguments that are not options */
     int plains;
@@ -72,10 +64,11 @@ static bool parse(Args *a, int argc, char **argv, const char *allowed, int plain
         else if (!strcmp(s, "--count")) a->count = true;
         else if (!strcmp(s, "--iupac")) a->iupac = true;
         else if (!strcmp(s, "--index")) a->index = true;
+        else if (!strcmp(s, "--align")) a->align = true;
         else if (!strcmp(s, "-o")) a->output = v;
-        else if (!strcmp(s, "-k") && !number(v, &a->o.k)) return fail("-k needs a number from 0 up, not %s", v);
+        else if (!strcmp(s, "-k") && !parse_number(v, &a->o.k)) return fail("-k needs a number from 0 up, not %s", v);
         else if (!strcmp(s, "--threads")) {
-            if (!number(v, &threads) || !threads) return fail("--threads needs a number from 1 up, not %s", v);
+            if (!parse_number(v, &threads) || !threads) return fail("--threads needs a number from 1 up, not %s", v);
             a->o.threads = (int)min64(threads, MAX_THREADS);
         }
     }
@@ -84,36 +77,14 @@ static bool parse(Args *a, int argc, char **argv, const char *allowed, int plain
 }
 
 /* --- search --------------------------------------------------------------- */
-typedef struct {
-    const Genome *g;
-    const Patterns *ps;
-    int64_t *count; /* per pattern, with --count */
-} Printer;
-
 static void count_hits(void *ctx, int64_t pattern, const Hit *h, int64_t n) {
     (void)h;
-    ((Printer *)ctx)->count[pattern] += n;
-}
-
-static void print_hits(void *ctx, int64_t pattern, const Hit *h, int64_t n) {
-    const Printer *p = ctx;
-    for (int64_t i = 0; i < n; i++) {
-        out_str(p->ps->p[pattern].name);
-        out_char('\t');
-        out_str(p->g->rec[h[i].record].name);
-        out_char('\t');
-        out_int(h[i].start);
-        out_char('\t');
-        out_int(h[i].end);
-        out_str(h[i].strand ? "\t-\t" : "\t+\t");
-        out_int(h[i].cost);
-        out_char('\n');
-    }
+    ((int64_t *)ctx)[pattern] += n;
 }
 
 static bool cmd_search(Args *a, int argc, char **argv) {
-    if (!parse(a, argc, argv, " -k --all --forward-only --count --threads --iupac -p -f ", 1,
-               "minidna search [-k N] [--all] [--forward-only] [--count] [--threads N] (-p LETTERS | -f PATTERNS.fa)... GENOME") ||
+    if (!parse(a, argc, argv, " -k --all --forward-only --count --threads --iupac --align -p -f ", 1,
+               "minidna search [-k N] [--all] [--forward-only] [--count] [--threads N] [--iupac] [--align] (-p LETTERS | -f PATTERNS.fa)... GENOME") ||
         !add_patterns(a, argc, argv))
         return false;
     if (!a->patterns.count) return fail("no patterns given (use -p LETTERS or -f FILE)");
@@ -124,17 +95,18 @@ static bool cmd_search(Args *a, int argc, char **argv) {
     Genome g;
     if (!genome_open(&g, a->plain[0])) return false;
     trace("opened %lld letters, %lld records", (long long)g.letters, (long long)g.records);
-    Printer p = {.g = &g, .ps = &a->patterns};
-    if (a->count) p.count = xcalloc((size_t)a->patterns.count, sizeof *p.count);
+    Printer p = {.g = &g, .patterns = &a->patterns, .align = a->align};
+    int64_t *count = a->count ? xcalloc((size_t)a->patterns.count, sizeof *count) : NULL;
     a->o.no_starts = a->count;
-    bool ok = search(&g, &a->patterns, &a->o, a->count ? count_hits : print_hits, &p);
-    for (int64_t i = 0; ok && a->count && i < a->patterns.count; i++) {
+    bool ok = count ? search(&g, &a->patterns, &a->o, count_hits, count) : search(&g, &a->patterns, &a->o, print_hits, &p);
+    for (int64_t i = 0; ok && count && i < a->patterns.count; i++) {
         out_str(a->patterns.p[i].name);
         out_char('\t');
-        out_int(p.count[i]);
+        out_int(count[i]);
         out_char('\n');
     }
-    free(p.count);
+    free(count);
+    printer_free(&p);
     genome_close(&g);
     trace("closed");
     return ok;
@@ -170,7 +142,7 @@ static bool cmd_info(Args *a, int argc, char **argv) {
 
 static bool extract(const Genome *g, const char *name, const char *from, const char *to) {
     int64_t a, b, r = 0;
-    if (!number(from, &a) || !number(to, &b)) return fail("START and END must be numbers from 0 up, not %s %s", from, to);
+    if (!parse_number(from, &a) || !parse_number(to, &b)) return fail("START and END must be numbers from 0 up, not %s %s", from, to);
     while (r < g->records && strcmp(g->rec[r].name, name)) r++;
     if (r == g->records) return fail("there is no record %s (minidna info lists them)", name);
     if (a > b || b > g->rec[r].len)
@@ -194,12 +166,20 @@ static bool cmd_extract(Args *a, int argc, char **argv) {
     return ok;
 }
 
+static bool cmd_shell(Args *a, int argc, char **argv) {
+    Genome g;
+    if (!parse(a, argc, argv, " --threads ", 1, "minidna shell [--threads N] GENOME") || !genome_open(&g, a->plain[0])) return false;
+    bool ok = shell(&g, a->o.threads);
+    genome_close(&g);
+    return ok;
+}
+
 int main(int argc, char **argv) {
     trace("start");
     static const struct {
         const char *name;
         bool (*run)(Args *, int, char **);
-    } commands[] = {{"search", cmd_search}, {"pack", cmd_pack}, {"info", cmd_info}, {"extract", cmd_extract}};
+    } commands[] = {{"search", cmd_search}, {"pack", cmd_pack}, {"info", cmd_info}, {"extract", cmd_extract}, {"shell", cmd_shell}};
     for (size_t i = 0; argc >= 2 && i < sizeof commands / sizeof *commands; i++)
         if (!strcmp(argv[1], commands[i].name)) {
             Args a = {0};
@@ -207,6 +187,6 @@ int main(int argc, char **argv) {
             patterns_free(&a.patterns);
             return out_flush() && ok ? 0 : 2;
         }
-    fail("%s; the commands are search, pack, info and extract", argc < 2 ? "no command given" : "unknown command");
+    fail("%s; the commands are search, pack, info, extract and shell", argc < 2 ? "no command given" : "unknown command");
     return 2;
 }
