@@ -73,6 +73,10 @@ void genome_close(Genome *g) {
     for (int64_t i = 0; i < g->records; i++) free(g->rec[i].name);
     free(g->rec);
     free(g->run);
+    if (!g->index.mapped) {
+        free((void *)(uintptr_t)g->index.first);
+        free((void *)(uintptr_t)g->index.pos);
+    }
     if (g->map) munmap(g->map, (size_t)g->map_size);
     else free((void *)(uintptr_t)g->packed);
     *g = (Genome){0};

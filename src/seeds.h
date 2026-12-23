@@ -21,6 +21,7 @@ typedef struct {
     uint32_t word;  /* q letters, 2 bits each, the first one lowest */
     uint32_t query; /* index */
     int32_t at;     /* the word's place in the query (+- errors): hits start near position - at */
+    uint8_t letters;   /* in the word */
     uint8_t left, len; /* len > 0: the letters [at - left, at - left + len) of the query must stand there exactly */
 } Seed;
 

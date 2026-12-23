@@ -68,7 +68,7 @@ static bool shape_given(Shape *shape) {
     return true;
 }
 
-static Shape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k, int cpu) {
+static Shape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k, int cpu, double *expected) {
     enum { SAMPLE = 64 };
     Shape best = {0};
     double best_time = 0;
@@ -94,7 +94,14 @@ static Shape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k,
             if (time < best_time) best_time = time, best = (Shape){letters, steps[s]};
         }
     }
+    *expected = best_time * (double)n / (double)sample;
     return best;
+}
+
+double scan_seeds_time(const Genome *g, const Query *q, int64_t n, int64_t k) {
+    double time;
+    choose_shape(g, q, n, k, cpu_level(), &time);
+    return time;
 }
 
 /* --- the table ------------------------------------------------------------ */
@@ -156,11 +163,13 @@ static void do_chunk(void *ctx, int64_t task, int worker) {
 /* --- all together --------------------------------------------------------- */
 void scan_seeds(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows) {
     int cpu = cpu_level();
-    Shape shape = choose_shape(g, q, n, o->k, cpu);
+    double time;
+    Shape shape = choose_shape(g, q, n, o->k, cpu, &time);
     bool given = shape_given(&shape);
     Seeds seeds = {0};
     SeedCosts costs = {PER_WORD, PER_CANDIDATE[cpu], (double)g->letters / max64(shape.step, 1)};
-    trace("chose words of %d letters at every %d. position", shape.letters, shape.step);
+    trace("chose words of %d letters at every %d. position, %.3f ms expected", shape.letters,
+          shape.step, time / 1e6);
     for (int64_t i = 0; i < n; i++) {
         double cost = INFINITY;
         Cut cut = {0};

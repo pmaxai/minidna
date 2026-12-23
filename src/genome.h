@@ -9,6 +9,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
+#include "index.h"
 
 /* Readable bytes behind the last packed one, so that reading 8 bytes (or one
  * vector) at any letter is always allowed. */
@@ -24,7 +25,7 @@ typedef struct {
     uint8_t letter; /* upper case */
 } Run;
 
-typedef struct {
+typedef struct Genome {
     const uint8_t *packed;
     int64_t letters;
     Record *rec;
@@ -33,6 +34,7 @@ typedef struct {
     int64_t runs;
     void *map; /* the mapped .mdna file, else NULL and `packed` is allocated */
     int64_t map_size;
+    Index index;
 } Genome;
 
 /* Opens a FASTA or .mdna file, recognised by its content. On failure prints
@@ -53,6 +55,13 @@ static inline uint64_t genome_letters32(const uint8_t *packed, int64_t pos) {
     memcpy(&a, packed + pos / 4, 8);
     int r = (int)(pos % 4) * 2;
     return r ? a >> r | (uint64_t)packed[pos / 4 + 8] << (64 - r) : a;
+}
+
+/* The first `letters` of 16 letters with the first one in the highest bits. */
+static inline uint32_t genome_word_first_high(uint32_t w, int letters) {
+    w = (w >> 2 & 0x33333333u) | (w & 0x33333333u) << 2;
+    w = (w >> 4 & 0x0f0f0f0fu) | (w & 0x0f0f0f0fu) << 4;
+    return __builtin_bswap32(w) >> (32 - 2 * letters);
 }
 
 /* fasta.c: reads FASTA from memory. */

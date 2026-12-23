@@ -1,7 +1,15 @@
-/* The scan methods: each one is a FindFn (search.h). */
+/* The ways to find windows. The scan methods are FindFns (search.h). */
 #ifndef SCAN_H
 #define SCAN_H
 #include "search.h"
 
 void scan_seeds(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows);
+/* About how long the scan will take, in nanoseconds on one thread. */
+double scan_seeds_time(const Genome *g, const Query *q, int64_t n, int64_t k);
+
+/* find_index.c: finds the windows of the queries for which the index is faster than a scan
+ * of scan_time ns for all; found[i] says for which. False if the index is
+ * damaged: then nothing is found. */
+bool find_with_index(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, double scan_time, Windows *windows,
+                     bool *found);
 #endif

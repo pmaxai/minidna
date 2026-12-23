@@ -132,7 +132,7 @@ static void extend(Lister *l, const uint64_t *state, int depth, uint32_t word) {
 
 static void list_part(Seeds *out, const Query *q, uint32_t index, const Part *p, int letters, int step) {
     for (int o = 0; o < step; o++) {
-        Lister l = {.out = out, .errors = p->errors, .letters = letters, .seed = {.query = index, .at = p->start + o}};
+        Lister l = {.out = out, .errors = p->errors, .letters = letters, .seed = {.query = index, .at = p->start + o, .letters = (uint8_t)letters}};
         /* without errors only the letters from the offset on are needed */
         int from = p->errors ? 0 : (int)min64(o, p->len), len = (int)min64(p->len - from, 62);
         l.set = q->set + p->start + from;

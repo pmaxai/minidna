@@ -6,8 +6,12 @@
  *           other than ACGT: gap since the last run, length * 2 + (not N), and
  *           the letter if it is not N. Numbers have 7 bits per byte.
  *
- * Opening checks the header and the list but does not read the letters: any
- * bytes there are valid letters, so damage cannot lead to a crash. */
+ *   index   if there is one, at a multiple of 64: the arrays `first` and `pos`
+ *           of index.h, 4 bytes per number
+ *
+ * Opening checks the header and the list but does not read the letters or the
+ * index, which would take long. Any bytes are valid letters; the index is
+ * checked where it is used. */
 #include "genome.h"
 #include "util.h"
 #include <errno.h>
@@ -25,7 +29,8 @@ typedef struct {
     char magic[8];
     uint64_t file_size, letters, records, runs;
     uint64_t list_at, list_size, list_sum;
-    uint64_t reserved[8];
+    uint64_t index_at, index_letters, index_step, index_count; /* 0 without an index */
+    uint64_t reserved[4];
     uint64_t head_sum; /* of everything before it */
 } FileHeader;
 _Static_assert(sizeof(FileHeader) <= HEAD, "header too large");
@@ -44,6 +49,9 @@ static uint64_t checksum(const void *data, size_t n) {
 }
 
 static uint64_t head_sum(const FileHeader *h) { return checksum(h, offsetof(FileHeader, head_sum)); }
+
+static uint64_t round64(uint64_t n) { return (n + 63) / 64 * 64; }
+static uint64_t index_words(uint64_t letters) { return (1ull << 2 * letters) + 1; } /* size of `first` */
 
 static uint64_t packed_size(uint64_t letters) { return letters / 4 + (letters % 4 != 0); }
 
@@ -96,10 +104,21 @@ static bool write_parts(const Genome *g, FILE *f) {
     h.list_size = (uint64_t)list.n;
     h.list_sum = checksum(list.p, (size_t)list.n);
     h.file_size = h.list_at + h.list_size;
+    const Index *x = &g->index;
+    uint64_t gap = round64(h.file_size) - h.file_size, words = 0;
+    if (x->step) {
+        words = index_words((uint64_t)x->letters);
+        h.index_at = h.file_size + gap;
+        h.index_letters = (uint64_t)x->letters, h.index_step = (uint64_t)x->step, h.index_count = (uint64_t)x->count;
+        h.file_size = h.index_at + (words + h.index_count) * 4;
+    }
     h.head_sum = head_sum(&h);
     bool ok = fwrite(&h, sizeof h, 1, f) == 1 && fwrite(zero, HEAD - sizeof h, 1, f) == 1 &&
               fwrite(g->packed, 1, packed, f) == packed && fwrite(zero, PACKED_PAD, 1, f) == 1 &&
               fwrite(list.p, 1, (size_t)list.n, f) == (size_t)list.n;
+    if (x->step)
+        ok = ok && fwrite(zero, 1, gap, f) == gap && fwrite(x->first, 4, words, f) == words &&
+             fwrite(x->pos, 4, h.index_count, f) == h.index_count;
     free(list.p);
     return ok;
 }
@@ -183,6 +202,16 @@ bool mdna_open(Genome *g, void *map, int64_t size, const char *path) {
         h.runs > h.list_size || h.list_sum != checksum(data + h.list_at, h.list_size) ||
         !read_list(g, &h, (Reader){data + h.list_at, data + h.list_at + h.list_size, false}))
         return fail("%s is damaged (list of records); pack the genome again", path);
+    if (h.index_step) {
+        uint64_t at = round64(h.list_at + h.list_size);
+        if (h.index_step != INDEX_STEP || h.index_letters < INDEX_MIN_LETTERS || h.index_letters > INDEX_MAX_LETTERS ||
+            h.index_at != at || h.index_count > (uint64_t)size / 4 ||
+            at + (index_words(h.index_letters) + h.index_count) * 4 != (uint64_t)size)
+            return fail("%s is damaged (index); pack the genome again", path);
+        const uint32_t *first = (const uint32_t *)(const void *)(data + at);
+        g->index = (Index){(int)h.index_letters, (int)h.index_step, (int64_t)h.index_count, first,
+                           first + index_words(h.index_letters), true};
+    }
     g->packed = data + HEAD;
     g->letters = (int64_t)h.letters;
     g->map = map;

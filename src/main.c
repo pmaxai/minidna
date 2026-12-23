@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 enum { MAX_THREADS = 256 };
 
@@ -141,11 +142,15 @@ static bool cmd_search(Args *a, int argc, char **argv) {
 
 /* --- the packed file ------------------------------------------------------ */
 static bool cmd_pack(Args *a, int argc, char **argv) {
-    if (!parse(a, argc, argv, " -o ", 1, "minidna pack GENOME.fa -o FILE.mdna")) return false;
+    if (!parse(a, argc, argv, " -o --index ", 1, "minidna pack [--index] GENOME.fa -o FILE.mdna")) return false;
     if (!a->output) return fail("no output file given (use -o FILE.mdna)");
     Genome g;
     if (!genome_open(&g, a->plain[0])) return false;
-    bool ok = mdna_write(&g, a->output);
+    trace("read");
+    bool ok = !a->index || index_build(&g, (int)min64(max64(sysconf(_SC_NPROCESSORS_ONLN), 1), 16));
+    trace("index");
+    ok = ok && mdna_write(&g, a->output);
+    trace("written");
     genome_close(&g);
     return ok;
 }

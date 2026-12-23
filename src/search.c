@@ -14,37 +14,58 @@ void windows_add(Windows *ws, int64_t lo, int64_t hi) {
     ws->w[ws->count++] = (Window){lo, hi};
 }
 
-/* Everything is a window: verify.c then does the whole work. */
+/* The scan method "myers64": everything is a window, verify.c does the whole work. */
 static void find_all(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows) {
     (void)q, (void)o;
     for (int64_t i = 0; i < n; i++) windows_add(&windows[i], 0, g->letters);
 }
 
-static const struct {
+typedef struct {
     const char *name;
     FindFn find;
-} methods[] = {
-    {"seeds", scan_seeds},
-    {"myers64", find_all},
-};
-enum { METHODS = sizeof methods / sizeof *methods };
+} Method;
+/* The first one is the default. */
+static const Method scans[] = {{"seeds", scan_seeds}, {"myers64", find_all}, {NULL, NULL}};
+static const Method indexes[] = {{"words", NULL}, {"none", NULL}, {NULL, NULL}};
 
-static FindFn choose_method(void) {
-    const char *want = getenv("MINIDNA_SCAN");
-    if (!want || !*want) return methods[0].find;
+/* The method that the environment variable names, else the first one. */
+static const Method *choose(const char *variable, const Method *m) {
+    const char *want = getenv(variable);
+    if (!want || !*want) return m;
     char names[256] = "";
-    for (int i = 0; i < METHODS; i++) {
-        if (!strcmp(want, methods[i].name)) return methods[i].find;
-        strcat(strcat(names, i ? ", " : ""), methods[i].name);
+    for (; m->name; m++) {
+        if (!strcmp(want, m->name)) return m;
+        strcat(strcat(names, *names ? ", " : ""), m->name);
     }
-    fail("MINIDNA_SCAN=%s is unknown; it can be: %s", want, names);
+    fail("%s=%s is unknown; it can be: %s", variable, want, names);
     return NULL;
+}
+
+/* With the index what is faster that way, and the rest with a scan. */
+static void find_windows(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, bool use_index, FindFn scan,
+                         Windows *windows) {
+    if (!use_index || !g->index.step) {
+        scan(g, q, n, o, windows);
+        return;
+    }
+    bool *found = xcalloc((size_t)n, sizeof *found);
+    find_with_index(g, q, n, o, scan_seeds_time(g, q, n, o->k), windows, found);
+    Query *rest = xmalloc((size_t)n * sizeof *rest);
+    Windows *more = xcalloc((size_t)n, sizeof *more);
+    int64_t left = 0;
+    for (int64_t i = 0; i < n; i++)
+        if (!found[i]) rest[left++] = q[i];
+    if (left) scan(g, rest, left, o, more);
+    left = 0;
+    for (int64_t i = 0; i < n; i++)
+        if (!found[i]) windows[i] = more[left++];
+    free(found), free(rest), free(more);
 }
 
 bool search(const Genome *g, const Patterns *ps, const SearchOptions *o, HitFn fn, void *ctx) {
     enum { BATCH = 1024 };
-    FindFn find = choose_method();
-    if (!find) return false;
+    const Method *scan = choose("MINIDNA_SCAN", scans), *index = choose("MINIDNA_INDEX", indexes);
+    if (!scan || !index) return false;
     int strands = o->forward_only ? 1 : 2;
     Query *q = xmalloc(BATCH * 2 * sizeof *q);
     Windows *windows = xmalloc(BATCH * 2 * sizeof *windows);
@@ -54,7 +75,7 @@ bool search(const Genome *g, const Patterns *ps, const SearchOptions *o, HitFn f
             for (int s = 0; s < strands; s++) query_make(&q[n++], &ps->p[i], i, s);
         memset(windows, 0, (size_t)n * sizeof *windows);
         trace("%lld queries", (long long)n);
-        find(g, q, n, o, windows);
+        find_windows(g, q, n, o, index == indexes, scan->find, windows);
         trace("windows found");
         verify(g, q, n, windows, o, fn, ctx);
         trace("windows verified");
