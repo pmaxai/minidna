@@ -30,6 +30,22 @@ static bool find_word(const Index *x, uint32_t word, int letters, uint32_t *a, u
     return *a <= *b && *b <= x->count;
 }
 
+static bool readable(const Genome *g, uint32_t i) { return (int64_t)g->index.pos[i] * g->index.step < g->letters; }
+
+/* The first letters of the word at the position pos[i], as many as `like` has, comparable by size. */
+static uint32_t word_of(const Genome *g, uint32_t i, const Seed *like) {
+    return genome_word_first_high((uint32_t)genome_letters32(g->packed, (int64_t)g->index.pos[i] * g->index.step), like->letters);
+}
+
+/* The positions are sorted by their words. So if those next to the ones of a
+ * word belong to a smaller and to a larger word, none is missing. (Those of the
+ * word itself are compared by the checker.) */
+static bool complete(const Genome *g, const Seed *s, uint32_t a, uint32_t b) {
+    uint32_t word = genome_word_first_high(s->word, s->letters);
+    if (a > 0 && !(readable(g, a - 1) && word_of(g, a - 1, s) < word)) return false;
+    return b == g->index.count || (readable(g, b) && word_of(g, b, s) > word);
+}
+
 static void do_group(void *ctx, int64_t task, int worker) {
     Lookup *l = ctx;
     const Index *x = &l->g->index;
@@ -43,7 +59,17 @@ static void do_group(void *ctx, int64_t task, int worker) {
             return;
         }
         __builtin_prefetch(x->pos + a[i]);
+        __builtin_prefetch(x->pos + b[i]);
     }
+    for (int i = 0; i < n; i++) {
+        if (a[i] > 0 && readable(l->g, a[i] - 1)) __builtin_prefetch(l->g->packed + (int64_t)x->pos[a[i] - 1] * x->step / 4);
+        if (b[i] < x->count && readable(l->g, b[i])) __builtin_prefetch(l->g->packed + (int64_t)x->pos[b[i]] * x->step / 4);
+    }
+    for (int i = 0; i < n; i++)
+        if (!complete(l->g, &s[i], a[i], b[i])) {
+            atomic_store(&l->damaged, true);
+            return;
+        }
     for (int i = 0; i < n; i++)
         for (uint32_t j = a[i]; j < b[i]; j++) {
             int64_t pos = (int64_t)x->pos[j] * x->step;

@@ -51,4 +51,4 @@ For tests and measurements: `MINIDNA_CPU=plain`, `sse` or `avx2` limits the inst
 
 Little-endian: header with checksum (192 bytes), letters with 2 bits each, 128 zero bytes, list of records and runs of other letters (checksum in the header), then optionally the index: table and positions with 4 bytes per number. `mdna.c` has the details.
 
-Header and list are checked when the file is opened. Letters and index are not, because that would take as long as reading the whole file: damage there can change answers but never leads to a crash. Every position from the index is compared with the genome when it is used; if one is wrong, or the table contradicts itself, the index is ignored and the genome is scanned.
+Header and list are checked when the file is opened. Letters and index are not, because that would take as long as reading the whole file: damage in the letters can change answers but never leads to a crash. Every position from the index is compared with the genome when it is used, and its neighbours in the sorted list are looked at, too, so that a missing one is noticed. If something is wrong, the index is ignored and the genome is scanned.

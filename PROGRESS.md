@@ -28,7 +28,6 @@ None. Pick from "Next".
 
 ## Next (at most 10)
 - Library: a fast way for many short texts (minidb rows); now 8 µs per text of 200 letters. A fifth of the instructions compare letters, 12% look for environment variables, about 15% manage memory blocks (locks in the block list are no problem: leaving them out changed nothing).
-- Index: damage in the table `first` can still lose hits without notice (damaged positions are noticed).
 - `guide-23-k3` with the index on 3.1 billion letters takes 90 ms per pattern: about 1 million places each. Smaller step or compressed positions?
 - `verify.c` with SIMD for searches with very many hits.
 - Test on a processor without AVX-512, and on ARM: never done.
