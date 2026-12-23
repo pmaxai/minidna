@@ -1,4 +1,4 @@
-/* The scan method "lanes": Myers' algorithm on 8 to 32 parts of the genome at
+/* The scan method "lanes": Myers' algorithm on 4 to 64 parts of the genome at
  * once, for one query at a time. It works for every query and number of
  * errors, so it takes those that seeds don't help with.
  *
@@ -6,7 +6,6 @@
  * of letters it only remembers whether a hit may end there; that block with
  * its m + k letters before it becomes a window. */
 #include "check.h"
-#include "columns.h"
 #include "scan.h"
 #include "util.h"
 #include "wave.h"
@@ -16,36 +15,47 @@
 
 enum { LANE = (1 << 13) + 256, /* letters per lane and task, more for long queries; with a power of 2
                                   all lanes would compete for the same few lines of the first cache */
-       READ_BLOCKS = 32 };  /* read at once */
+       SETS = 2, MOST_LANES = 64, MOST_VEC = 64 };
 
 typedef struct {
     const uint8_t *packed;
     int64_t letters, blocks; /* of the genome; per lane */
-    int64_t at[32];          /* where each lane begins, a multiple of the block; perhaps outside of the genome */
+    int sets; /* for long queries: 1 or SETS */
+    int64_t at[MOST_LANES];  /* where each lane begins, a multiple of the block; perhaps outside of the genome */
 } Lanes;
 
-typedef void (*LanesFn)(const Query *q, const Lanes *l, int64_t k, void *state, uint32_t *hit);
-#define TARGET
-#define LEVEL 0
-#define FOR_LEVEL(x) x##_plain
-#include "lanes_layouts.h"
-#define PLAIN {lanes32_plain, lanes16_plain, lanes8_plain}
+#define JOIN_NOW(a, b) a##b
+#define JOIN(a, b) JOIN_NOW(a, b)
 #if defined(__x86_64__)
 #include <immintrin.h>
+#define LOAD16(p) _mm_loadu_si128((const __m128i *)(const void *)(p))
+#endif
+#define TARGET
+#define LEVEL 0
+#define VEC 16
+#define FOR_LEVEL(x) x##_plain
+#include "lanes_layouts.h"
+typedef struct {
+    void (*of_short[3])(const Query *q, const Lanes *l, int64_t k, uint64_t *hit); /* by size_of */
+    void (*of_long)(const Query *q, const Lanes *l, int64_t k, void *state, uint64_t *hit);
+} Compare;
+#define COMPARE(level) {{tiny_short_##level, narrow_short_##level, wide_short_##level}, wide_long_##level}
+#if defined(__x86_64__)
 #define TARGET __attribute__((target("avx2,bmi2")))
 #define LEVEL 2
+#define VEC 32
 #define FOR_LEVEL(x) x##_avx2
 #include "lanes_layouts.h"
 #define TARGET __attribute__((target("avx512f,avx512bw,avx512dq,avx512vl,bmi2")))
 #define LEVEL 3
+#define VEC 64
 #define FOR_LEVEL(x) x##_avx512
 #include "lanes_layouts.h"
-static const LanesFn compare[CPU_LEVELS][3] = {PLAIN, PLAIN, {lanes32_avx2, lanes16_avx2, lanes8_avx2},
-                                               {lanes32_avx512, lanes16_avx512, lanes8_avx512},
-                                               {lanes32_avx512, lanes16_avx512, lanes8_avx512}};
+static const Compare compare[CPU_LEVELS] = {COMPARE(plain), COMPARE(plain), COMPARE(avx2), COMPARE(avx512), COMPARE(avx512)};
 #else
-static const LanesFn compare[CPU_LEVELS][3] = {PLAIN, PLAIN, PLAIN, PLAIN, PLAIN};
+static const Compare compare[CPU_LEVELS] = {COMPARE(plain), COMPARE(plain), COMPARE(plain), COMPARE(plain), COMPARE(plain)};
 #endif
+static const int vector_bytes[CPU_LEVELS] = {16, 16, 32, 64, 64};
 
 typedef struct {
     const Genome *g;
@@ -58,16 +68,20 @@ typedef struct {
 
 /* How the genome is cut for a query. */
 typedef struct {
-    int lanes, block;     /* letters per block */
+    int sets, lanes, block; /* letters per block */
     int64_t lane, before; /* letters per lane, and those before it; multiples of block */
     int64_t each, tasks;  /* letters per task */
 } Layout;
 
-/* 0: up to 16 letters, 32 lanes of 16 bits; 1: up to 32 letters; 2: more */
+/* 0: up to 16 letters, so numbers of 16 bits are enough; 1: up to 32 letters; 2: more */
 static int size_of(const Query *q) { return q->m <= 16 ? 0 : q->m <= 32 ? 1 : 2; }
 
 static Layout layout(const Genome *g, const Query *q, int64_t k, int64_t piece) {
-    Layout y = {.lanes = 32 >> size_of(q), .block = 8 << size_of(q)};
+    int each = vector_bytes[cpu_level()] / (2 << size_of(q)); /* lanes per set */
+    /* Where the letters before the lanes are most of the work, one set is
+     * enough: two take a sixth less time for the same letters. */
+    int sets = q->words > 1 && 2 * (q->m + k) * 5 > g->letters / each && !piece ? 1 : SETS;
+    Layout y = {.sets = sets, .lanes = sets * each, .block = 8 << size_of(q)};
     /* a short genome gets shorter lanes, so that all are used */
     int64_t lane = piece ? piece : min64(max64(LANE, 16 * (q->m + k)), g->letters / y.lanes + 1);
     y.lane = (lane + y.block - 1) / y.block * y.block;
@@ -83,16 +97,23 @@ static void do_part(void *ctx, int64_t task, int worker) {
     while (c->first[i + 1] <= task) i++;
     const Query *q = &c->q[i];
     Layout y = layout(c->g, q, c->k, c->piece);
-    Lanes l = {.packed = c->g->packed, .letters = c->g->letters, .blocks = (y.lane + y.before) / y.block};
+    Lanes l = {.sets = y.sets, .packed = c->g->packed, .letters = c->g->letters, .blocks = (y.lane + y.before) / y.block};
     for (int n = 0; n < y.lanes; n++) l.at[n] = (task - c->first[i]) * y.each + n * y.lane - y.before;
-    uint32_t *hit = xmalloc((size_t)l.blocks * sizeof *hit);
-    char *memory = q->words > 1 ? xmalloc((size_t)q->words * 3 * 64 + 63) : NULL;
-    compare[c->level][size_of(q)](q, &l, c->k, memory + (64 - (uintptr_t)memory % 64) % 64, hit);
-    xfree(memory);
+    /* whole reads, and room for the numbers of the blocks with a hit */
+    uint64_t *hit = xmalloc((size_t)l.blocks * (sizeof *hit + sizeof(int32_t)));
+    if (q->words == 1) compare[c->level].of_short[size_of(q)](q, &l, c->k, hit);
+    else {
+        char *memory = xmalloc((size_t)q->words * (3 * SETS) * MOST_VEC + 63);
+        compare[c->level].of_long(q, &l, c->k, memory + (64 - (uintptr_t)memory % 64) % 64, hit);
+        xfree(memory);
+    }
+    int32_t *some = (int32_t *)(void *)(hit + l.blocks);
+    int64_t count = 0;
+    for (int64_t b = y.before / y.block; b < l.blocks; b++) some[count] = (int32_t)b, count += hit[b] != 0;
     for (int n = 0; n < y.lanes; n++)
-        for (int64_t b = y.before / y.block; b < l.blocks; b++) {
-            int64_t from = l.at[n] + b * y.block; /* the hit ends in the block that begins here */
-            if (hit[b] >> n & 1 && from < c->g->letters)
+        for (int64_t j = 0; j < count; j++) {
+            int64_t from = l.at[n] + some[j] * y.block; /* the hit ends in the block that begins here */
+            if (hit[some[j]] >> n & 1 && from < c->g->letters)
                 survivors_add(&c->found[worker], (uint32_t)i, max64(from - q->m - c->k, 0), min64(from + y.block, c->g->letters));
         }
     xfree(hit);
@@ -109,11 +130,11 @@ static double all_time(const Genome *g, const Query *q, int64_t k) {
 /* The time with lanes. A hit in a long query is dear: all lanes compute all its rows. */
 static double lanes_time(const Genome *g, const Query *q, int64_t k) {
     /* ns per letter, by size and cpu_level() */
-    static const double one[3][CPU_LEVELS] = {{.8, .8, .36, .25, .25}, {1.25, 1.25, .5, .34, .34}, {2.5, 2.5, 1, .57, .57}};
+    static const double one[3][CPU_LEVELS] = {{.73, .73, .27, .165, .165}, {1.2, 1.2, .42, .245, .245}, {2.2, 2.2, .9, .5, .5}};
     Layout y = layout(g, q, k, 0);
     double words = (double)min64(q->words, 1 + (2 * k + 40) / 64), each = one[size_of(q)][cpu_level()];
-    double hit = 4 * each * (double)(q->m * (q->words - 1));
-    return 250 + each * words * (double)((y.lane + y.before) * y.lanes * y.tasks) + hit;
+    double hit = each * (double)(y.lanes * q->m * (q->words - 1) / 2);
+    return (q->words > 1 ? 1000 : 250) + each * words * (double)((y.lane + y.before) * y.lanes * y.tasks) + hit;
 }
 
 double scan_lanes_time(const Genome *g, const Query *q, int64_t k) { return fmin(lanes_time(g, q, k), all_time(g, q, k)); }

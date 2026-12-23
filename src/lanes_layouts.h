@@ -1,47 +1,34 @@
-/* lanes_template.h for 32, 16 and 8 lanes, and one function for each; TARGET,
- * LEVEL and FOR_LEVEL(x), a name for this kind of processor, are defined. */
+/* lanes_template.h for numbers of 16, 32 and 64 bits; TARGET, LEVEL, VEC and
+ * FOR_LEVEL(x), a name for this kind of processor, are defined. The functions:
+ * tiny_short, narrow_short, wide_short and wide_long. */
 #define WORD uint16_t
 #define SIGNED int16_t
-#define LANES 32
+#define BITS 16
 #define NAME(x) FOR_LEVEL(tiny_##x)
 #include "lanes_template.h"
 #undef WORD
 #undef SIGNED
-#undef LANES
+#undef BITS
 #undef NAME
 #define WORD uint32_t
 #define SIGNED int32_t
-#define LANES 16
+#define BITS 32
 #define NAME(x) FOR_LEVEL(narrow_##x)
 #include "lanes_template.h"
 #undef WORD
 #undef SIGNED
-#undef LANES
+#undef BITS
 #undef NAME
 #define WORD uint64_t
 #define SIGNED int64_t
-#define LANES 8
+#define BITS 64
 #define NAME(x) FOR_LEVEL(wide_##x)
 #include "lanes_template.h"
 #undef WORD
 #undef SIGNED
-#undef LANES
+#undef BITS
 #undef NAME
-
-TARGET static void FOR_LEVEL(lanes32)(const Query *q, const Lanes *l, int64_t k, void *state, uint32_t *hit) {
-    (void)state;
-    FOR_LEVEL(tiny_short)(q, l, k, hit);
-}
-
-TARGET static void FOR_LEVEL(lanes16)(const Query *q, const Lanes *l, int64_t k, void *state, uint32_t *hit) {
-    (void)state;
-    FOR_LEVEL(narrow_short)(q, l, k, hit);
-}
-
-TARGET static void FOR_LEVEL(lanes8)(const Query *q, const Lanes *l, int64_t k, void *state, uint32_t *hit) {
-    if (q->words == 1) FOR_LEVEL(wide_short)(q, l, k, hit);
-    else FOR_LEVEL(wide_long)(q, l, k, state, hit);
-}
 #undef TARGET
 #undef LEVEL
+#undef VEC
 #undef FOR_LEVEL
