@@ -51,7 +51,6 @@ Starting points, not a plan.
 - **packing:** 2 bits per letter with a list of N ranges; two bit planes, which may suit bit-parallel comparing better.
 - **unusual:** generating machine code for one pattern; an automaton for all patterns together; letting the index answer how many candidates a pattern has and choosing index or scan from that.
 
-- **verify:** `run` in `costs.c` could pick letter masks with mask registers as `rows.c` does (about a quarter fewer instructions; it is a sixth of the time for reads in a genome with repeats).
 - **index:** 12 letters of context next to each position would reject most places without touching the genome, but only for parts at the beginning of a pattern; for both sides it would take more than 2 bytes per letter.
 - **library:** `minidna_search_letters` does everything one by one for patterns above 64 letters; its lanes could be set up once in `minidna_prepare`.
 - **nibbles on ARM:** `vqtbl1q_u8` does the same as the SSSE3 shuffle; not written because it can't be tested here.
@@ -77,6 +76,7 @@ Starting points, not a plan.
 - **`MADV_POPULATE_READ`** for files up to 64 MB, against page faults: no difference (ecoli, 6 kinds of search). Dropped.
 - **MADV_HUGEPAGE** for the index arrays while building was measured only together with the two-step sort.
 - **Small things that stayed** (moved from the table): open words, which end where their part ends (synth100m/guide-23-k3 56,154 -> 4,605 words for the same places, time within the noise); the second cache line of a place fetched ahead (3100m/guide-23-k3 57 -> 44 ms per pattern); buckets and seeds of a block fetched ahead (1000 guides 646 -> 554 ms); a separate loop when all 16 candidates are of one query (within the noise).
+- **Vectors longer than the processor's own** (types of 64 bytes, on AVX2). gcc keeps them in memory, so `lanes` and `costs.c` became up to twice as fast with real 32-byte vectors. In `rows_template.h` the same gave nothing (AVX2, 1000 guides 413 -> 413 ms, plain C 700 -> 712): dropped. `costs.c` on 100m letters with repeats, 1000 patterns of 150 letters 6 errors: verifying with AVX2 40.5 -> 32.6 ms, with AVX-512 no difference in all, though its loop takes 14 -> 11 ns per letter. gcc also widens bytes to 64 bits one by one for `__builtin_convertvector`.
 - **Dropped:** large pages for the table, buckets and seeds (1000 guides 293 -> 280 ms, 200 guides and ecoli no difference), not worth the special blocks of memory; waiting places as a ring, so that loading goes on while comparing (3100m/guide-23-k3 443 -> 442 ms for 10 patterns).
 - **Words chosen twice.** `auto` asked how long the seed scan takes, and the seed scan then chose its words again with that time as the limit. With a measured time in the cost model both could differ, no shape was fast enough, and `lanes` did everything (3100m, 10 guides: sometimes 10 s instead of 0.8). Now the words are handed on.
 

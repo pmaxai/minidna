@@ -6,13 +6,13 @@
 #include "util.h"
 #include <string.h>
 
-typedef uint64_t U __attribute__((vector_size(64)));
-typedef int32_t Costs __attribute__((vector_size(32)));
+typedef uint64_t Lanes[COSTS_LANES];
+typedef int32_t Costs[COSTS_LANES];
 typedef uint8_t Codes[COSTS_LANES];
 
 typedef struct {
-    U a, for_one, for_two, for_both; /* the masks for A, A^C, A^G, A^C^G^T */
-    U unused;                        /* rows that always match */
+    Lanes a, for_one, for_two, for_both; /* the masks for A, A^C, A^G, A^C^G^T */
+    Lanes unused;                        /* rows that always match */
 } Block;
 
 static void set_lane(Block *b, int lane, const Query *q) {
@@ -31,93 +31,32 @@ static void set_lane(Block *b, int lane, const Query *q) {
     }
 }
 
-/* cost[j] for all lanes; returns the lanes with a cost <= k. */
-static inline __attribute__((always_inline)) uint32_t run(const Block *b, int words, const uint64_t *start, const Codes *code, int64_t n, int64_t k, Costs *out) {
-    U pv[COSTS_MOST_WORDS], mv[COSTS_MOST_WORDS], cost, found = {0};
-    memcpy(&cost, start, sizeof cost);
-    const U zero = {0}, over = zero + (uint64_t)k + 1;
-    for (int w = 0; w < words; w++) pv[w] = ~b[w].unused, mv[w] = zero;
-    for (int64_t j = 0; j < n; j++) {
-        uint8_t v __attribute__((vector_size(8)));
-        memcpy(&v, code[j], sizeof v);
-        U c = __builtin_convertvector(v, U), one = -(c & 1), two = -(c >> 1 & 1), known = (c >> 2) - 1;
-        U up = zero, down = zero; /* the change of the row above the block */
-        for (int w = 0; w < words; w++) {
-            U e = ((b[w].a ^ (b[w].for_one & one) ^ (b[w].for_two & two) ^ (b[w].for_both & one & two)) & known) | b[w].unused;
-            U xv = e | mv[w];
-            e |= down;
-            U xh = (((e & pv[w]) + pv[w]) ^ pv[w]) | e;
-            U ph = mv[w] | ~(xh | pv[w]), mh = pv[w] & xh;
-            U up_next = ph >> 63, down_next = mh >> 63;
-            ph = ph << 1 | up;
-            mh = mh << 1 | down;
-            pv[w] = mh | ~(xv | ph);
-            mv[w] = ph & xv;
-            up = up_next, down = down_next;
-        }
-        cost += up - down;
-        found |= cost - over;
-        out[j] = __builtin_convertvector(cost, Costs);
-    }
-    uint32_t any = 0;
-    for (int i = 0; i < COSTS_LANES; i++) any |= (uint32_t)(found[i] >> 63) << i;
-    return any;
-}
-
-/* One block per lane, which may match anywhere in the n letters from at[lane] on; the sum of the best costs. */
-static inline __attribute__((always_inline)) int64_t best_costs(const Block *b, const uint8_t *packed, const int64_t *at, int64_t n) {
-    const U zero = {0};
-    U pv = ~zero, mv = zero, cost = zero + 64, best = cost;
-    for (int64_t j = 0; j < n; j += 32) {
-        uint64_t in[COSTS_LANES];
-        U text;
-        for (int i = 0; i < COSTS_LANES; i++) in[i] = genome_letters32(packed, at[i] + j);
-        memcpy(&text, in, sizeof text);
-        for (int64_t step = min64(n - j, 32); step > 0; step--, text >>= 2) {
-            U one = -(text & 1), two = -(text >> 1 & 1);
-            U e = b->a ^ (b->for_one & one) ^ (b->for_two & two) ^ (b->for_both & one & two), xv = e | mv;
-            U xh = (((e & pv) + pv) ^ pv) | e;
-            U ph = mv | ~(xh | pv), mh = pv & xh;
-            cost += (ph >> 63) - (mh >> 63);
-            U lower = (U)(cost < best);
-            best = (cost & lower) | (best & ~lower);
-            ph <<= 1;
-            pv = mh << 1 | ~(xv | ph);
-            mv = ph & xv;
-        }
-    }
-    int64_t sum = 0;
-    for (int i = 0; i < COSTS_LANES; i++) sum += (int64_t)best[i];
-    return sum;
-}
-
-typedef int64_t (*BestFn)(const Block *b, const uint8_t *packed, const int64_t *at, int64_t n);
 typedef uint32_t (*RunFn)(const Block *b, int words, const uint64_t *start, const Codes *code, int64_t n, int64_t k, Costs *out);
-/* A known number of words lets the compiler keep everything in registers. */
-#define RUN_FOR(NAME, TARGET)                                                                                                          \
-    TARGET static uint32_t NAME(const Block *b, int words, const uint64_t *start, const Codes *code, int64_t n, int64_t k, Costs *out) { \
-        if (words == 2) return run(b, 2, start, code, n, k, out);                                                                      \
-        if (words == 3) return run(b, 3, start, code, n, k, out);                                                                      \
-        return run(b, words, start, code, n, k, out);                                                                                  \
-    }
-#define BEST_FOR(NAME, TARGET) \
-    TARGET static int64_t NAME(const Block *b, const uint8_t *packed, const int64_t *at, int64_t n) { \
-        return best_costs(b, packed, at, n);                                                              \
-    }
+typedef int64_t (*BestFn)(const Block *b, const uint8_t *packed, const int64_t *at, int64_t n);
 #if defined(__x86_64__)
-BEST_FOR(best_avx2, __attribute__((target("avx2,bmi2"))))
-BEST_FOR(best_avx512, __attribute__((target("avx512f,avx512bw,avx512dq,avx512vl,bmi2"))))
+#include <immintrin.h>
+#define TARGET __attribute__((target("avx2,bmi2")))
+#define LANES 4
+#define NAME(x) x##_avx2
+#include "costs_template.h"
+#undef TARGET
+#undef LANES
+#undef NAME
+#define TARGET __attribute__((target("avx512f,avx512bw,avx512dq,avx512vl,bmi2")))
+#define LANES 8
+#define NAME(x) x##_avx512
+#include "costs_template.h"
 static BestFn choose_best(int level) { return level > 2 ? best_avx512 : level > 1 ? best_avx2 : NULL; }
-RUN_FOR(run_avx2, __attribute__((target("avx2,bmi2"))))
-RUN_FOR(run_avx512, __attribute__((target("avx512f,avx512bw,avx512dq,avx512vl,bmi2"))))
 static RunFn choose_run(int level) { return level > 2 ? run_avx512 : run_avx2; }
 bool costs_together(const Query *q, int64_t n, int level) {
     return level > 1 && q->words > 1 && q->words <= COSTS_MOST_WORDS && n <= COSTS_MOST_LETTERS;
 }
 #else
-BEST_FOR(best_plain, )
+#define TARGET
+#define LANES 2
+#define NAME(x) x##_plain
+#include "costs_template.h"
 static BestFn choose_best(int level) { return level > 1 ? best_plain : NULL; }
-RUN_FOR(run_plain, )
 static RunFn choose_run(int level) { return (void)level, run_plain; }
 bool costs_together(const Query *q, int64_t n, int level) { return (void)q, (void)n, (void)level, false; }
 #endif

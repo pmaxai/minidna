@@ -100,7 +100,7 @@ static void do_slice(const Round *r, Slice *s, int worker) {
 
 /* Several small slices, whose costs are computed at once. */
 static void do_slices(const Round *r, Slice *const *s, int n, int worker) {
-    if (n <= r->q[s[0]->query].words + 1) { /* too few to fill the lanes */
+    if (n <= r->q[s[0]->query].words + (r->ws[worker].starts.level > 2 ? 0 : 2)) { /* too few to fill the lanes */
         for (int i = 0; i < n; i++) do_slice(r, s[i], worker);
         return;
     }
