@@ -19,9 +19,7 @@ void checker_begin(Checker *c, int64_t from, int64_t to) {
 }
 
 static bool exact_part_there(const Query *q, const Seed *s, const uint8_t *packed, int64_t pos) {
-    uint64_t want = 0;
-    for (int i = 0; i < s->len; i++) want |= (uint64_t)__builtin_ctz(q->set[s->at - s->left + i]) << (2 * i);
-    return !((genome_letters32(packed, pos - s->left) ^ want) << (64 - 2 * s->len));
+    return !((genome_letters32(packed, pos - s->left) ^ genome_letters32(q->packed, s->at - s->left)) << (64 - 2 * s->len));
 }
 
 /* --- survivors ------------------------------------------------------------ */

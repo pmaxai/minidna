@@ -22,6 +22,7 @@
 | scan | lanes: a letter's masks with one shuffle, text laid out for 32 blocks ahead, result bits with one instruction | default | 100m letters: 20 letters 3 errors 46 -> 36 ms, 50 letters 10 errors 70 -> 57, 100 letters 25 errors 182 -> 128, 1000 letters 200 errors 555 -> 391; AVX2 17-28% faster | see git log |
 | scan | cost model measures how long the processor takes to gather | default | `auto` more than 15% behind the best method (AVX2 and AVX-512 without VBMI): 15 -> 3 of 64 cases. Not yet tried on a processor with slow gathers | see git log |
 | index | scan and index compared by the same measure in a genome with repeats (half of the places beyond the estimate count), no second try with the index if all queries are alike | default | 100m letters with repeats: 200 patterns of 100 letters 10 errors 290 -> 230 ms, 1000 reads of 150 letters 178 -> 165. Counting none of them: 1000 reads 208 ms | see git log |
+| check | a query also holds its letters packed, so an exact part is one load instead of a loop; its masks are built 8 letters at a time | default | 100m letters with repeats, 1000 reads of 150 letters 6 errors 176 -> 139 ms | see git log |
 | fasta | 64 characters at once, line ends taken out with byte compress (AVX-512 VBMI2); 2 KB fetched ahead; result in large pages | default | 100m letters, lines of 80: 39 -> 22 ms (AVX2, fetching ahead and large pages only: 43 -> 30), ecoli 1.6 -> 0.9 | see git log |
 | packing | 2 bits per letter, list of runs for other letters | default (the only one) | 0.25 bytes per letter | stage 4 |
 | check | candidates one by one -> 16 or 8 at once with SIMD | default | ecoli/batch-23-k3 scan 21 -> 14 ms (single runs, noisy) | see git log |
@@ -53,6 +54,8 @@ Starting points, not a plan.
 - **unusual:** generating machine code for one pattern; an automaton for all patterns together; letting the index answer how many candidates a pattern has and choosing index or scan from that.
 
 - **check:** begin at the known word instead of at the start of the window (about 15 instead of 27 steps); a filter with popcount before Myers.
+- **verify:** `run` in `costs.c` could pick letter masks with mask registers as `rows.c` does (about a quarter fewer instructions; it is a sixth of the time for reads in a genome with repeats).
+- **index:** 12 letters of context next to each position would reject most places without touching the genome, but only for parts at the beginning of a pattern; for both sides it would take more than 2 bytes per letter.
 - **library:** `minidna_search_letters` does everything one by one for patterns above 64 letters; its lanes could be set up once in `minidna_prepare`.
 - **nibbles on ARM:** `vqtbl1q_u8` does the same as the SSSE3 shuffle; not written because it can't be tested here.
 - **index:** delta-coded positions (about 3 instead of 4 bytes).

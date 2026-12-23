@@ -23,6 +23,7 @@ typedef struct {
     uint64_t *eq;    /* eq[code * words + w], code 0-4; bit i: letter i matches */
     Rows rows;       /* up to 64 letters */
     uint64_t *back;  /* the same for the query read backwards */
+    uint8_t *packed; /* the letters like those of a genome (genome.h); wrong where a set has several */
 } Query;
 
 void query_make(Query *q, const Pattern *p, int64_t number, int strand);

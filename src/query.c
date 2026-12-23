@@ -4,19 +4,46 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* The next 8 sets, or those left with zeros behind them. */
+static uint64_t load8(const uint8_t *set, int64_t left) {
+    uint64_t x = 0;
+    if (left >= 8) memcpy(&x, set, 8);
+    else memcpy(&x, set, (size_t)left);
+    return x;
+}
+
+/* Bit c of each of 8 bytes, the first one lowest. */
+static uint64_t column(uint64_t x, int c) { return (x >> c & 0x0101010101010101u) * 0x0102040810204080u >> 56; }
+
+/* 8 sets with one letter each as 2 bits each. */
+static uint16_t pack8(uint64_t x) {
+    x = (x >> 1 & 0x0707070707070707u) - (x >> 3 & 0x0101010101010101u); /* 1 2 4 8 -> 0 1 2 3 */
+    x &= 0x0303030303030303u;
+    x = (x | x >> 6) & 0x000f000f000f000fu;
+    x = (x | x >> 12) & 0x000000ff000000ffu;
+    return (uint16_t)(x | x >> 24);
+}
+
 void query_make(Query *q, const Pattern *p, int64_t number, int strand) {
     int64_t m = p->len, words = (m + 63) / 64;
     *q = (Query){.pattern = number, .strand = strand, .m = m, .words = words, .plain = true};
     q->set = xmalloc((size_t)m);
-    q->eq = xcalloc((size_t)words * 10, sizeof *q->eq);
+    q->eq = xcalloc((size_t)words * 12 + 2, sizeof *q->eq); /* 2 more, because letters are read 9 bytes at a time */
     q->back = q->eq + words * 5;
+    q->packed = (uint8_t *)(q->eq + words * 10);
     for (int64_t i = 0; i < m; i++) q->set[i] = strand ? complement_set(p->set[m - 1 - i]) : p->set[i];
-    for (int64_t i = 0; i < m; i++) {
+    for (int64_t i = 0; i < m; i++)
         if (q->set[i] & (q->set[i] - 1)) q->plain = false;
+    for (int64_t i = 0; i < m; i += 8) {
+        int64_t left = m - i;
+        uint64_t x = load8(q->set + i, left), y = load8(q->set + max64(left - 8, 0), left);
+        y = __builtin_bswap64(left < 8 ? y << 8 * (8 - left) : y);
         for (int c = 0; c < 4; c++) {
-            if (q->set[i] >> c & 1) q->eq[c * words + i / 64] |= 1ull << (i % 64);
-            if (q->set[m - 1 - i] >> c & 1) q->back[c * words + i / 64] |= 1ull << (i % 64);
+            q->eq[c * words + i / 64] |= column(x, c) << (i % 64);
+            q->back[c * words + i / 64] |= column(y, c) << (i % 64);
         }
+        uint16_t letters = pack8(x);
+        memcpy(q->packed + i / 4, &letters, 2);
     }
     q->rows.m = m;
     for (int c = 0; m <= 64 && c < 4; c++) q->rows.high[c] = m == 64 ? q->eq[c] : q->eq[c] << (64 - m) | ((1ull << (64 - m)) - 1);
