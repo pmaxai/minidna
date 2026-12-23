@@ -8,8 +8,7 @@
 #include <string.h>
 
 enum {
-    MOST_WIDTH = 256, /* diagonals */
-    MOST_LANES = 32,
+    MOST_WIDTH = 256, MOST_WIDTH_WIDE = 2048, /* diagonals with numbers of 16 and of 32 bits */
     WILD = 31, /* fits every letter, and also NOTHING */
     NOTHING = 16, /* like N */
 };
@@ -17,10 +16,11 @@ enum {
 typedef struct {
     int64_t m, width; /* a power of 2 times the lanes */
     int64_t first, n; /* the diagonals of the ends */
-    int16_t one, limit; /* limit: more errors than any hit has */
-    const int16_t *pattern; /* backwards, WILD behind it, both sides padded */
-    const int16_t *text;    /* bits of the letters; [0] is right of column 0 of diagonal 0 */
-    int16_t (*out)[MOST_LANES]; /* per end: the vector that holds it */
+    int32_t one, limit; /* limit: more errors than any hit has */
+    /* all of these are numbers of 16 or of 32 bits */
+    const void *pattern; /* backwards, WILD behind it, both sides padded */
+    const void *text;    /* bits of the letters; [0] is right of column 0 of diagonal 0 */
+    void *out;           /* per end: the vector that holds it */
 } Band;
 
 typedef void (*BandFn)(const Band *b);
@@ -28,71 +28,20 @@ typedef void (*BandFn)(const Band *b);
 #if defined(__x86_64__)
 #include <immintrin.h>
 
-#define TARGET __attribute__((target("ssse3")))
-#define VEC __m128i
-#define LANES 8
-#define NAME(x) x##_sse
-#define LOAD(p) _mm_loadu_si128((const __m128i *)(const void *)(p))
-#define STORE(p, v) _mm_storeu_si128((__m128i *)(void *)(p), v)
-#define ALL(x) _mm_set1_epi16(x)
-#define ADD(a, b) _mm_add_epi16(a, b)
-#define MIN(a, b) _mm_min_epi16(a, b)
-#define NONE(a, b, x) _mm_and_si128(_mm_cmpeq_epi16(_mm_and_si128(a, b), _mm_setzero_si128()), x)
-#define UP(before, v) _mm_alignr_epi8(v, before, 14)
-#define DOWN(v, behind) _mm_alignr_epi8(behind, v, 2)
-#include "starts_template.h"
-#undef TARGET
-#undef VEC
-#undef LANES
-#undef NAME
-#undef LOAD
-#undef STORE
-#undef ALL
-#undef ADD
-#undef MIN
-#undef NONE
-#undef UP
-#undef DOWN
-
-#define TARGET __attribute__((target("avx2")))
-#define VEC __m256i
-#define LANES 16
-#define NAME(x) x##_avx2
-#define LOAD(p) _mm256_loadu_si256((const __m256i *)(const void *)(p))
-#define STORE(p, v) _mm256_storeu_si256((__m256i *)(void *)(p), v)
-#define ALL(x) _mm256_set1_epi16(x)
-#define ADD(a, b) _mm256_add_epi16(a, b)
-#define MIN(a, b) _mm256_min_epi16(a, b)
-#define NONE(a, b, x) _mm256_and_si256(_mm256_cmpeq_epi16(_mm256_and_si256(a, b), _mm256_setzero_si256()), x)
-#define UP(before, v) _mm256_alignr_epi8(v, _mm256_permute2x128_si256(before, v, 0x21), 14)
-#define DOWN(v, behind) _mm256_alignr_epi8(_mm256_permute2x128_si256(v, behind, 0x21), v, 2)
-#include "starts_template.h"
-#undef TARGET
-#undef VEC
-#undef LANES
-#undef NAME
-#undef LOAD
-#undef STORE
-#undef ALL
-#undef ADD
-#undef MIN
-#undef NONE
-#undef UP
-#undef DOWN
-
-#define TARGET __attribute__((target("avx512f,avx512bw,avx512dq,avx512vl")))
-#define VEC __m512i
-#define LANES 32
-#define NAME(x) x##_avx512
-#define LOAD(p) _mm512_loadu_si512(p)
-#define STORE(p, v) _mm512_storeu_si512(p, v)
-#define ALL(x) _mm512_set1_epi16(x)
-#define ADD(a, b) _mm512_add_epi16(a, b)
-#define MIN(a, b) _mm512_min_epi16(a, b)
-#define NONE(a, b, x) _mm512_maskz_mov_epi16(_mm512_testn_epi16_mask(a, b), x)
-#define UP(before, v) _mm512_alignr_epi8(v, _mm512_alignr_epi64(v, before, 6), 14)
-#define DOWN(v, behind) _mm512_alignr_epi8(_mm512_alignr_epi64(behind, v, 2), v, 2)
-#include "starts_template.h"
+#define CELL int16_t
+#define CELL_BYTES 2
+#define CELLS(x) x##16
+#define CELLS_MASK(x) x##16_mask
+#define SIZED(x) x
+#define WIDEST MOST_WIDTH
+#include "starts_layouts.h"
+#define CELL int32_t
+#define CELL_BYTES 4
+#define CELLS(x) x##32
+#define CELLS_MASK(x) x##32_mask
+#define SIZED(x) x##_wide
+#define WIDEST MOST_WIDTH_WIDE
+#include "starts_layouts.h"
 
 /* The bits of n letters, and up to 15 more. */
 __attribute__((target("ssse3"))) static void letter_bits(const uint8_t *code, int64_t n, int16_t *bits) {
@@ -105,59 +54,91 @@ __attribute__((target("ssse3"))) static void letter_bits(const uint8_t *code, in
 }
 
 /* The narrowest vectors that hold the whole band, else the widest there are. */
-static BandFn choose_band(int level, int64_t need, int64_t *width, int *lanes) {
-    int64_t unit = level < 2 || need <= 16 ? 16 : level < 3 || need <= 32 ? 32 : 64;
+static BandFn choose_band(int level, bool wide, int64_t need, int64_t *width, int *lanes) {
+    int64_t cell = wide ? 4 : 2, unit = 64 / cell; /* diagonals in the smallest vectors, of 32 bytes for wide numbers */
+    BandFn run = wide ? run_avx2_wide : run_sse;
+    if (!wide) unit = 16;
+    if (!wide && level >= 2 && need > 16) unit = 32, run = run_avx2;
+    if (level >= 3 && need > 2 * 32 / cell) unit = 128 / cell, run = wide ? run_avx512_wide : run_avx512;
     *lanes = (int)unit / 2;
     *width = (need + unit - 1) / unit * unit;
-    return unit == 16 ? run_sse : unit == 32 ? run_avx2 : run_avx512;
+    return run;
 }
 #else
 static void letter_bits(const uint8_t *code, int64_t n, int16_t *bits) { (void)code, (void)n, (void)bits; }
-static BandFn choose_band(int level, int64_t need, int64_t *width, int *lanes) { return (void)level, *width = need, *lanes = 1, NULL; }
+static BandFn choose_band(int level, bool wide, int64_t need, int64_t *width, int *lanes) {
+    return (void)level, (void)wide, *width = need, *lanes = 1, NULL;
+}
 #endif
 
-static void prepare(Starts *s, const Query *q) {
-    if (s->q == q) return;
-    enum { PAD = MOST_WIDTH / 2 + MOST_LANES };
-    s->q = q;
-    s->pattern = grow(s->pattern, &s->pattern_cap, q->m + 2 * PAD, sizeof *s->pattern);
-    int16_t *p = s->pattern + PAD;
-    memset(s->pattern, 0, PAD * sizeof *p);
-    for (int64_t i = 0; i < q->m; i++) p[i] = q->set[q->m - 1 - i];
-    for (int64_t i = 0; i < PAD; i++) p[q->m + i] = WILD;
+/* Turns n numbers of 16 bits into numbers of 32 bits, in the same place. */
+static void widen(int16_t *p, int64_t n) {
+    for (int64_t i = n - 1; i >= 0; i--) {
+        int32_t x = p[i];
+        memcpy(p + 2 * i, &x, sizeof x);
+    }
+}
+
+enum { PAD = MOST_WIDTH_WIDE / 2 + 32 };
+
+static void prepare(Starts *s, const Query *q, bool wide) {
+    if (s->q == q && s->wide == wide) return;
+    s->q = q, s->wide = wide;
+    int64_t n = q->m + 2 * PAD;
+    s->pattern = grow(s->pattern, &s->pattern_cap, n, sizeof(int32_t));
+    int16_t *p = s->pattern;
+    memset(p, 0, PAD * sizeof *p);
+    for (int64_t i = 0; i < q->m; i++) p[PAD + i] = q->set[q->m - 1 - i];
+    for (int64_t i = 0; i < PAD; i++) p[PAD + q->m + i] = WILD;
+    if (wide) widen(p, n);
 }
 
 /* Up to n ends together; how many, or 0 if this is not the way for them. */
 static int64_t find_some(Starts *s, const Query *q, const uint8_t *text, int64_t first, int64_t n, const int32_t *cost, int32_t *len,
                          int64_t stride) {
     int64_t k = 0;
-    n = min64(n, MOST_WIDTH);
+    n = min64(n, MOST_WIDTH_WIDE);
     for (int64_t i = 0; i < n; i++) k = max64(k, cost[i]);
-    n = min64(n, min64(max64(64 - 2 * k, 4 * k), MOST_WIDTH - 2 * k)); /* a long run in pieces that use the band well */
-    if (n * q->words < 3) return 0;
-    Band b = {.m = q->m, .first = k, .n = n};
-    int lanes;
-    BandFn run = choose_band(s->level, n + 2 * k, &b.width, &lanes);
-    int bits = 64 - __builtin_clzll((uint64_t)b.width - 1);
-    if ((k + 3) << bits > INT16_MAX) return 0;
-    b.one = (int16_t)(1 << bits);
-    b.limit = (int16_t)((k + 1) << bits | (b.one - 1));
-    prepare(s, q);
-    b.pattern = s->pattern + MOST_WIDTH / 2 + MOST_LANES;
+    if (k >= MOST_WIDTH_WIDE / 2) return 0;
+    n = min64(n, max64(64 - 2 * k, 4 * k)); /* a long run in pieces that use the band well */
+    Band b = {.m = q->m, .first = k};
+    BandFn run;
+    int lanes, bits;
+    bool wide = false;
+    for (;; wide = true) {
+        b.n = min64(n, (wide ? MOST_WIDTH_WIDE : MOST_WIDTH) - 2 * k);
+        if (b.n * q->words >= 3) {
+            run = choose_band(s->level, wide, b.n + 2 * k, &b.width, &lanes);
+            bits = 64 - __builtin_clzll((uint64_t)b.width - 1);
+            if ((k + 3) << bits <= (wide ? INT32_MAX : INT16_MAX)) break;
+        } else if (b.n == n) return 0;
+        if (wide || s->level < 2) return 0;
+    }
+    n = b.n;
+    b.one = 1 << bits;
+    b.limit = (int32_t)((k + 1) << bits | (b.one - 1));
+    prepare(s, q, wide);
+    int64_t cells = wide ? 2 : 1; /* numbers of 16 bits in one */
+    b.pattern = s->pattern + PAD * cells;
     /* diagonal 0 starts at this letter, which may lie before the text; the band never reads more than `letters` */
     int64_t from = first + 1 - q->m - k, letters = q->m + b.width + 1, before = max64(-from, 0);
     int64_t there = min64(first + n - max64(from, 0), letters - before);
-    s->text = grow(s->text, &s->text_cap, letters + 2 * STARTS_PAD, sizeof *s->text);
+    s->text = grow(s->text, &s->text_cap, letters + 2 * STARTS_PAD, sizeof(int32_t));
     for (int64_t i = 0; i < before; i++) s->text[i] = NOTHING;
     letter_bits(text + max64(from, 0), there, s->text + before);
     for (int64_t i = before + there; i < letters; i++) s->text[i] = NOTHING;
+    if (wide) widen(s->text, letters + STARTS_PAD);
     b.text = s->text;
-    int16_t out[MOST_WIDTH][MOST_LANES];
-    b.out = out;
+    b.out = s->out = grow(s->out, &s->out_cap, n * lanes, sizeof(int32_t));
     run(&b);
     for (int64_t i = 0; i < n; i++) {
-        int64_t d = k + i, start = b.width - 1 - (out[i][d / 2 % lanes] & (b.one - 1));
-        len[i * stride] = (int32_t)(q->m + d - start);
+        int64_t d = k + i, at = i * lanes + d / 2 % lanes, found;
+        if (wide) {
+            int32_t x;
+            memcpy(&x, s->out + 2 * at, sizeof x);
+            found = x;
+        } else found = s->out[at];
+        len[i * stride] = (int32_t)(q->m + d - (b.width - 1 - (found & (b.one - 1))));
     }
     return n;
 }
@@ -176,5 +157,6 @@ void starts_init(Starts *s) { *s = (Starts){.level = cpu_level()}; }
 void starts_free(Starts *s) {
     xfree(s->pattern);
     xfree(s->text);
+    xfree(s->out);
     *s = (Starts){0};
 }

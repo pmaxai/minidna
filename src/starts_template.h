@@ -1,5 +1,5 @@
 /* The inner loop of starts.c. Included once per vector width with VEC, LANES
- * (16-bit numbers in it), NAME(x), TARGET and these operations defined: LOAD,
+ * (numbers in it), CELL (their type), WIDEST (diagonals), NAME(x), TARGET and these operations defined: LOAD,
  * STORE, ALL(x) (the same number everywhere), ADD, MIN, NONE(a, b, x) (x where a and b have no
  * common bit, else 0), UP(before, v) and DOWN(v, behind) (every number one lane
  * up or down, filled from the neighbouring vector).
@@ -9,17 +9,17 @@
  * diagonals and depend only on the two steps before; so no cell waits for its
  * neighbour. Lane l of `half[p]` is diagonal 2l + p. */
 TARGET static inline __attribute__((always_inline)) void NAME(band)(const Band *b, int vectors) {
-    VEC half[2][MOST_WIDTH / 2 / LANES];
-    const VEC one = ALL(b->one), limit = ALL(b->limit);
+    VEC half[2][WIDEST / 2 / LANES];
+    const VEC one = ALL((CELL)b->one), limit = ALL((CELL)b->limit);
     for (int p = 0; p < 2; p++) {
-        int16_t from[MOST_WIDTH / 2];
-        for (int l = 0; l < vectors * LANES; l++) from[l] = (int16_t)(b->width - 1 - (2 * l + p));
+        CELL from[WIDEST / 2];
+        for (int l = 0; l < vectors * LANES; l++) from[l] = (CELL)(b->width - 1 - (2 * l + p));
         for (int v = 0; v < vectors; v++) half[p][v] = LOAD(from + v * LANES);
     }
     int64_t last = 2 * b->m + b->first + b->n;
     for (int64_t t = 2; t < last; t++) {
         int p = (int)(t & 1);
-        const int16_t *pattern = b->pattern + b->m - t / 2, *text = b->text + (t + 1) / 2 - 1;
+        const CELL *pattern = (const CELL *)b->pattern + b->m - t / 2, *text = (const CELL *)b->text + (t + 1) / 2 - 1;
         VEC *now = half[p], *other = half[1 - p], before = limit;
         for (int v = 0; v < vectors; v++) {
             VEC same = other[v], beside;
@@ -31,7 +31,7 @@ TARGET static inline __attribute__((always_inline)) void NAME(band)(const Band *
             now[v] = MIN(along, ADD(MIN(same, beside), one));
         }
         int64_t d = t - 2 * b->m; /* the diagonal that has reached the last row */
-        if (d >= b->first) STORE(b->out[d - b->first], now[d / 2 / LANES]);
+        if (d >= b->first) STORE((CELL *)b->out + (d - b->first) * LANES, now[d / 2 / LANES]);
     }
 }
 

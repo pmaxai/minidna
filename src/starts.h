@@ -10,8 +10,9 @@
 typedef struct {
     int level; /* cpu_level() */
     const Query *q; /* must stay the same query while the pointer does */
-    int16_t *pattern, *text;
-    int64_t pattern_cap, text_cap;
+    int16_t *pattern, *text, *out; /* or pairs of them, if `wide`, that are numbers of 32 bits */
+    bool wide;
+    int64_t pattern_cap, text_cap, out_cap;
 } Starts;
 
 void starts_init(Starts *s);
