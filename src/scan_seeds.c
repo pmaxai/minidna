@@ -24,10 +24,9 @@ static const double PER_WORD = 60;
 static const double FIXED = 30000; /* choosing, and the tables: a short genome is done before that */
 static const double PER_CANDIDATE[4] = {90, 90, 60, 45};
 static double per_position(int step, double words, int cpu) {
-    static const double base[4] = {1.7, 1.7, 1, .62};
-    double fresh = cpu >= 3 && step >= 4 ? .25 : 0; /* every position needs its own load */
+    static const double base[4] = {1.75, 1.75, 1.3, .72};
     double size = words > 5000 ? .5 * log2(words / 5000) : 0; /* the table leaves the first cache */
-    return base[cpu] + fresh + size + .03 * step;
+    return base[cpu] + size + .025 * step;
 }
 
 /* The seeds sorted by hash. */

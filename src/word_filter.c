@@ -24,7 +24,14 @@ static int64_t filter_plain(const WordFilter *f, int64_t from, int64_t count, ui
 #if defined(__x86_64__)
 #include <immintrin.h>
 
-/* Reads 32-bit numbers `stride` bytes apart: by shuffling up to 4 bytes, else by gathering. */
+static inline int at4(const uint8_t *p) {
+    int v;
+    memcpy(&v, p, 4);
+    return v;
+}
+
+/* Reads 32-bit numbers `stride` bytes apart: by shuffling up to 4 bytes, else
+ * one by one, because gathering is slower on many processors. */
 __attribute__((target("avx2"))) static int64_t filter_avx2(const WordFilter *f, int64_t from, int64_t count, uint32_t *out) {
     int64_t n = 0;
     const uint8_t *p = f->packed + from / 4;
@@ -32,14 +39,14 @@ __attribute__((target("avx2"))) static int64_t filter_avx2(const WordFilter *f, 
     const __m256i mask = _mm256_set1_epi32((int)word_mask(f->letters)), mul = _mm256_set1_epi32((int)WORD_HASH);
     const __m128i shift = _mm_cvtsi32_si128(f->shift), between = _mm_cvtsi32_si128(2 * f->step);
     const __m256i lane = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
-    const __m256i offset = _mm256_mullo_epi32(lane, _mm256_set1_epi32(t));
     const __m256i dwords = _mm256_setr_epi32(0, 1, 2, 3, t, t + 1, t + 2, t + 3);
     const __m256i shuffle = _mm256_add_epi32(_mm256_mullo_epi32(_mm256_and_si256(lane, _mm256_set1_epi32(3)),
                                                                 _mm256_set1_epi32((t & 7) * 0x01010101)), _mm256_set1_epi32(0x03020100));
     for (int64_t i = 0; i < count / per_byte; i += 8, p += 8 * t) {
         __m256i v;
         if (t <= 4) v = _mm256_shuffle_epi8(_mm256_permutevar8x32_epi32(_mm256_loadu_si256((const __m256i *)p), dwords), shuffle);
-        else v = _mm256_i32gather_epi32((const int *)p, offset, 1);
+        else v = _mm256_setr_epi32(at4(p), at4(p + t), at4(p + 2 * t), at4(p + 3 * t), at4(p + 4 * t), at4(p + 5 * t),
+                                   at4(p + 6 * t), at4(p + 7 * t));
         for (int r = 0; r < per_byte; r++, v = _mm256_srl_epi32(v, between)) {
             __m256i h = _mm256_srl_epi32(_mm256_mullo_epi32(_mm256_and_si256(v, mask), mul), shift);
             __m256i w = _mm256_i32gather_epi32((const int *)f->bits, _mm256_srli_epi32(h, 5), 4);
@@ -71,7 +78,9 @@ __attribute__((target("avx512f,avx512bw,avx512dq,avx512vl"))) static int64_t fil
     for (int64_t i = 0; i < count / per_byte; i += 16, p += 16 * t, at = _mm512_add_epi32(at, next)) {
         __m512i v, pos = at;
         if (t <= 4) v = _mm512_shuffle_epi8(_mm512_permutexvar_epi32(dwords, _mm512_loadu_si512(p)), shuffle);
-        else v = _mm512_i32gather_epi32(offset, p, 1);
+        else v = _mm512_setr_epi32(at4(p), at4(p + t), at4(p + 2 * t), at4(p + 3 * t), at4(p + 4 * t), at4(p + 5 * t),
+                                   at4(p + 6 * t), at4(p + 7 * t), at4(p + 8 * t), at4(p + 9 * t), at4(p + 10 * t), at4(p + 11 * t),
+                                   at4(p + 12 * t), at4(p + 13 * t), at4(p + 14 * t), at4(p + 15 * t));
         for (int r = 0; r < per_byte; r++) {
             __m512i h = _mm512_srl_epi32(_mm512_mullo_epi32(_mm512_and_si512(v, mask), mul), shift);
             __m512i w = _mm512_i32gather_epi32(_mm512_srli_epi32(h, 5), f->bits, 4);
