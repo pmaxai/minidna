@@ -172,7 +172,58 @@ static void test_texts(void) {
     minidna_close(g);
 }
 
+static uint32_t seed = 9;
+static int below(int n) { return (int)((seed = seed * 1103515245u + 12345u) >> 12) % n; }
+
+/* a prepared pattern gives the same hits as opening and searching every text */
+static void test_prepared(void) {
+    static const char *const cpus[] = {"plain", "sse", "avx2", "best"};
+    static const char strange[] = "NnRacgtu \n\t-*";
+    int64_t hits = 0;
+    for (int round = 0; round < 4000 && !bad; round++) {
+        setenv("MINIDNA_CPU", cpus[round % 4], 1);
+        int m = 1 + below(round % 9 ? 64 : 200), n = below(round % 11 ? 300 : 2100), letters = 1 + below(4);
+        char pattern[201] = "", *text = malloc((size_t)n + 1); /* exactly, so that reading further is noticed */
+        for (int i = 0; i < m; i++) pattern[i] = "GATC"[below(letters)];
+        for (int i = 0; i < n; i++) text[i] = !below(40) && round % 3 ? strange[below(round % 5 ? 8 : 13)] : "GATC"[below(letters)];
+        for (int i = 0, at = below(n + 1) - below(9); i < m; i++, at++) {
+            if (at >= 0 && at < n && below(15)) text[at] = pattern[i];
+            if (!below(15)) at += below(3) - 1;
+        }
+        minidna_options o = {.errors = below(m < 9 ? m : 9), .all = below(2), .forward_only = below(2)};
+        List want = {.most = below(3) ? -1 : 2}, got = want;
+        minidna *g = minidna_open_letters(text, (size_t)n, error, sizeof error);
+        minidna_result a = minidna_search(g, pattern, m, &o, take, &want, error, sizeof error);
+        minidna_close(g);
+        minidna_pattern *p = minidna_prepare(pattern, m, &o, error, sizeof error);
+        minidna_result b = minidna_search_letters(p, text, (size_t)n, take, &got, error, sizeof error);
+        minidna_pattern_free(p);
+        CHECK(p && a == b && want.n == got.n);
+        for (int i = 0; i < want.n && i < 64; i++)
+            CHECK(want.hit[i].start == got.hit[i].start && want.hit[i].end == got.hit[i].end && want.hit[i].errors == got.hit[i].errors &&
+                  want.hit[i].strand == got.hit[i].strand && !got.hit[i].record);
+        if (bad) printf("round %d: %s in %d letters, %d errors\n", round, pattern, n, (int)o.errors);
+        hits += want.n;
+        free(text);
+    }
+    unsetenv("MINIDNA_CPU");
+    CHECK(hits > 4000);
+    minidna_options o = {.errors = 4};
+    CHECK(!minidna_prepare("ACGT", -1, &o, error, sizeof error) && strstr(error, "more letters"));
+    CHECK(!minidna_prepare("ACXT", -1, NULL, error, sizeof error) && strstr(error, "'X'"));
+    for (long blocks = 0;; blocks++) {
+        limit_memory(blocks);
+        minidna_pattern *p = minidna_prepare("ACGTTG", -1, &o, error, sizeof error);
+        limit_memory(-1);
+        minidna_pattern_free(p);
+        if (p) break;
+        CHECK(!strcmp(error, "out of memory"));
+    }
+    minidna_pattern_free(NULL);
+}
+
 int main(void) {
+    test_prepared();
     make_genome();
     test_texts();
     test_simple();

@@ -74,6 +74,12 @@ bool fasta_parse(Genome *g, const char *data, int64_t size, const char *path);
 /* Plain letters, one record without a name per text; sizes may be NULL if the texts end with a zero. */
 bool texts_parse(Genome *g, const char *const *texts, const size_t *sizes, int64_t count);
 
+/* Packs n plain letters, all others as A; false if there are spaces or line ends
+ * among them, which must be left out. Writes up to n / 4 + 8 bytes. */
+bool letters_pack(const char *text, int64_t n, uint8_t *packed, int level);
+/* The same one by one, codes 0-4. */
+void letters_codes(const char *text, int64_t n, uint8_t *code);
+
 /* mdna.c: the packed file. */
 bool mdna_is(const void *data, int64_t size);
 /* The genome then points into `data`, which must begin at a multiple of 8. */

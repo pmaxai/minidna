@@ -20,7 +20,8 @@ A search has two steps:
 | `index.c`, `find_index.c` | building the index; finding windows with it |
 | `check.c` | compares places where a word was found, 8 or 16 at a time |
 | `verify.c`, `costs.c`, `starts.c`, `align.c` | step 2; costs in several windows at once; the starts of neighbouring hits; alignments |
-| `minidna.c`, `minidna.h` | the library: open a file, memory or many short texts; search with a callback; close |
+| `minidna.c`, `minidna.h` | the library: open a file, memory or many short texts; search with a callback; close; prepared patterns |
+| `text.c` | a prepared pattern in one short text, without allocating anything |
 | `util.c` | errors, memory, threads, processor |
 | `output.c` | buffered output of the command line |
 

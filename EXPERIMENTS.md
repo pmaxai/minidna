@@ -9,6 +9,7 @@
 | scan | nibbles, several patterns with exact parts in one pass (up to 256 words) | default | 100m letters, ten patterns: 100 letters 4 errors 9.0 -> 7.7 ms (AVX2 17 -> 8.2), 50 letters 2 errors 16 -> 7.0 ms (AVX2 26 -> 8.1). With 600 words the groups are full: 30 patterns 13 -> 14 ms | exp/scan-nibbles-joint |
 | scan | seeds: letters loaded one by one instead of gathered, steps above 16 | default | 14 letters at every 20th position: AVX-512 9.9 -> 5.5 ms, AVX2 19.8 -> 11.7. The same for looking up the table: AVX2, step 1, 118 -> 185 ms, dropped | exp/scan-nibbles-joint |
 | library | many short texts as one genome (`minidna_open_texts`) | default | 200 letters: 7.9 us one by one -> 0.1-0.2 us each in thousands; one by one 2.4 us without `getenv` and needless cost estimates | b8de74a |
+| library | a prepared pattern for texts that come one at a time: packed on the stack, one look with 16 pieces at once, exact costs only where that finds something | default (`minidna_search_letters`) | 23 letters 3 errors, texts of 30, 200, 2000 letters: 2.4, 2.7, 4.7 -> 0.32, 0.44, 2.0 us | see git log |
 | scan | bytes (three table lookups for whole bytes, 64 at a time, AVX-512 VBMI) | kept; `auto` takes it where the cost model expects it to be faster than `nibbles` (needs VBMI, never compared on one machine) | 100m letters, one pattern: 23 letters 3 errors 19 -> 12 ms, 100 letters 10 errors 22 -> 12 ms; ten patterns: 34 -> 104 ms | see git log |
 | index | words (sorted positions of every 4th word, table of the first 4-14 letters) | default | synth100m/read-100-k4 0.25 ms, guide-23-k3 1.9 ms; 1.2 bytes per letter | see git log |
 | index | building: one counting sort -> two steps with 1024 buckets | default | 100m letters 1.3 -> 0.26 s, 3100m letters 94 -> 21 s | see git log |
@@ -42,7 +43,7 @@ Starting points, not a plan.
 - **unusual:** generating machine code for one pattern; an automaton for all patterns together; letting the index answer how many candidates a pattern has and choosing index or scan from that.
 
 - **check:** begin at the known word instead of at the start of the window (about 15 instead of 27 steps); a filter with popcount before Myers.
-- **library:** one short text still takes 2.4 µs, only about a third of it for comparing letters; a prepared pattern would help where texts come one at a time.
+- **library:** `minidna_search_letters` does everything one by one for patterns above 64 letters; its lanes could be set up once in `minidna_prepare`.
 - **nibbles on ARM:** `vqtbl1q_u8` does the same as the SSSE3 shuffle; not written because it can't be tested here.
 - **index:** delta-coded positions (about 3 instead of 4 bytes).
 - **both strands:** the minus strand doubles the seeds; canonical words could halve them again.

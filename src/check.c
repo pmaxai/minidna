@@ -63,6 +63,12 @@ static const CompareFn (*const compare[4])[2] = {compare_plain, compare_plain, c
 static const CompareFn (*const compare[4])[2] = {compare_plain, compare_plain, compare_plain, compare_plain};
 #endif
 
+uint32_t rows_compare(const Rows *const *rows, const int64_t *at, int lanes, int64_t n, int64_t k, const uint8_t *packed, int level) {
+    bool alike = true;
+    for (int i = 1; i < lanes; i++) alike &= rows[i] == rows[0];
+    return compare[level][lanes == 8][alike](rows, at, n, k, packed);
+}
+
 /* --- survivors ------------------------------------------------------------ */
 static void survivors_push(Survivors *s, uint32_t query, Window w) {
     s->s = grow(s->s, &s->cap, s->count + 1, sizeof *s->s);
@@ -110,9 +116,7 @@ typedef struct {
 static void compare_batch(Checker *c, Batch *b) {
     if (!b->used) return;
     for (int i = b->used; i < b->lanes; i++) b->rows[i] = b->rows[0], b->at[i] = b->at[0];
-    bool alike = true;
-    for (int i = 1; i < b->used; i++) alike &= b->rows[i] == b->rows[0];
-    uint32_t may = compare[c->level][b->lanes == 8][alike](b->rows, b->at, b->longest, c->k, c->g->packed);
+    uint32_t may = rows_compare(b->rows, b->at, b->lanes, b->longest, c->k, c->g->packed, c->level);
     for (may &= (1u << b->used) - 1; may; may &= may - 1) {
         int i = __builtin_ctz(may);
         survive(c, b->query[i], b->whole[i]);

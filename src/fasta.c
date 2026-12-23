@@ -15,11 +15,14 @@ typedef struct {
     uint8_t code[256]; /* 0-3, OTHER or SPACE */
 } Parser;
 
+/* Letters are 1 more than their code here, so that OTHER is what is not listed. */
+static const uint8_t letter_code[256] = {[' '] = SPACE + 1, ['\t'] = SPACE + 1, ['\r'] = SPACE + 1, ['\n'] = SPACE + 1, ['\v'] = SPACE + 1,
+                                         ['\f'] = SPACE + 1, ['A'] = 1, ['C'] = 2, ['G'] = 3, ['T'] = 4, ['U'] = 4,
+                                         ['a'] = 1, ['c'] = 2, ['g'] = 3, ['t'] = 4, ['u'] = 4};
+static uint8_t code_of(uint8_t c) { return letter_code[c] ? letter_code[c] - 1 : OTHER; }
+
 static void fill_codes(uint8_t code[256]) {
-    memset(code, OTHER, 256);
-    for (const char *s = " \t\r\n\v\f"; *s; s++) code[(uint8_t)*s] = SPACE;
-    for (int i = 0; i < 4; i++) code[(uint8_t) "ACGT"[i]] = code[(uint8_t) "acgt"[i]] = (uint8_t)i;
-    code['U'] = code['u'] = 3;
+    for (int c = 0; c < 256; c++) code[c] = code_of((uint8_t)c);
 }
 
 static void add_other(Parser *p, uint8_t c) {
@@ -60,26 +63,54 @@ static const uint8_t *add_plain(Parser *p, const uint8_t *s, const uint8_t *end)
 
 #if defined(__x86_64__)
 #include <immintrin.h>
-/* 32 letters at once, and on to the next line by itself. */
-__attribute__((target("avx2,bmi"))) static const uint8_t *add_fast(Parser *p, const uint8_t *s, const uint8_t *end) {
+/* 32 letters packed; those that are none get a bit in *bad. */
+__attribute__((target("avx2,bmi"))) static inline uint64_t pack32(__m256i c, uint32_t *bad) {
     /* The only right letter for each value of the lowest 4 bits. Zero fits to
      * none, but for the first value it would: to a space and to a zero byte. */
     const __m256i right = _mm256_setr_epi8(1, 'A', 0, 'C', 'T', 'U', 0, 'G', 0, 0, 0, 0, 0, 0, 0, 0,
                                            1, 'A', 0, 'C', 'T', 'U', 0, 'G', 0, 0, 0, 0, 0, 0, 0, 0);
     const __m256i low_bytes = _mm256_set1_epi32(0x0c080400);
+    __m256i upper = _mm256_and_si256(c, _mm256_set1_epi8((char)0xdf));
+    __m256i want = _mm256_shuffle_epi8(right, _mm256_and_si256(c, _mm256_set1_epi8(15)));
+    *bad = ~(uint32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(upper, want));
+    /* bits 1 and 2 of the letter give A C T G = 0 1 2 3; then swap the last two */
+    __m256i x = _mm256_and_si256(_mm256_srli_epi16(c, 1), _mm256_set1_epi8(3));
+    x = _mm256_xor_si256(x, _mm256_and_si256(_mm256_srli_epi16(x, 1), _mm256_set1_epi8(1)));
+    x = _mm256_maddubs_epi16(x, _mm256_set1_epi16(0x0401));
+    x = _mm256_madd_epi16(x, _mm256_set1_epi32(0x00100001));
+    x = _mm256_shuffle_epi8(x, low_bytes);
+    return (uint32_t)_mm256_extract_epi32(x, 0) | (uint64_t)(uint32_t)_mm256_extract_epi32(x, 4) << 32;
+}
+
+/* See letters_pack. */
+__attribute__((target("avx2,bmi"))) static bool pack_fast(const uint8_t *s, int64_t n, uint8_t *packed) {
+    for (int64_t i = 0; i < n; i += 32) {
+        uint8_t last[32];
+        const uint8_t *from = s + i;
+        if (n - i < 32) {
+            memset(last, 'A', sizeof last);
+            memcpy(last, from, (size_t)(n - i));
+            from = last;
+        }
+        uint32_t bad;
+        uint64_t w = pack32(_mm256_loadu_si256((const __m256i *)(const void *)from), &bad);
+        for (; bad; bad &= bad - 1) {
+            int at = __builtin_ctz(bad);
+            if (code_of(from[at]) == SPACE) return false;
+            w &= ~(3ull << 2 * at);
+        }
+        memcpy(packed + i / 4, &w, 8);
+    }
+    return true;
+}
+
+/* 32 letters at once, and on to the next line by itself. */
+__attribute__((target("avx2,bmi"))) static const uint8_t *add_fast(Parser *p, const uint8_t *s, const uint8_t *end) {
     int64_t letters = p->g->letters;
     while (end - s >= 33) {
-        __m256i c = _mm256_loadu_si256((const __m256i *)s), upper = _mm256_and_si256(c, _mm256_set1_epi8((char)0xdf));
-        __m256i want = _mm256_shuffle_epi8(right, _mm256_and_si256(c, _mm256_set1_epi8(15)));
-        uint32_t bad = ~(uint32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(upper, want));
+        uint32_t bad;
+        uint64_t w = pack32(_mm256_loadu_si256((const __m256i *)s), &bad);
         int n = bad ? __builtin_ctz(bad) : 32;
-        /* bits 1 and 2 of the letter give A C T G = 0 1 2 3; then swap the last two */
-        __m256i x = _mm256_and_si256(_mm256_srli_epi16(c, 1), _mm256_set1_epi8(3));
-        x = _mm256_xor_si256(x, _mm256_and_si256(_mm256_srli_epi16(x, 1), _mm256_set1_epi8(1)));
-        x = _mm256_maddubs_epi16(x, _mm256_set1_epi16(0x0401));
-        x = _mm256_madd_epi16(x, _mm256_set1_epi32(0x00100001));
-        x = _mm256_shuffle_epi8(x, low_bytes);
-        uint64_t w = (uint32_t)_mm256_extract_epi32(x, 0) | (uint64_t)(uint32_t)_mm256_extract_epi32(x, 4) << 32;
         if (n < 32) w &= (1ull << 2 * n) - 1;
         uint8_t *to = p->packed + letters / 4;
         int shift = (int)(letters % 4) * 2;
@@ -178,4 +209,23 @@ bool texts_parse(Genome *g, const char *const *texts, const size_t *sizes, int64
         g->rec[g->records] = (Record){NULL, before, g->letters - before};
     }
     return true;
+}
+
+bool letters_pack(const char *text, int64_t n, uint8_t *packed, int level) {
+    const uint8_t *s = (const uint8_t *)text;
+#if defined(__x86_64__)
+    if (level > 1) return pack_fast(s, n, packed);
+#endif
+    (void)level;
+    for (int64_t i = 0; i < n; i++) {
+        uint8_t c = code_of(s[i]);
+        if (c == SPACE) return false;
+        if (i % 4 == 0) packed[i / 4] = 0;
+        if (c < 4) packed[i / 4] |= (uint8_t)(c << (i % 4 * 2));
+    }
+    return true;
+}
+
+void letters_codes(const char *text, int64_t n, uint8_t *code) {
+    for (int64_t i = 0; i < n; i++) code[i] = code_of((uint8_t)text[i]);
 }

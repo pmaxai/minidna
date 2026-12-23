@@ -82,6 +82,19 @@ typedef bool (*minidna_hits_fn)(void *ctx, int64_t pattern, const minidna_hit *h
 minidna_result minidna_search_many(const minidna *g, const char *const *patterns, int64_t count, const minidna_options *options,
                                    minidna_hits_fn fn, void *ctx, char *error, size_t error_size);
 
+/* A pattern prepared once, for texts that come one at a time, as in a condition
+ * on a column of a database. It does not change, so any number of threads may
+ * use it at the same time. NULL if the pattern or the options are wrong. */
+typedef struct minidna_pattern minidna_pattern;
+minidna_pattern *minidna_prepare(const char *pattern, int64_t size, const minidna_options *options, char *error, size_t error_size);
+void minidna_pattern_free(minidna_pattern *p); /* NULL is fine */
+
+/* The same as minidna_open_letters, minidna_search and minidna_close, but about
+ * 5 times faster for texts of up to 2048 letters and patterns of up to 64. Where
+ * many texts are at hand at once, minidna_open_texts is faster still. */
+minidna_result minidna_search_letters(const minidna_pattern *p, const char *letters, size_t size, minidna_hit_fn fn, void *ctx,
+                                      char *error, size_t error_size);
+
 #ifdef __cplusplus
 }
 #endif

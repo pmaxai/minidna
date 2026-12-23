@@ -16,6 +16,7 @@ Benchmarks: README.md, perf/results.csv.
 None. Pick from "Next".
 
 ## Done (latest 10, newest first)
+- Library: `minidna_prepare` and `minidna_search_letters` for texts that come one at a time (2.7 -> 0.44 us).
 - `costs.c`: exact costs of 8 windows at once, and a quick test that rejects wrong places of long queries.
 - `starts.c`: all starts of a run of hits in one SIMD pass (6-10 times faster for long patterns). `tools/repeats.c`: a genome with repeats like a real one.
 - Shell builds an index in memory once that pays off.
@@ -25,13 +26,11 @@ None. Pick from "Next".
 - Missing positions in a damaged index are noticed.
 - Fuzzer compares answers between instructions and methods.
 - **Bug fixed:** with AVX2 a space (or zero byte) inside a FASTA line was read as A. New: `unittests/test_fasta.c`.
-- Scan method `nibbles`, the default for few patterns, from SSSE3 on.
 
 ## Next (at most 10)
 - `nibbles` against `bytes` on a processor with AVX-512 VBMI: only the cost model decides so far, never compared on one machine. Several rounds with whole bytes may beat both.
 - Single guide with the index: about half of the look-up is first touches of a freshly mapped file (100m letters, both strands: 4.4 ms, the same again in the shell 2.0).
 - `guide-23-k3` with the index on 3.1 billion letters: 44 ms per pattern, limited by 4 KB pages (EXPERIMENTS.md, "Pages limit the index").
-- Library: a prepared pattern for texts that come one at a time (2.4 us each now).
 - ARM: never tested; `nibbles` could use `vqtbl1q_u8` there.
 
 ## Parked (tried 3 times)
