@@ -150,7 +150,7 @@ def main():
     say(f"Folder: {A.dir} ({disk / GB:.0f} GB free, up to {need} needed)\nMemory: {available() / GB:.0f} GB free, at most {A.memory} GB for a program\n"
         f"Processor: {A.threads} of {cores} threads, {'normal' if A.normal_priority else 'lowest'} priority; load now {os.getloadavg()[0]:.1f}")
     if disk < need * GB: sys.exit("Not enough disk space; choose another folder with --dir.")
-    if available() < (A.memory + (4 if A.memory > 8 else 0)) * GB and available() < 14 * GB: sys.exit("Not enough free memory right now; try again later.")
+    if available() < min(A.memory, 10) * GB: sys.exit("Not enough free memory right now (10 GB are needed); try again later.")
     if A.dry_run: return say("Everything is ready. This was only a check: nothing was downloaded or started.")
     os.makedirs(A.dir, exist_ok=True)
     say("Building minidna …"); subprocess.run(["./build.sh"], cwd=ROOT, check=True, stdout=subprocess.DEVNULL, preexec_fn=lambda: None if A.normal_priority else os.nice(19) and None); mini = ROOT + "/minidna"
