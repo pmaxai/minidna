@@ -20,7 +20,9 @@ enum { SEED_MAX_LETTERS = 16, SEED_MAX_ERRORS = 2, SEED_MAX_PARTS = 256, SEED_MA
 typedef struct {
     uint32_t word;  /* q letters, 2 bits each, the first one lowest */
     uint32_t query; /* index */
-    int32_t at;     /* the word's place in the query (+- errors): hits start near position - at */
+    int32_t at;     /* the word's place in the query, if there are no errors before it */
+    int32_t before, after; /* so a hit starts at most `before` letters before position - at,
+                              and ends at most `after` letters behind position - at + m */
     uint8_t letters;   /* in the word */
     uint8_t left, len; /* len > 0: the letters [at - left, at - left + len) of the query must stand there exactly */
 } Seed;

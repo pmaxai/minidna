@@ -24,65 +24,43 @@ static bool exact_part_there(const Query *q, const Seed *s, const uint8_t *packe
 }
 
 /* --- comparing many at once ------------------------------------------------ */
-/* One query and one place per lane, Myers' algorithm in every lane. Written
- * with the vector types of gcc and clang, compiled for each kind of processor. */
 #define ALWAYS_INLINE static inline __attribute__((always_inline))
-#define DEFINE_COMPARE(NAME, WORD, SIGNED, LANES)                                                                      \
-    typedef WORD NAME##_u __attribute__((vector_size(64)));                                                            \
-    typedef SIGNED NAME##_s __attribute__((vector_size(64)));                                                          \
-    /* bit i of the result: query q[i] may end within n letters behind at[i] */                                        \
-    ALWAYS_INLINE uint32_t NAME(const Query *const *q, const int64_t *at, int64_t n, int64_t k, const uint8_t *packed) { \
-        enum { BITS = 512 / LANES, PER_WORD = BITS / 2 };                                                              \
-        NAME##_u eq[4], pv, mv = {0};                                                                                  \
-        NAME##_s cost, least;                                                                                          \
-        for (int i = 0; i < LANES; i++) {                                                                              \
-            for (int c = 0; c < 4; c++) eq[c][i] = (WORD)(q[i]->high[c] >> (64 - BITS));                               \
-            pv[i] = (WORD)~0ull << (BITS - q[i]->m);                                                                   \
-            cost[i] = (SIGNED)q[i]->m;                                                                                 \
-        }                                                                                                              \
-        least = cost;                                                                                                  \
-        for (int64_t j = 0; j < n; j += PER_WORD) {                                                                    \
-            NAME##_u text;                                                                                             \
-            for (int i = 0; i < LANES; i++) text[i] = (WORD)genome_letters32(packed, at[i] + j);                       \
-            int64_t steps = n - j < PER_WORD ? n - j : PER_WORD;                                                       \
-            for (int64_t s = 0; s < steps; s++, text >>= 2) {                                                          \
-                NAME##_u one = -(text & 1), two = -(text >> 1 & 1);                                                    \
-                NAME##_u low = eq[0] ^ ((eq[0] ^ eq[1]) & one), up = eq[2] ^ ((eq[2] ^ eq[3]) & one);                  \
-                NAME##_u e = low ^ ((low ^ up) & two), xv = e | mv;                                                    \
-                NAME##_u xh = (((e & pv) + pv) ^ pv) | e;                                                              \
-                NAME##_u ph = mv | ~(xh | pv), mh = pv & xh;                                                           \
-                cost += (NAME##_s)mh >> (BITS - 1); /* -1 where the last row went down */                              \
-                cost -= (NAME##_s)ph >> (BITS - 1);                                                                    \
-                ph <<= 1;                                                                                              \
-                pv = mh << 1 | ~(xv | ph);                                                                             \
-                mv = ph & xv;                                                                                          \
-                NAME##_s less = (NAME##_s)(cost < least);                                                              \
-                least = (cost & less) | (least & ~less);                                                               \
-            }                                                                                                          \
-        }                                                                                                              \
-        uint32_t may = 0;                                                                                              \
-        for (int i = 0; i < LANES; i++) may |= (uint32_t)(least[i] <= (SIGNED)k) << i;                                 \
-        return may;                                                                                                    \
-    }
 
-DEFINE_COMPARE(compare16, uint32_t, int32_t, 16) /* up to 32 letters */
-DEFINE_COMPARE(compare8, uint64_t, int64_t, 8)   /* up to 64 letters */
+#define WORD uint32_t
+#define SIGNED int32_t
+#define LANES 16
+#define NAME(x) narrow_##x /* up to 32 letters */
+#include "check_template.h"
+#undef WORD
+#undef SIGNED
+#undef LANES
+#undef NAME
+#define WORD uint64_t
+#define SIGNED int64_t
+#define LANES 8
+#define NAME(x) wide_##x /* up to 64 letters */
+#include "check_template.h"
 
 typedef uint32_t (*CompareFn)(const Query *const *q, const int64_t *at, int64_t n, int64_t k, const uint8_t *packed);
+#define COMPILE_ONE(NAME, TARGET, LAYOUT, ALIKE)                                                                       \
+    TARGET static uint32_t NAME(const Query *const *q, const int64_t *at, int64_t n, int64_t k, const uint8_t *packed) { \
+        return LAYOUT##_compare(q, at, n, k, packed, ALIKE);                                                           \
+    }
+/* compare_<processor>[8 lanes?][all queries the same?] */
 #define COMPILE_FOR(SUFFIX, TARGET)                                                                                    \
-    TARGET static uint32_t compare16_##SUFFIX(const Query *const *q, const int64_t *at, int64_t n, int64_t k,          \
-                                              const uint8_t *packed) { return compare16(q, at, n, k, packed); }        \
-    TARGET static uint32_t compare8_##SUFFIX(const Query *const *q, const int64_t *at, int64_t n, int64_t k,           \
-                                             const uint8_t *packed) { return compare8(q, at, n, k, packed); }
+    COMPILE_ONE(narrow_##SUFFIX, TARGET, narrow, false)                                                                \
+    COMPILE_ONE(narrow_alike_##SUFFIX, TARGET, narrow, true)                                                           \
+    COMPILE_ONE(wide_##SUFFIX, TARGET, wide, false)                                                                    \
+    COMPILE_ONE(wide_alike_##SUFFIX, TARGET, wide, true)                                                               \
+    static const CompareFn compare_##SUFFIX[2][2] = {{narrow_##SUFFIX, narrow_alike_##SUFFIX},                         \
+                                                     {wide_##SUFFIX, wide_alike_##SUFFIX}};
 COMPILE_FOR(plain, )
 #if defined(__x86_64__)
 COMPILE_FOR(avx2, __attribute__((target("avx2,bmi2"))))
 COMPILE_FOR(avx512, __attribute__((target("avx512f,avx512bw,avx512dq,avx512vl,bmi2"))))
-static const CompareFn compare[4][2] = {{compare16_plain, compare8_plain}, {compare16_plain, compare8_plain},
-                                        {compare16_avx2, compare8_avx2}, {compare16_avx512, compare8_avx512}};
+static const CompareFn (*const compare[4])[2] = {compare_plain, compare_plain, compare_avx2, compare_avx512};
 #else
-static const CompareFn compare[4][2] = {{compare16_plain, compare8_plain}, {compare16_plain, compare8_plain},
-                                        {compare16_plain, compare8_plain}, {compare16_plain, compare8_plain}};
+static const CompareFn (*const compare[4])[2] = {compare_plain, compare_plain, compare_plain, compare_plain};
 #endif
 
 /* --- survivors ------------------------------------------------------------ */
@@ -99,8 +77,9 @@ void survivors_add(Survivors *s, uint32_t query, int64_t lo, int64_t hi) {
 }
 
 static Window place(const Checker *c, const Candidate *x) {
-    int64_t start = x->pos - x->seed->at;
-    return (Window){max64(start - c->k, 0), min64(start + c->q[x->seed->query].m + c->k, c->g->letters)};
+    const Seed *s = x->seed;
+    int64_t start = x->pos - s->at;
+    return (Window){max64(start - s->before, 0), min64(start + c->q[s->query].m + s->after, c->g->letters)};
 }
 
 static bool known(const Checker *c, uint32_t query, Window w) {
@@ -122,16 +101,18 @@ typedef struct {
     int lanes, used;
     uint32_t query[16];
     const Query *q[16];
-    int64_t at[16], longest;
+    int64_t at[16], end[16], longest;
 } Batch;
 
 static void compare_batch(Checker *c, Batch *b) {
     if (!b->used) return;
     for (int i = b->used; i < b->lanes; i++) b->q[i] = b->q[0], b->at[i] = b->at[0];
-    uint32_t may = compare[c->level][b->lanes == 8](b->q, b->at, b->longest, c->k, c->g->packed);
+    bool alike = true;
+    for (int i = 1; i < b->used; i++) alike &= b->query[i] == b->query[0];
+    uint32_t may = compare[c->level][b->lanes == 8][alike](b->q, b->at, b->longest, c->k, c->g->packed);
     for (may &= (1u << b->used) - 1; may; may &= may - 1) {
         int i = __builtin_ctz(may);
-        survive(c, b->query[i], (Window){b->at[i], min64(b->at[i] + b->q[i]->m + 2 * c->k, c->g->letters)});
+        survive(c, b->query[i], (Window){b->at[i], b->end[i]});
     }
     b->used = 0;
     b->longest = 0;
@@ -160,6 +141,7 @@ void checker_flush(Checker *c) {
         b->query[i] = s->query;
         b->q[i] = q;
         b->at[i] = w.lo;
+        b->end[i] = w.hi;
         b->longest = max64(b->longest, w.hi - w.lo);
         if (b->used == b->lanes) compare_batch(c, b);
     }

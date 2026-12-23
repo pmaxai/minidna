@@ -15,6 +15,9 @@ if [ -n "$CC" ]; then :; elif command -v gcc >/dev/null 2>&1; then CC=gcc; else 
 COMMON="-std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror -Isrc"
 LIBS="-lm -lpthread"
 SANITIZE="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+# A static program starts about 0.3 ms faster; not every system has the libraries for it.
+STATIC=""
+if echo 'int main(void){return 0;}' | $CC -static -x c -o /dev/null - $LIBS 2>/dev/null; then STATIC=-static; fi
 JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
 
 # compile DIR FLAGS: every source file into DIR/<name>.o, on all cores
@@ -60,7 +63,7 @@ unit)
     done
     compile build/fast "$COMMON -O2 $ARCH"
     # shellcheck disable=SC2086
-    $CC -o minidna build/fast/*.o $LIBS
+    $CC $STATIC -o minidna build/fast/*.o $LIBS
     ;;
 portable)
     case "$(uname -m)" in
@@ -70,7 +73,7 @@ portable)
     esac
     compile build/portable "$COMMON -O2 $ARCH"
     # shellcheck disable=SC2086
-    $CC -o minidna build/portable/*.o $LIBS
+    $CC $STATIC -o minidna build/portable/*.o $LIBS
     ;;
 *)
     echo "usage: ./build.sh [check|unit|portable|threads]" >&2
