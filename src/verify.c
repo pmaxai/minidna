@@ -66,6 +66,7 @@ static void collect(const Round *r, Slice *s, const CostTask *t, int worker) {
     Workspace *w = &r->ws[worker];
     const int32_t *cost = t->cost;
     int64_t n = t->any ? t->n : 0, skip = s->a - s->from, k = r->o->k;
+    if (n && query_has_exact(t->q)) starts_apply_exact(&w->starts, t->q, t->text, skip, n, k, t->cost);
     s->worker = worker;
     s->first = w->count;
     s->open_left = n > skip && cost[skip] <= k;

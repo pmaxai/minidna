@@ -23,6 +23,13 @@ typedef struct {
     int plains;
 } Args;
 
+static bool has_value(const char *option) {
+    static const char *const with[] = {"-k", "--threads", "-p", "-f", "-o", "--exact-start", "--exact-end"};
+    for (size_t i = 0; i < sizeof with / sizeof *with; i++)
+        if (!strcmp(option, with[i])) return true;
+    return false;
+}
+
 /* -p and -f have to wait until --iupac is known. */
 static bool add_patterns(Args *a, int argc, char **argv) {
     int given = 0;
@@ -35,7 +42,7 @@ static bool add_patterns(Args *a, int argc, char **argv) {
             if (!patterns_add(&a->patterns, id, letters, (int64_t)strlen(letters), a->iupac)) return false;
         } else if (!strcmp(argv[i], "-f")) {
             if (!patterns_load(&a->patterns, argv[++i], a->iupac)) return false;
-        } else if (!strcmp(argv[i], "-k") || !strcmp(argv[i], "--threads")) {
+        } else if (has_value(argv[i])) {
             i++;
         }
     }
@@ -57,7 +64,7 @@ static bool parse(Args *a, int argc, char **argv, const char *allowed, int plain
         if (strlen(s) > sizeof word - 3 || strchr(s, ' ')) return fail("unknown option %s; usage: %s", s, usage);
         snprintf(word, sizeof word, " %s ", s);
         if (!strstr(allowed, word)) return fail("unknown option %s; usage: %s", s, usage);
-        bool value = !strcmp(s, "-k") || !strcmp(s, "--threads") || !strcmp(s, "-p") || !strcmp(s, "-f") || !strcmp(s, "-o");
+        bool value = has_value(s);
         if (value && !v) return fail("missing value after %s", s);
         i += value;
         if (!strcmp(s, "--all")) a->o.all = true;
@@ -68,6 +75,8 @@ static bool parse(Args *a, int argc, char **argv, const char *allowed, int plain
         else if (!strcmp(s, "--align")) a->align = true;
         else if (!strcmp(s, "-o")) a->output = v;
         else if (!strcmp(s, "-k") && !parse_number(v, &a->o.k)) return fail("-k needs a number from 0 up, not %s", v);
+        else if (!strcmp(s, "--exact-start") && !parse_number(v, &a->o.exact_start)) return fail("--exact-start needs a number from 0 up, not %s", v);
+        else if (!strcmp(s, "--exact-end") && !parse_number(v, &a->o.exact_end)) return fail("--exact-end needs a number from 0 up, not %s", v);
         else if (!strcmp(s, "--threads")) {
             if (!parse_number(v, &threads) || !threads) return fail("--threads needs a number from 1 up, not %s", v);
             a->o.threads = (int)min64(threads, MAX_THREADS);
@@ -84,19 +93,23 @@ static void count_hits(void *ctx, int64_t pattern, const Hit *h, int64_t n) {
 }
 
 static bool cmd_search(Args *a, int argc, char **argv) {
-    if (!parse(a, argc, argv, " -k --all --forward-only --count --threads --iupac --align -p -f ", 1,
-               "minidna search [-k N] [--all] [--forward-only] [--count] [--threads N] [--iupac] [--align] (-p LETTERS | -f PATTERNS.fa)... GENOME") ||
+    if (!parse(a, argc, argv, " -k --all --forward-only --count --threads --iupac --align --exact-start --exact-end -p -f ", 1,
+               "minidna search [-k N] [--all] [--forward-only] [--count] [--threads N] [--iupac] [--align] [--exact-start N] [--exact-end N] (-p LETTERS | -f PATTERNS.fa)... GENOME") ||
         !add_patterns(a, argc, argv))
         return false;
     if (!a->patterns.count) return fail("no patterns given (use -p LETTERS or -f FILE)");
     for (int64_t i = 0; i < a->patterns.count; i++)
-        if (a->o.k >= a->patterns.p[i].len)
-            return fail("-k must be smaller than the length of every pattern; %s has %lld letters", a->patterns.p[i].name,
-                        (long long)a->patterns.p[i].len);
+        if (!errors_fit(&a->o, a->patterns.p[i].len)) {
+            const char *name = a->patterns.p[i].name;
+            long long len = (long long)a->patterns.p[i].len;
+            if (a->o.exact_start || a->o.exact_end)
+                return fail("-k must be smaller than the number of letters between the exact ones in every pattern; %s has %lld letters in all", name, len);
+            return fail("-k must be smaller than the length of every pattern; %s has %lld letters", name, len);
+        }
     Genome g;
     if (!genome_open(&g, a->plain[0])) return false;
     trace("opened %lld letters, %lld records", (long long)g.letters, (long long)g.records);
-    Printer p = {.g = &g, .patterns = &a->patterns, .align = a->align};
+    Printer p = {.g = &g, .patterns = &a->patterns, .align = a->align, .exact_start = a->o.exact_start, .exact_end = a->o.exact_end};
     int64_t *count = a->count ? xcalloc((size_t)a->patterns.count, sizeof *count) : NULL;
     a->o.no_starts = a->count;
     bool ok = count ? search(&g, &a->patterns, &a->o, count_hits, count) : search(&g, &a->patterns, &a->o, print_hits, &p);

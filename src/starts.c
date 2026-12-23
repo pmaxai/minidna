@@ -17,6 +17,7 @@ typedef struct {
     int64_t m, width; /* a power of 2 times the lanes */
     int64_t first, n; /* the diagonals of the ends */
     int32_t one, limit; /* limit: more errors than any hit has */
+    const int32_t *first_row; /* what every diagonal begins with, or NULL: cost 0 and its own start */
     /* all of these are numbers of 16 or of 32 bits */
     const void *pattern; /* backwards, WILD behind it, both sides padded */
     const void *text;    /* bits of the letters; [0] is right of column 0 of diagonal 0 */
@@ -81,33 +82,67 @@ static void widen(int16_t *p, int64_t n) {
 
 enum { PAD = MOST_WIDTH_WIDE / 2 + 32 };
 
+/* The letters of a query that may have errors, and where they end if the query ends right behind text[j]. */
+static const uint8_t *free_letters(const Query *q) { return q->set + q->exact_start; }
+static int64_t free_count(const Query *q) { return q->m - q->exact_start - q->exact_end; }
+
+/* Whether the n letters of `set` match those before text[end]. */
+static bool matches(const uint8_t *set, int64_t n, const uint8_t *text, int64_t end) {
+    if (end < n) return false;
+    for (int64_t i = 0; i < n; i++)
+        if (!(set[i] >> text[end - n + i] & 1)) return false;
+    return true;
+}
+
 static void prepare(Starts *s, const Query *q, bool wide) {
     if (s->q == q && s->wide == wide) return;
     s->q = q, s->wide = wide;
-    int64_t n = q->m + 2 * PAD;
+    const uint8_t *set = free_letters(q);
+    int64_t m = free_count(q), n = m + 2 * PAD;
     s->pattern = grow(s->pattern, &s->pattern_cap, n, sizeof(int32_t));
     int16_t *p = s->pattern;
     memset(p, 0, PAD * sizeof *p);
-    for (int64_t i = 0; i < q->m; i++) p[PAD + i] = q->set[q->m - 1 - i];
-    for (int64_t i = 0; i < PAD; i++) p[PAD + q->m + i] = WILD;
+    for (int64_t i = 0; i < m; i++) p[PAD + i] = set[m - 1 - i];
+    for (int64_t i = 0; i < PAD; i++) p[PAD + m + i] = WILD;
     if (wide) widen(p, n);
 }
 
-/* Up to n ends together; how many, or 0 if this is not the way for them. */
-static int64_t find_some(Starts *s, const Query *q, const uint8_t *text, int64_t first, int64_t n, const int32_t *cost, int32_t *len,
-                         int64_t stride) {
-    int64_t k = 0;
+/* The band's first row for a query with exact letters at its start: the free ones may only begin behind
+ * those, or further on with one error for each letter between. text[from] is right of column 0 of
+ * diagonal 0. False if the exact letters stand nowhere there. */
+static bool make_first_row(Starts *s, const Query *q, const uint8_t *text, int64_t from, int64_t there, Band *b) {
+    s->first_row = grow(s->first_row, &s->first_row_cap, b->width, sizeof *s->first_row);
+    int32_t before = b->limit;
+    bool any = false;
+    for (int64_t d = 0; d < b->width; d++) {
+        bool here = from + d <= there && matches(q->set, q->exact_start, text, from + d);
+        before = here ? (int32_t)(b->width - 1 - d) : before + b->one < b->limit ? before + b->one : b->limit;
+        s->first_row[d] = before;
+        any |= here;
+    }
+    b->first_row = s->first_row;
+    return any;
+}
+
+/* Up to n ends together; how many, or 0 if this is not the way for them. Either their costs are known and
+ * the lengths wanted (len[i * stride]), or `known` is NULL and the costs are wanted: cost[i] becomes more
+ * than k where there is none up to that. */
+static int64_t find_some(Starts *s, const Query *q, const uint8_t *text, int64_t first, int64_t n, const int32_t *known, int32_t *len,
+                         int64_t stride, int64_t k, int32_t *cost) {
+    const bool exact = query_has_exact(q);
+    const int64_t m = free_count(q);
+    first -= q->exact_end;
     n = min64(n, MOST_WIDTH_WIDE);
-    for (int64_t i = 0; i < n; i++) k = max64(k, cost[i]);
+    for (int64_t i = 0; known && i < n; i++) k = max64(k, known[i]);
     if (k >= MOST_WIDTH_WIDE / 2) return 0;
     n = min64(n, max64(64 - 2 * k, 4 * k)); /* a long run in pieces that use the band well */
-    Band b = {.m = q->m, .first = k};
+    Band b = {.m = m, .first = k};
     BandFn run;
     int lanes, bits;
     bool wide = false;
     for (;; wide = true) {
         b.n = min64(n, (wide ? MOST_WIDTH_WIDE : MOST_WIDTH) - 2 * k);
-        if (b.n * q->words >= 3) {
+        if (b.n * q->words >= 3 || (exact && b.n > 0)) {
             run = choose_band(s->level, wide, b.n + 2 * k, &b.width, &lanes);
             bits = 64 - __builtin_clzll((uint64_t)b.width - 1);
             if ((k + 3) << bits <= (wide ? INT32_MAX : INT16_MAX)) break;
@@ -117,16 +152,20 @@ static int64_t find_some(Starts *s, const Query *q, const uint8_t *text, int64_t
     n = b.n;
     b.one = 1 << bits;
     b.limit = (int32_t)((k + 1) << bits | (b.one - 1));
+    /* diagonal 0 starts at this letter, which may lie before the text; the band never reads more than `letters` */
+    int64_t from = first + 1 - m - k, letters = m + b.width + 1, before = max64(-from, 0);
+    if (q->exact_start && !make_first_row(s, q, text, from, first + n, &b)) {
+        for (int64_t i = 0; !known && i < n; i++) cost[i] = (int32_t)k + 1;
+        return n;
+    }
     prepare(s, q, wide);
     int64_t cells = wide ? 2 : 1; /* numbers of 16 bits in one */
     b.pattern = s->pattern + PAD * cells;
-    /* diagonal 0 starts at this letter, which may lie before the text; the band never reads more than `letters` */
-    int64_t from = first + 1 - q->m - k, letters = q->m + b.width + 1, before = max64(-from, 0);
     int64_t there = min64(first + n - max64(from, 0), letters - before);
     s->text = grow(s->text, &s->text_cap, letters + 2 * STARTS_PAD, sizeof(int32_t));
-    for (int64_t i = 0; i < before; i++) s->text[i] = NOTHING;
-    letter_bits(text + max64(from, 0), there, s->text + before);
-    for (int64_t i = before + there; i < letters; i++) s->text[i] = NOTHING;
+    for (int64_t i = 0; i < min64(before, letters); i++) s->text[i] = NOTHING;
+    if (there > 0) letter_bits(text + max64(from, 0), there, s->text + before);
+    for (int64_t i = before + max64(there, 0); i < letters; i++) s->text[i] = NOTHING;
     if (wide) widen(s->text, letters + STARTS_PAD);
     b.text = s->text;
     b.out = s->out = grow(s->out, &s->out_cap, n * lanes, sizeof(int32_t));
@@ -138,17 +177,71 @@ static int64_t find_some(Starts *s, const Query *q, const uint8_t *text, int64_t
             memcpy(&x, s->out + 2 * at, sizeof x);
             found = x;
         } else found = s->out[at];
-        len[i * stride] = (int32_t)(q->m + d - (b.width - 1 - (found & (b.one - 1))));
+        if (!known) cost[i] = (int32_t)(found >> bits);
+        else len[i * stride] = (int32_t)(q->exact_start + m + d - (b.width - 1 - (found & (b.one - 1))) + q->exact_end);
     }
     return n;
+}
+
+/* One end of a query with exact letters, letter by letter from its end to its start: the cost, more than k
+ * if there is none up to that, and the length of the shortest piece with it. */
+static int32_t find_one(const Query *q, const uint8_t *text, int64_t end, int64_t k, int32_t *len) {
+    const uint8_t *set = free_letters(q);
+    int64_t m = free_count(q), width = 2 * k + 1;
+    int32_t far = (int32_t)k + 1, best = far;
+    end -= q->exact_end;
+    /* cost[k + j - i]: of the last i free letters against the j letters of text before `end` */
+    int32_t *cost = xmalloc((size_t)width * sizeof *cost);
+    for (int64_t x = 0; x < width; x++) cost[x] = x < k || x - k > end ? far : (int32_t)(x - k);
+    for (int64_t i = 1; i <= m; i++)
+        for (int64_t x = 0; x < width; x++) {
+            int64_t j = i + x - k;
+            int32_t c = far;
+            if (j >= 0 && j <= end) {
+                if (j > 0) c = cost[x] + !(set[m - i] >> text[end - j] & 1);
+                if (x + 1 < width && cost[x + 1] + 1 < c) c = cost[x + 1] + 1;
+                if (x > 0 && cost[x - 1] + 1 < c) c = cost[x - 1] + 1;
+            }
+            cost[x] = c < far ? c : far;
+        }
+    for (int64_t x = 0; x < width; x++) {
+        int64_t j = m + x - k;
+        if (j < 0 || j > end || cost[x] >= best || !matches(q->set, q->exact_start, text, end - j)) continue;
+        best = cost[x];
+        *len = (int32_t)(q->exact_start + j + q->exact_end);
+    }
+    xfree(cost);
+    return best;
 }
 
 void starts_find(Starts *s, const Query *q, const uint8_t *text, int64_t first, int64_t n, const int32_t *cost, int32_t *len,
                  int64_t stride) {
     for (int64_t i = 0; i < n;) {
-        int64_t done = s->level ? find_some(s, q, text, first + i, n - i, cost + i, len + i * stride, stride) : 0;
-        if (!done) len[i * stride] = (int32_t)query_length(q, text, first + i + 1, cost[i]), done = 1;
+        int64_t done = s->level ? find_some(s, q, text, first + i, n - i, cost + i, len + i * stride, stride, 0, NULL) : 0;
+        if (!done) {
+            if (query_has_exact(q)) find_one(q, text, first + i + 1, cost[i], &len[i * stride]);
+            else len[i * stride] = (int32_t)query_length(q, text, first + i + 1, cost[i]);
+            done = 1;
+        }
         i += done;
+    }
+}
+
+void starts_apply_exact(Starts *s, const Query *q, const uint8_t *text, int64_t from, int64_t n, int64_t k, int32_t *cost) {
+    const uint8_t *last = q->set + q->m - q->exact_end;
+    for (int64_t i = from; i < n;) {
+        if (cost[i] <= k && !matches(last, q->exact_end, text, i + 1)) cost[i] = (int32_t)k + 1;
+        if (cost[i] > k) {
+            i++;
+            continue;
+        }
+        int64_t first = i, done;
+        for (i++; i < n && cost[i] <= k && matches(last, q->exact_end, text, i + 1);) i++;
+        for (; first < i; first += done) {
+            int32_t unused;
+            done = s->level ? find_some(s, q, text, first, i - first, NULL, NULL, 0, k, cost + first) : 0;
+            if (!done) cost[first] = find_one(q, text, first + 1, k, &unused), done = 1;
+        }
     }
 }
 
@@ -158,5 +251,6 @@ void starts_free(Starts *s) {
     xfree(s->pattern);
     xfree(s->text);
     xfree(s->out);
+    xfree(s->first_row);
     *s = (Starts){0};
 }

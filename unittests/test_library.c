@@ -48,6 +48,27 @@ static void test_simple(void) {
     CHECK(!minidna_open_memory("ACGT", 4, NULL, 0));
 }
 
+/* a guide with its NGG: errors only in front of it */
+static void test_exact(void) {
+    const char *text = "TTTACGTTGCACTAGGTTTTACGTAGCACTACGTTTTCCTAGTGCAACGTAA", *guide = "ACGTTGCACTNGG";
+    minidna *g = minidna_open_letters(text, strlen(text), error, sizeof error);
+    minidna_options o = {.errors = 2, .iupac = true, .exact_end = 3};
+    List l = {.most = -1}, again = {.most = -1};
+    CHECK(minidna_search(g, guide, -1, &o, take, &l, error, sizeof error) == MINIDNA_OK && l.n == 2);
+    CHECK(l.hit[0].start == 3 && l.hit[0].end == 16 && l.hit[0].errors == 0 && l.hit[0].strand == '+');
+    CHECK(l.hit[1].start == 37 && l.hit[1].end == 50 && l.hit[1].errors == 0 && l.hit[1].strand == '-');
+    minidna_pattern *p = minidna_prepare(guide, -1, &o, error, sizeof error);
+    CHECK(p && minidna_search_letters(p, text, strlen(text), take, &again, error, sizeof error) == MINIDNA_OK);
+    CHECK(again.n == 2);
+    for (int i = 0; i < 2; i++) CHECK(again.hit[i].start == l.hit[i].start && again.hit[i].end == l.hit[i].end && again.hit[i].strand == l.hit[i].strand);
+    minidna_pattern_free(p);
+    o.exact_start = 8;
+    CHECK(minidna_search(g, guide, -1, &o, take, &l, error, sizeof error) == MINIDNA_ERROR && strstr(error, "between"));
+    o.exact_start = -1;
+    CHECK(!minidna_prepare(guide, -1, &o, error, sizeof error));
+    minidna_close(g);
+}
+
 /* a genome large enough for the threads and all steps of a search */
 enum { LETTERS = 60000 };
 static char *fasta;
@@ -227,6 +248,7 @@ int main(void) {
     make_genome();
     test_texts();
     test_simple();
+    test_exact();
     test_memory();
     test_threads();
     test_nested();

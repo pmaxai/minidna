@@ -53,6 +53,7 @@ For tests and measurements: `MINIDNA_CPU=plain`, `sse`, `avx2` or `avx512` (with
 - **All patterns in one pass.** The table holds the words of up to 1024 patterns, so many patterns cost little more than one.
 - **Bad cases stay bounded.** When a pattern has so many candidates in a piece of the genome that comparing everything would be faster, the whole piece becomes a window.
 - **The index is a sorted list of positions** (every 4th) with a table of the first letters. Words that begin alike lie together, so one index serves all shorter words. It knows how many places a pattern leads to, and the scan is used if that is faster.
+- **Exact letters are a rule for step 2.** With `--exact-start` or `--exact-end` no piece costs less than without, so every method for windows still finds all hits. `verify.c` computes the usual costs first, and only where these are low enough `starts_apply_exact` (`starts.c`) looks again: the same table with starts, for the letters between the exact ones, whose first row is 0 only behind the exact letters of the start.
 - **Slices and rounds in `verify.c`** keep memory limited however many hits there are, and split a long window over several threads.
 
 - **Rounds instead of exact filters.** `nibbles` looks at two letters at a time, which every processor can do 16 to 64 times at once. That says little about many words, so they are shared out among 8 to 64 groups, looked at 8 per round, and the number of rounds is picked by calculating how many places would pass. `triples` does the same with three letters at a time.

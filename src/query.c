@@ -50,6 +50,11 @@ void query_make(Query *q, const Pattern *p, int64_t number, int strand) {
     for (int c = 0; m <= 64 && c < 4; c++) q->rows.high[c] = m == 64 ? q->eq[c] : q->eq[c] << (64 - m) | ((1ull << (64 - m)) - 1);
 }
 
+void query_exact(Query *q, int64_t start, int64_t end) {
+    q->exact_start = q->strand ? end : start;
+    q->exact_end = q->strand ? start : end;
+}
+
 void query_free(Query *q) {
     xfree(q->set);
     xfree(q->eq);

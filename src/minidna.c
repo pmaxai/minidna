@@ -126,7 +126,8 @@ static void hand_on(void *ctx, int64_t pattern, const Hit *h, int64_t n) {
 }
 
 static SearchOptions inner_options(const minidna_options *o) {
-    return (SearchOptions){.k = o->errors, .all = o->all, .forward_only = o->forward_only, .threads = (int)min64(max64(o->threads, 1), MOST_THREADS)};
+    return (SearchOptions){.k = o->errors, .all = o->all, .forward_only = o->forward_only, .exact_start = o->exact_start, .exact_end = o->exact_end,
+                           .threads = (int)min64(max64(o->threads, 1), MOST_THREADS)};
 }
 
 /* Adds a pattern, if it and the number of errors are right. */
@@ -135,6 +136,10 @@ static bool take_pattern(Patterns *ps, int64_t number, const char *letters, int6
     snprintf(name, sizeof name, "%lld", (long long)number);
     if (o->errors < 0) return fail("the number of errors must be 0 or more");
     if (!patterns_add(ps, name, letters, size >= 0 ? size : (int64_t)strlen(letters), o->iupac)) return false;
+    SearchOptions inner = inner_options(o);
+    if (o->exact_start < 0 || o->exact_end < 0) return fail("the number of exact letters must be 0 or more");
+    if (o->exact_start || o->exact_end)
+        return errors_fit(&inner, ps->p[ps->count - 1].len) || fail("pattern %s must have more letters between the exact ones than the errors allowed", name);
     return o->errors < ps->p[ps->count - 1].len || fail("pattern %s must have more letters than the errors allowed", name);
 }
 
@@ -196,7 +201,7 @@ static void do_prepare(void *ctx) {
         return;
     }
     p->text = (TextSearch){.k = p->o.errors, .all = p->o.all, .level = cpu_level()};
-    for (int s = 0; s < (p->o.forward_only ? 1 : 2); s++) query_make(&p->text.q[s], &p->ps.p[0], 0, s), p->text.strands++;
+    for (int s = 0; s < (p->o.forward_only ? 1 : 2); s++) query_make(&p->text.q[s], &p->ps.p[0], 0, s), query_exact(&p->text.q[s], p->o.exact_start, p->o.exact_end), p->text.strands++;
     x->result = p;
 }
 

@@ -60,7 +60,7 @@ int main(void) {
         }
         int64_t cost = distance(set, m, code, n);
         Cigar out = {0};
-        align(&out, set, m, code, n, cost);
+        align(&out, set, m, code, n, cost, 0, 0);
         if (!right(out.text, set, m, code, n, cost)) bad = 1, printf("round %d: m %lld wrong\n", round, (long long)m);
         xfree(out.text), xfree(set), xfree(code);
     }

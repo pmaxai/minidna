@@ -14,6 +14,7 @@ typedef struct {
     int64_t k;
     bool all;          /* every end position, else the best of each run */
     bool forward_only;
+    int64_t exact_start, exact_end; /* so many first and last letters of every pattern must match exactly */
     bool no_starts;    /* leaves start at 0; faster, for counting */
     int threads;
     int64_t piece;     /* 0, or how many letters are worked on at once (for tests: many borders) */
@@ -25,6 +26,11 @@ typedef struct {
     } words;
 } SearchOptions;
 
+/* Whether a pattern with so many letters has more letters that need not be exact than errors. */
+static inline bool errors_fit(const SearchOptions *o, int64_t len) {
+    return o->exact_start < len && o->exact_end < len - o->exact_start && o->k < len - o->exact_start - o->exact_end;
+}
+
 typedef struct {
     int64_t record, start, end, cost; /* positions within the record */
     int strand;                       /* 0: +, 1: - */
@@ -33,7 +39,7 @@ typedef struct {
 /* Called in order, with one or more hits of one pattern in one record. */
 typedef void (*HitFn)(void *ctx, int64_t pattern, const Hit *hits, int64_t n);
 
-/* k must be smaller than every pattern's length. False if the environment
+/* k must be smaller than the number of every pattern's letters that need not be exact. False if the environment
  * names an unknown method (prints the reason). */
 bool search(const Genome *g, const Patterns *ps, const SearchOptions *o, HitFn fn, void *ctx);
 

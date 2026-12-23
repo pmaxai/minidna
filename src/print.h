@@ -8,6 +8,7 @@
 typedef struct {
     const Genome *g;
     const Patterns *patterns;
+    int64_t exact_start, exact_end; /* as in SearchOptions */
     bool align;  /* the alignment as a seventh column */
     bool colour; /* a second line with the found letters, differences in colour */
     int64_t hits; /* printed so far */

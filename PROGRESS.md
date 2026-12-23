@@ -7,15 +7,16 @@ Proposals: none waiting
 Last run: unfinished: run 6 is working on "Next"; everything pushed is complete
 
 ## Status
-stage1 155/155 | stage2 123/123 | stage3 105/105 | stage4 104/104 | stage5 104/104 | stage6 100/100 | stage7 100/100 | stage8 20/20 | stage9 201/201
-Goals: S1, S2, S3, S4, S6 reached. S5 reached on synth100m; on ecoli impossible for a new process per run (EXPERIMENTS.md, "Goal S5").
+stage1 155/155 | stage2 123/123 | stage3 105/105 | stage4 104/104 | stage5 104/104 | stage6 100/100 | stage7 100/100 | stage8 20/20 | stage9 201/201 | stage10 189/189
+Goals: S1, S2, S3, S4, S6 reached; S7 (new in SPEC.md, 2026-12-23) open. S5 reached on synth100m; on ecoli impossible for a new process per run (EXPERIMENTS.md, "Goal S5").
 Library: `./build.sh lib`, `src/minidna.h`, done.
 Benchmarks: README.md, perf/results.csv; `tools/compare.py` for a wider comparison with the rivals.
 
 ## Current task
-None. Pick from "Next".
+Goal S7: seeds that use the exact letters (`--exact-end 3`).
 
 ## Done (latest 10, newest first)
+- **Stage 10: `--exact-start`, `--exact-end`** (`starts.c`: the band of costs and starts, where a start is only free behind the exact letters; also in the library and with `--align`).
 - The first look at places loads with gathers (AVX-512), seeds take 8 or 4 bytes instead of 16: 1000 guides 209 -> 192 ms and 39 -> 32 MB.
 - Patterns with N and the like are cut better: 61 guides with NGG, 4 errors 302 -> 189 ms.
 - **Parts with up to 3 errors**: searches with 27-30% errors 2-3 times as fast (1000 letters 270 errors 887 -> 364 ms, 100 letters 28 errors 240 -> 95).
@@ -25,7 +26,6 @@ None. Pick from "Next".
 - Checking places with AVX2 (`sections.c`, `rows_template.h`): two short vectors in turns, 1000 guides 415 -> 376 ms, 60 letters 5 errors 587 -> 498.
 - `costs.c` with vectors of the processor's own size: verifying with AVX2 40 -> 33 ms.
 - **`lanes` with two vectors side by side**, letters transposed: 23 letters 6 errors 33 -> 25 ms, AVX2 80 -> 38.
-- Choosing a method for long queries takes a third of the time.
 
 ## Next (at most 10)
 - On a processor with slow gathers (`gather_data_sampling` says "Mitigation"): does the measurement in `word_filter_delay` lead to the right choices? `tools/sweep.py` with the portable build and avx2,avx512.

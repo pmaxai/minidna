@@ -66,7 +66,7 @@ static TextResult find(const TextSearch *t, const char *text, int64_t n, int str
 
 TextResult text_search(const TextSearch *t, const char *text, int64_t n, TextHitFn fn, void *ctx) {
     enum { REACH = 64 * 3 + 64 }; /* letters that the comparison may read behind the text */
-    if (t->q[0].words > 1 || n > TEXT_MOST) return TEXT_UNFIT;
+    if (t->q[0].words > 1 || n > TEXT_MOST || query_has_exact(&t->q[0])) return TEXT_UNFIT;
     uint8_t packed[(TEXT_MOST + 2 * REACH) / 4 + 16];
     if (!letters_pack(text, n, packed, t->level)) return TEXT_UNFIT;
     if (n < t->q[0].m - t->k) return TEXT_DONE;

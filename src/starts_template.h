@@ -7,13 +7,14 @@
  * Works through the band d = 0 .. width-1 of diagonals, two steps per letter.
  * A step has the cells with row + column = t, which are all even or all odd
  * diagonals and depend only on the two steps before; so no cell waits for its
- * neighbour. Lane l of `half[p]` is diagonal 2l + p. */
+ * neighbour. In the rows before the first one everything fits, so a diagonal
+ * keeps what it begins with. Lane l of `half[p]` is diagonal 2l + p. */
 TARGET static inline __attribute__((always_inline)) void NAME(band)(const Band *b, int vectors) {
     VEC half[2][WIDEST / 2 / LANES];
     const VEC one = ALL((CELL)b->one), limit = ALL((CELL)b->limit);
     for (int p = 0; p < 2; p++) {
         CELL from[WIDEST / 2];
-        for (int l = 0; l < vectors * LANES; l++) from[l] = (CELL)(b->width - 1 - (2 * l + p));
+        for (int l = 0; l < vectors * LANES; l++) from[l] = (CELL)(b->first_row ? b->first_row[2 * l + p] : b->width - 1 - (2 * l + p));
         for (int v = 0; v < vectors; v++) half[p][v] = LOAD(from + v * LANES);
     }
     int64_t last = 2 * b->m + b->first + b->n;

@@ -52,11 +52,15 @@ bool minidna_letters(const minidna *g, int64_t record, int64_t start, int64_t en
 
 /* All zero is a good start: no errors allowed, both strands, best hits, one thread. */
 typedef struct {
-    int64_t errors;    /* how many a match may have, less than the pattern has letters */
+    int64_t errors;    /* how many a match may have, less than the pattern has letters (without exact ones) */
     bool all;          /* every end of a match; else the best of each run of neighbouring ends */
     bool forward_only; /* not the minus strand */
     bool iupac;        /* the pattern may hold R Y S W K M B D H V N */
     int threads;       /* 0 means 1 */
+    /* So many first and last letters of the pattern allow no error: each has to match its own letter, one beside
+     * the other. Errors are only allowed between them, and there must be fewer than letters there. For a CRISPR
+     * guide with its NGG: iupac = true, exact_end = 3. */
+    int64_t exact_start, exact_end;
 } minidna_options;
 
 typedef struct {

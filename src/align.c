@@ -110,8 +110,10 @@ static void solve(Cigar *out, const uint8_t *set, int64_t m, const uint8_t *code
     solve(out, set + half, m - half, code + j, n - j, c - first);
 }
 
-void align(Cigar *out, const uint8_t *set, int64_t m, const uint8_t *code, int64_t n, int64_t cost) {
-    solve(out, set, m, code, n, cost);
+void align(Cigar *out, const uint8_t *set, int64_t m, const uint8_t *code, int64_t n, int64_t cost, int64_t start, int64_t end) {
+    if (start) add(out, '=', start);
+    solve(out, set + start, m - start - end, code + start, n - start - end, cost);
+    if (end) add(out, '=', end);
     finish(out);
     out->text = grow(out->text, &out->cap, out->len + 1, 1);
     out->text[out->len] = 0;

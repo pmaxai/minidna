@@ -17,7 +17,7 @@ static const char *cigar_of(Printer *p, const Pattern *q, const Hit *h) {
     for (int64_t i = 0; i < q->len; i++) p->set[i] = h->strand ? complement_set(q->set[q->len - 1 - i]) : q->set[i];
     genome_codes(p->g, p->g->rec[h->record].start + h->start, n, p->code);
     p->cigar.len = 0;
-    align(&p->cigar, p->set, q->len, p->code, n, h->cost);
+    align(&p->cigar, p->set, q->len, p->code, n, h->cost, h->strand ? p->exact_end : p->exact_start, h->strand ? p->exact_start : p->exact_end);
     return p->cigar.text;
 }
 

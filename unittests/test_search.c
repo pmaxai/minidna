@@ -67,7 +67,7 @@ enum { SCANS = sizeof scans / sizeof *scans };
 int main(void) {
     int bad = 0;
     if (getenv("SEED")) seed = strtoull(getenv("SEED"), NULL, 10) * 2 + 1; /* other cases */
-    for (int round = 0; round < 300 && !bad; round++) {
+    for (int round = 0; round < 600 && !bad; round++) {
         int64_t n = 200 + below(3000);
         char *text = xcalloc((size_t)n + 200, 1), *fa = make_fasta(n, text);
         Genome g = {0};
@@ -82,6 +82,12 @@ int main(void) {
         }
         setenv("MINIDNA_SCAN", "myers64", 1);
         SearchOptions o = {.k = below(5) ? below(min64(m, 6)) : below(m), .all = below(2), .threads = 1};
+        if (below(2)) { /* exact letters; fewer errors than letters between them */
+            int64_t free = m - o.k - 1;
+            o.exact_start = below(2) * below(min64(free, below(4) ? 6 : m) + 1);
+            o.exact_end = below(2) * below(min64(free - o.exact_start, below(4) ? 6 : m) + 1);
+        }
+        setenv("MINIDNA_CPU", "plain", 1);
         List want = {0};
         search(&g, &ps, &o, collect, &want);
         for (int t = 0; t < 4; t++) {
@@ -96,8 +102,8 @@ int main(void) {
             p.threads = 1 + (int)below(3);
             search(&g, &ps, &p, collect, &got);
             if (!same(&want, &got)) {
-                printf("%s %s %s round %d: m %lld k %lld all %d piece %lld: %lld hits, wanted %lld\n", scan, cpu, words, round, (long long)m,
-                       (long long)o.k, o.all, (long long)p.piece, (long long)got.n, (long long)want.n);
+                printf("%s %s %s round %d: m %lld k %lld exact %lld %lld all %d piece %lld: %lld hits, wanted %lld\n", scan, cpu, words, round, (long long)m,
+                       (long long)o.k, (long long)o.exact_start, (long long)o.exact_end, o.all, (long long)p.piece, (long long)got.n, (long long)want.n);
                 bad = 1;
             }
             xfree(got.h), xfree(got.pattern);

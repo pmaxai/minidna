@@ -19,6 +19,7 @@ typedef struct {
     int64_t m;       /* letters */
     uint8_t *set;    /* per letter, see pattern.h */
     bool plain;      /* only A, C, G, T: every set has one letter */
+    int64_t exact_start, exact_end; /* so many first and last letters (of this strand) must match without any error */
     uint64_t choices; /* a hash of how many letters each set has; 0 if plain */
     int64_t words;   /* (m + 63) / 64 */
     uint64_t *eq;    /* eq[code * words + w], code 0-4; bit i: letter i matches */
@@ -28,6 +29,10 @@ typedef struct {
 } Query;
 
 void query_make(Query *q, const Pattern *p, int64_t number, int strand);
+/* Exact letters at the start and the end of the pattern (SPEC.md, "Exact letters"). Only starts.h
+ * knows this rule; the costs and lengths of this module are those without it, which are never higher. */
+void query_exact(Query *q, int64_t start, int64_t end);
+static inline bool query_has_exact(const Query *q) { return q->exact_start + q->exact_end > 0; }
 void query_free(Query *q);
 
 /* cost[j] = the smallest edit distance of the query to a piece of text that
