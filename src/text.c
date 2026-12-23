@@ -14,12 +14,13 @@ static int look(const TextSearch *t, const uint8_t *packed, int64_t n) {
     int64_t part = (n + each - 1) / each;
     if (part < 8) part = 8; /* the lanes behind the text only see what stands for A there */
     const Rows *rows[16];
-    int64_t at[16];
+    int64_t at[16], errors[16];
     for (int i = 0; i < lanes; i++) {
         rows[i] = &t->q[i / each].rows;
+        errors[i] = t->k;
         at[i] = min64(max64(i % each * part - before, 0), n);
     }
-    uint32_t may = rows_compare(rows, at, lanes, part + before, t->k, packed, t->level);
+    uint32_t may = rows_compare(rows, at, errors, lanes, part + before, packed, t->level);
     for (int s = 0; s < t->strands; s++) result |= (may >> (s * each) & ((1u << each) - 1)) != 0 ? 1 << s : 0;
     return result;
 }

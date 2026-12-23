@@ -21,10 +21,10 @@
 #define NAME(x) wide_##x /* up to 64 letters */
 #include "rows_template.h"
 
-typedef uint32_t (*CompareFn)(const Rows *const *r, const int64_t *at, int64_t n, int64_t k, const uint8_t *packed);
+typedef uint32_t (*CompareFn)(const Rows *const *r, const int64_t *at, const int64_t *errors, int64_t n, const uint8_t *packed);
 #define COMPILE_ONE(NAME, TARGET, LAYOUT, ALIKE)                                                                       \
-    TARGET static uint32_t NAME(const Rows *const *r, const int64_t *at, int64_t n, int64_t k, const uint8_t *packed) { \
-        return LAYOUT(r, at, n, k, packed, ALIKE);                                                           \
+    TARGET static uint32_t NAME(const Rows *const *r, const int64_t *at, const int64_t *errors, int64_t n, const uint8_t *packed) { \
+        return LAYOUT(r, at, errors, n, packed, ALIKE);                                                           \
     }
 /* compare_<processor>[8 lanes?][all rows the same?] */
 #define COMPILE_FOR(SUFFIX, TARGET)                                                                                    \
@@ -96,12 +96,12 @@ LEVEL4 __m512i load_text(const uint8_t *packed, __m512i at) {
     text = OP(srli)(text, 2)
 #define WIDE_TEST _mm512_test_epi64_mask
 #define NARROW_TEST _mm512_test_epi32_mask
-#define BEGIN_COUNTING(OP) cost = OP(sub)(OP(sub)(OP(popcnt)(pv), OP(popcnt)(mv)), OP(set1)((int)k + 1))
+#define BEGIN_COUNTING(OP) cost = OP(sub)(OP(sub)(OP(popcnt)(pv), OP(popcnt)(mv)), limit)
 
-LEVEL4 uint32_t wide_level4(const Rows *const *r, const int64_t *at, int64_t n, int64_t k, const uint8_t *packed, bool alike) {
-    int64_t least = INT64_MAX, m[8];
-    for (int i = 0; i < 8; i++) m[i] = r[i]->m, least = m[i] < least ? m[i] : least;
-    int64_t begin = least - k - 1;
+LEVEL4 uint32_t wide_level4(const Rows *const *r, const int64_t *at, const int64_t *errors, int64_t n, const uint8_t *packed, bool alike) {
+    int64_t begin = INT64_MAX, m[8];
+    for (int i = 0; i < 8; i++) m[i] = r[i]->m, begin = min64(begin, m[i] - errors[i] - 1);
+    const __m512i limit = _mm512_add_epi64(_mm512_loadu_si512(errors), _mm512_set1_epi64(1));
     __m512i mask[4], place = _mm512_loadu_si512(at), cost = _mm512_setzero_si512(), found = cost, mv = cost;
     const __m512i one = _mm512_set1_epi64(1), two = _mm512_set1_epi64(2);
     if (alike) mask[0] = mask[1] = mask[2] = mask[3] = _mm512_broadcast_i64x4(_mm256_loadu_si256((const __m256i *)(const void *)r[0]->high));
@@ -125,11 +125,11 @@ LEVEL4 uint32_t wide_level4(const Rows *const *r, const int64_t *at, int64_t n, 
     return _mm512_movepi64_mask(found);
 }
 
-LEVEL4 uint32_t narrow_level4(const Rows *const *r, const int64_t *at, int64_t n, int64_t k, const uint8_t *packed, bool alike) {
-    int64_t least = INT64_MAX;
-    int32_t m[16];
-    for (int i = 0; i < 16; i++) m[i] = (int32_t)r[i]->m, least = m[i] < least ? m[i] : least;
-    int64_t begin = least - k - 1;
+LEVEL4 uint32_t narrow_level4(const Rows *const *r, const int64_t *at, const int64_t *errors, int64_t n, const uint8_t *packed, bool alike) {
+    int64_t begin = INT64_MAX;
+    int32_t m[16], most[16];
+    for (int i = 0; i < 16; i++) m[i] = (int32_t)r[i]->m, most[i] = (int32_t)errors[i] + 1, begin = min64(begin, m[i] - errors[i] - 1);
+    const __m512i limit = _mm512_loadu_si512(most);
     const __m512i even = _mm512_setr_epi32(0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30), odd = _mm512_add_epi32(even, _mm512_set1_epi32(1));
     __m512i mask[4], first = _mm512_loadu_si512(at), second = _mm512_loadu_si512(at + 8);
     __m512i cost = _mm512_setzero_si512(), found = cost, mv = cost;
@@ -177,8 +177,8 @@ static const CompareFn (*const compare[CPU_LEVELS])[2] = {compare_plain, compare
 static const CompareFn (*const compare[CPU_LEVELS])[2] = {compare_plain, compare_plain, compare_plain, compare_plain, compare_plain};
 #endif
 
-uint32_t rows_compare(const Rows *const *rows, const int64_t *at, int lanes, int64_t n, int64_t k, const uint8_t *packed, int level) {
+uint32_t rows_compare(const Rows *const *rows, const int64_t *at, const int64_t *errors, int lanes, int64_t n, const uint8_t *packed, int level) {
     bool alike = true;
     for (int i = 1; i < lanes; i++) alike &= rows[i] == rows[0];
-    return compare[level][lanes == 8][alike](rows, at, n, k, packed);
+    return compare[level][lanes == 8][alike](rows, at, errors, n, packed);
 }

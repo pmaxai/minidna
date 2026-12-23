@@ -45,14 +45,49 @@ static double count_choices(const Query *q, const Part *p, int offset, int lette
     return n;
 }
 
-double seeds_check_time(const Query *q, int64_t k) {
-    if (q->words > 1 && k > SECTION_MOST_ERRORS) return 1 + .03 * (double)((q->m + 2 * k) * q->words); /* verify.c does it */
-    double letters = (double)(min64(q->m, SECTION) + 2 * k) / 29;
-    return .7 + .3 * letters * (q->m <= 32 ? 1 : 2);
+/* The parts that belong together with each one; see seeds.h. */
+typedef struct {
+    Part pair[SEED_MAX_PARTS], block[SEED_MAX_PARTS];
+} Groups;
+
+static Part together(const Part *p, int from, int to) {
+    Part g = {p[from].start, 0, -1};
+    for (int i = from; i < to; i++) g.len += p[i].len, g.errors += p[i].errors + 1;
+    return g;
 }
 
-/* Where a section (sections.h) says no to nearly all places, checking takes this share of the time. */
-static const double WITH_SECTION = .6;
+static void make_groups(int64_t m, const Part *p, int parts, Groups *g) {
+    for (int from = 0, to; from < parts; from = to) {
+        to = parts - from <= 3 ? parts : from + 2;
+        Part all = together(p, from, to);
+        for (int i = from; i < to; i++) g->pair[i] = all;
+    }
+    int64_t each = m / ((m + SECTION - 1) / SECTION); /* letters per block if all are equal */
+    for (int from = 0, to; from < parts; from = to) {
+        int64_t len = 0;
+        for (to = from; to < parts;) { /* one pair more, unless the block gets too long or is as good without it */
+            int next = to + 1;
+            while (next < parts && g->pair[next].start == g->pair[to].start) next++;
+            if (to > from && (len + g->pair[to].len > SECTION || len + g->pair[to].len / 2 > each)) break;
+            len += g->pair[to].len, to = next;
+        }
+        Part all = together(p, from, to);
+        for (int i = from; i < to; i++) g->block[i] = all;
+    }
+}
+
+/* Checking places of a part: a look at the letters next to it, for those that
+ * pass a comparison of a block or the whole query, and then verify.c. As a
+ * multiple of SeedCosts.per_candidate. */
+static double check_time(const Query *q, int64_t k, const Part *p, const Part *pair, const Part *block) {
+    int64_t next = min64(max64(p->start - pair->start, pair->start + pair->len - p->start - p->len), SECTION_LETTERS);
+    double passes = pair->errors <= SECTIONS_MOST_ERRORS && next > pair->errors ? chance_of(next, pair->errors) : 1;
+    if (passes > .2) passes = 1;
+    int64_t m = q->words == 1 ? q->m : min64(block->len, SECTION), errors = q->words == 1 ? k : block->errors;
+    double rows = .1 + .3 * (double)(m + 2 * errors) / 29 * (m <= 32 ? 1 : 2);
+    double exact = 1 + .03 * (double)((q->m + 2 * k) * q->words);
+    return .6 + passes * (rows + (q->words == 1 ? 0 : chance_of(m, errors) * exact));
+}
 
 /* Nanoseconds for comparing the rest of an exact part, which nearly always ends it. */
 static const double PER_EXACT_PART = 30;
@@ -67,7 +102,6 @@ Cut seeds_cut(const Query *q, int64_t k, Shape s, const SeedCosts *c, double lim
     int letters = s.letters, step = s.step;
     Cut best = {0};
     *cost = limit;
-    double check = c->per_candidate * seeds_check_time(q, k);
     double found = c->positions / pow4(letters); /* of one word, by chance */
     /* a shorter part would give too many words, or too many places for them */
     int least = s.open ? (letters < 6 ? letters : 6) + step - 1 : (letters > 4 ? letters - 4 : 0) + step;
@@ -77,8 +111,10 @@ Cut seeds_cut(const Query *q, int64_t k, Shape s, const SeedCosts *c, double lim
         /* the best are as many as possible, or those that all have 1 or all have 2 errors */
         if (parts < most - 3 && parts > fewest + 1 && (parts < half - 1 || parts > half + 1)) continue;
         Part p[SEED_MAX_PARTS];
+        Groups groups;
         make_parts(q->m, k, (int)parts, p);
-        double listed = 0, words = 0, sure = 0, easy = 0; /* words: as if all had full length */
+        make_groups(q->m, p, (int)parts, &groups);
+        double listed = 0, words = 0, sure = 0, check = 0, each = 0; /* words: as if all had full length */
         Counted counted[4]; /* the parts differ in few ways */
         int ways = 0;
         for (int i = 0; i < parts && listed * c->per_word < *cost; i++) {
@@ -101,11 +137,13 @@ Cut seeds_cut(const Query *q, int64_t k, Shape s, const SeedCosts *c, double lim
             /* further letters of an exact part are compared before the real check */
             double extra = !p[i].errors && q->plain ? mine * (1 - 1 / pow4(max64(0, min64(p[i].len, SEED_MOST_EXACT) - letters))) : 0;
             sure += extra;
-            if (section_helps(max64(p[i].start, q->m - p[i].start - p[i].len), k)) easy += mine - extra;
+            /* nearly the same for all parts, so only the first few and the last */
+            if (i < 4 || i == parts - 1) each = check_time(q, k, &p[i], &groups.pair[i], &groups.block[i]);
+            check += (mine - extra) * each;
         }
         if (!(listed < 1e6 && words < INFINITY && listed * c->per_word < *cost)) continue;
-        double time = listed * c->per_word + found * ((words - sure - easy * (1 - WITH_SECTION)) * check + sure * PER_EXACT_PART);
-        if (time < *cost) *cost = time, best = (Cut){(int)parts, listed, words / pow4(letters)};
+        double time = listed * c->per_word + found * (check * c->per_candidate + sure * PER_EXACT_PART);
+        if (time < *cost) *cost = time, best = (Cut){(int)parts, listed, words / pow4(letters), check / fmax(words - sure, 1e-9)};
     }
     if (!best.parts) *cost = INFINITY;
     return best;
@@ -130,7 +168,7 @@ static void add_seed(Lister *l, uint32_t word, int letters) {
     Seed *s = &l->out->s[l->out->count++];
     *s = l->seed;
     s->word = word;
-    s->letters = (uint8_t)letters;
+    s->letters = letters & 31;
 }
 
 /* All errors are used up and the word stands right before letter i of the
@@ -197,10 +235,10 @@ static void extend(Lister *l, const uint64_t *state, int depth, uint32_t word) {
     }
 }
 
-static void list_part(Seeds *out, const Query *q, uint32_t index, const Part *p, int part, Shape s) {
+static void list_part(Seeds *out, const Query *q, const Part *p, int64_t number, Shape s) {
     int letters = s.letters;
     for (int o = 0; o < s.step; o++) {
-        Lister l = {.out = out, .errors = p->errors, .letters = letters, .seed = {.query = (uint16_t)index, .at = p->start + o, .part = (uint8_t)part}, .open = s.open};
+        Lister l = {.out = out, .errors = p->errors, .letters = letters, .seed = {.at = p->start + o, .part = (uint32_t)number & 0x7ffffff}, .open = s.open};
         /* no letters before the first part, so no errors there either; the same behind the last one */
         l.seed.before = (uint8_t)(p->start ? ALL_ERRORS : p->errors);
         l.seed.after = (uint8_t)(p->start + p->len < q->m ? ALL_ERRORS : p->errors);
@@ -229,47 +267,44 @@ static void list_part(Seeds *out, const Query *q, uint32_t index, const Part *p,
     }
 }
 
-/* Makes room for `need` sections, new ones all 0; returns the array. */
-static void *more_sections(void *all, int64_t *count, int64_t *cap, int64_t need, size_t size) {
-    if (need <= *count) return all;
-    all = grow(all, cap, need, size);
-    memset((char *)all + (size_t)*count * size, 0, (size_t)(need - *count) * size);
-    *count = need;
-    return all;
-}
-
-/* Those next to a part, where the longer side is: whether the part itself fits is known already. */
-static LongSection long_section(const Query *q, const Part *p) {
-    int64_t behind = p->start + p->len, from = q->m - behind >= p->start ? min64(behind, q->m - SECTION) : max64(p->start - SECTION, 0);
-    LongSection s = {{.m = SECTION}, from};
+/* The letters of a block, at most 64: if there are more, those next to the part, on the longer side. */
+static Block make_block(const Query *q, const Part *p, const Part *block) {
+    int64_t end = block->start + block->len, m = min64(block->len, SECTION), from = block->start;
+    if (block->len > m) from = end - p->start - p->len >= p->start - from ? min64(p->start + p->len, end - m) : max64(p->start - m, from);
+    Block b = {{.m = m}, (int32_t)from, block->errors};
     int shift = (int)(from % 64);
     for (int code = 0; code < 4; code++) {
         const uint64_t *eq = q->eq + code * q->words + from / 64;
-        s.rows.high[code] = shift ? eq[0] >> shift | eq[1] << (64 - shift) : eq[0];
+        uint64_t letters = eq[0] >> shift | (from % 64 + m > 64 ? eq[1] << (64 - shift) : 0);
+        b.rows.high[code] = m == 64 ? letters : letters << (64 - m) | ((1ull << (64 - m)) - 1);
     }
-    return s;
+    return b;
 }
 
 void seeds_list(Seeds *out, const Query *q, uint32_t index, int64_t k, Cut cut, Shape s) {
     Part p[SEED_MAX_PARTS];
+    Groups groups;
     make_parts(q->m, k, cut.parts, p);
-    out->parts = k + 1;
-    int64_t first = index * out->parts, need = first + out->parts;
-    bool some = k <= SECTIONS_MOST_ERRORS, whole = k <= SECTION_MOST_ERRORS && q->words > 1;
-    if (some) out->section = more_sections(out->section, &out->sections, &out->section_cap, need, sizeof *out->section);
-    if (whole) out->whole = more_sections(out->whole, &out->wholes, &out->whole_cap, need, sizeof *out->whole);
+    make_groups(q->m, p, cut.parts, &groups);
+    int64_t first = out->parts, parts = out->parts += cut.parts;
+    out->section = grow(out->section, &out->section_cap, parts, sizeof *out->section);
+    if (q->words > 1) out->block = grow(out->block, &out->block_cap, parts, sizeof *out->block);
     for (int i = 0; i < cut.parts; i++) {
+        const Part *pair = &groups.pair[i];
+        Section *section = &out->section[first + i];
         /* a longer exact part says enough, and its section may be far away */
-        if (some && (p[i].errors || p[i].len <= SEED_MAX_LETTERS))
-            out->section[first + i] = section_make(q, p[i].start, p[i].start + p[i].len, p[i].errors, k);
-        if (whole) out->whole[first + i] = long_section(q, &p[i]);
-        list_part(out, q, index, &p[i], i, s);
+        *section = (Section){0};
+        if (p[i].errors || p[i].len <= SEED_MAX_LETTERS)
+            *section = section_make(q, p[i].start, p[i].start + p[i].len, p[i].errors, pair->start, pair->start + pair->len, pair->errors);
+        section->query = (uint16_t)index;
+        if (q->words > 1) out->block[first + i] = make_block(q, &p[i], &groups.block[i]);
+        list_part(out, q, &p[i], first + i, s);
     }
 }
 
 void seeds_free(Seeds *s) {
     xfree(s->s);
     xfree(s->section);
-    xfree(s->whole);
+    xfree(s->block);
     *s = (Seeds){0};
 }

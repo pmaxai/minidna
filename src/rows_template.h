@@ -5,7 +5,7 @@
  *
  * Bit i of the result: r[i] may end within n letters behind at[i]. With
  * `alike` all rows are the same, which saves collecting their masks. */
-ALWAYS_INLINE uint32_t NAME(compare)(const Rows *const *r, const int64_t *at, int64_t n, int64_t k, const uint8_t *packed, bool alike) {
+ALWAYS_INLINE uint32_t NAME(compare)(const Rows *const *r, const int64_t *at, const int64_t *errors, int64_t n, const uint8_t *packed, bool alike) {
     typedef WORD U __attribute__((vector_size(64)));
     typedef SIGNED S __attribute__((vector_size(64)));
     enum { BITS = 512 / LANES, PER_WORD = BITS / 2 };
@@ -19,10 +19,10 @@ ALWAYS_INLINE uint32_t NAME(compare)(const Rows *const *r, const int64_t *at, in
         in[2][i] = (WORD)((h[0] ^ h[2]) >> (64 - BITS));
         in[3][i] = (WORD)((h[0] ^ h[1] ^ h[2] ^ h[3]) >> (64 - BITS));
         in[4][i] = (WORD)((WORD)~(WORD)0 << (BITS - r[i]->m));
-        in[5][i] = (WORD)(r[i]->m - k - 1);
     }
+    for (int i = 0; i < LANES; i++) in[5][i] = (WORD)(r[i]->m - errors[i] - 1);
     for (int i = 0; i < 6; i++) {
-        if (alike) v[i] = zero + in[i][0];
+        if (alike && i < 5) v[i] = zero + in[i][0];
         else memcpy(&v[i], in[i], sizeof v[i]);
     }
     U a = v[0], for_one = v[1], for_two = v[2], for_both = v[3], pv = v[4], cost = v[5], mv = zero, found = zero;

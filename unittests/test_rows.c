@@ -34,6 +34,7 @@ int main(void) {
         uint8_t code[LETTERS], *packed = xcalloc(1, LETTERS / 4 + PACKED_PAD);
         for (int i = 0; i < LETTERS; i++) code[i] = (uint8_t)below(4), packed[i / 4] |= (uint8_t)(code[i] << (i % 4 * 2));
         int lanes = round % 2 ? 16 : 8, most = lanes == 16 ? 32 : 64, k = (int)below(round % 7 ? 5 : 20);
+        int64_t errors[16];
         Query q[QUERIES];
         int64_t from[QUERIES], longest = 0;
         for (int i = 0; i < QUERIES; i++) {
@@ -52,13 +53,14 @@ int main(void) {
             const int which = alike ? 0 : (int)below(QUERIES);
             rows[i] = &q[which].rows;
             at[i] = below(4) ? from[which] - below(k + 2) : below(LETTERS - 200);
+            errors[i] = below(k + 1);
             int32_t cost[MOST * 2];
             query_costs(&q[which], code + at[i], n, k, cost);
             for (int64_t j = 0; j < n; j++)
-                if (cost[j] <= k) want |= 1u << i;
+                if (cost[j] <= errors[i]) want |= 1u << i;
         }
         for (int level = 0; level <= cpu_level(); level++) {
-            uint32_t got = rows_compare(rows, at, lanes, n, k, packed, level);
+            uint32_t got = rows_compare(rows, at, errors, lanes, n, packed, level);
             if (got == want) continue;
             printf("round %d, level %d, %d lanes, %d errors, %d letters: %x instead of %x\n", round, level, lanes, k, (int)n, got, want);
             return 1;

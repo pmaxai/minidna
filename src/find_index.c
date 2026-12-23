@@ -84,18 +84,24 @@ static void do_group(void *ctx, int64_t task, int worker) {
     checker_flush(check);
 }
 
+static bool all_alike(const Query *q, int64_t n) {
+    for (int64_t i = 1; i < n; i++)
+        if (!seeds_alike(&q[i], &q[0])) return false;
+    return true;
+}
+
 /* Listing words only to see that there are too many takes long, too. So a query
  * is given up when the estimate is this much above the limit. */
 static const double SURELY = 1.2;
 
-/* Lists the words of a query if looking them up takes less than `limit` ns, and
- * returns that time. *estimate gets the time expected before listing them.
+/* Lists the words of a query if looking them up takes less than `limit` ns (and by
+ * estimate less than `share`), and returns that time. *estimate gets the time expected before listing them.
  *
  * The limit is the time of a scan, which is estimated as if the genome were
  * random. In a real one, repeats make more places, and the index knows them
  * all; but a scan would have to check them, too, though faster, because it
  * meets them in order. So half of what goes beyond the estimate counts. */
-static double list_words(const Genome *g, const Query *q, uint32_t number, int64_t k, double limit, Seeds *seeds, double *estimate,
+static double list_words(const Genome *g, const Query *q, uint32_t number, int64_t k, double limit, double share, Seeds *seeds, double *estimate,
                          bool *damaged) {
     const Index *x = &g->index;
     int64_t before = seeds->count;
@@ -103,10 +109,10 @@ static double list_words(const Genome *g, const Query *q, uint32_t number, int64
      * they are never made only of N, which the index leaves out. */
     Shape shape = {x->letters, x->step, true};
     Cut cut = seeds_cut(q, k, shape, &(SeedCosts){PER_WORD, per_candidate(), (double)x->count}, INFINITY, estimate);
-    if (!cut.parts || cut.words * PER_WORD > limit || *estimate > limit * SURELY) return INFINITY;
+    if (!cut.parts || cut.words * PER_WORD > limit || *estimate > share * SURELY) return INFINITY;
     seeds_list(seeds, q, number, k, cut, shape);
     /* where an exact part has further letters, hardly any place needs the real check */
-    double time = 0, check = per_candidate() * seeds_check_time(q, k), exact = per_candidate() * .5;
+    double time = 0, check = per_candidate() * cut.check, exact = per_candidate() * .5;
     for (int64_t i = before; i < seeds->count; i++) {
         uint32_t a, b;
         if (!find_word(x, seeds->s[i].word, seeds->s[i].letters, &a, &b)) *damaged = true;
@@ -124,10 +130,10 @@ static double list_words(const Genome *g, const Query *q, uint32_t number, int64
 static double list_queries(const Genome *g, const Query *q, int64_t n, int64_t k, double limit, bool all, Seeds *seeds, bool *found,
                            int64_t *left_out, bool *damaged) {
     enum { SAMPLE = 8 };
-    double total = 0, expected = 0;
+    double total = 0, expected = 0, share = all && all_alike(q, n) ? limit / (double)n : limit;
     seeds->count = *left_out = 0;
     for (int64_t i = 0; i < n && !*damaged; i++) {
-        double estimate, time = list_words(g, &q[i], (uint32_t)i, k, limit, seeds, &estimate, damaged);
+        double estimate, time = list_words(g, &q[i], (uint32_t)i, k, limit, share, seeds, &estimate, damaged);
         found[i] = time < INFINITY;
         if (found[i]) total += time;
         else ++*left_out;
@@ -140,12 +146,6 @@ static double list_queries(const Genome *g, const Query *q, int64_t n, int64_t k
         if (*left_out || total > limit) return INFINITY;
     }
     return total;
-}
-
-static bool all_alike(const Query *q, int64_t n) {
-    for (int64_t i = 1; i < n; i++)
-        if (!seeds_alike(&q[i], &q[0])) return false;
-    return true;
 }
 
 /* How many places the words lead to. */

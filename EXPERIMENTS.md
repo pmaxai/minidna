@@ -43,6 +43,7 @@
 | scan | seeds: 16 instead of 32 bits per word where the table takes more than half of the second cache | default | 1000 guides 351 -> 312 ms | see git log |
 | scan | listing words: once all errors are used up the other letters come from the packed query, and the automaton goes on with one state; sharing words out with 8 groups at a time (VPOPCNTDQ) | default | 62,000 words 2.6 -> 1.7 ms, 1.8 million 94 -> 48; ecoli/200 guides 11.7 -> 10.1 ms, 300 of 100 letters 10 errors 24.8 -> 21.0 | see git log |
 | verify | starts with numbers of 32 instead of 16 bits where there are too many errors for those (up to 1023; from AVX2 on) | default | 10,000 letters in memory, 1000 letters 200 errors: 5.1 -> 0.41 ms, 2000 letters 300 errors 17.5 -> 1.1; ecoli 24 -> 20 and 43 -> 27 (`tools/compare.py` showed it) | see git log |
+| check | groups of parts with limits of their own (Myers 1994): the letters next to the word are compared with the limit of the pair, then a block of up to 64 letters with that of the block, instead of k for everything | default; no limit of 20 errors any more | 100m letters, one pattern: 1000 letters 200 errors 760 -> 106 ms, 100 letters 25 errors 250 -> 114, 64 letters 14 errors 115 -> 52; index, 10 of 100 letters 10 errors 9.5 -> 4.7 ms; with repeats, 4 of 1000 letters 40 errors 8.0 -> 4.7 | see git log |
 
 Status is one of: default, kept, dropped, returned, in progress.
 

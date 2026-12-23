@@ -35,10 +35,10 @@ void survivors_add(Survivors *s, uint32_t query, int64_t lo, int64_t hi) {
     else survivors_push(s, query, (Window){lo, hi});
 }
 
-static Window place(const Checker *c, const Candidate *x) {
+static Window place(const Checker *c, const Candidate *x, const Query *q) {
     const Seed *s = x->seed;
     int64_t start = x->pos - s->at, before = s->before == ALL_ERRORS ? c->k : s->before, after = s->after == ALL_ERRORS ? c->k : s->after;
-    return (Window){max64(start - before, 0), min64(start + c->q[s->query].m + after, c->g->letters)};
+    return (Window){max64(start - before, 0), min64(start + q->m + after, c->g->letters)};
 }
 
 static bool known(const Checker *c, uint32_t query, Window w) {
@@ -61,14 +61,14 @@ typedef struct {
     int64_t longest;
     uint32_t query[16];
     const Rows *rows[16];
-    int64_t at[16];
+    int64_t at[16], errors[16];
     Window whole[16]; /* what survives if the rows are found */
 } Batch;
 
 static void compare_batch(Checker *c, Batch *b) {
     if (!b->used) return;
-    for (int i = b->used; i < b->lanes; i++) b->rows[i] = b->rows[0], b->at[i] = b->at[0];
-    uint32_t may = rows_compare(b->rows, b->at, b->lanes, b->longest, c->k, c->g->packed, c->level);
+    for (int i = b->used; i < b->lanes; i++) b->rows[i] = b->rows[0], b->at[i] = b->at[0], b->errors[i] = b->errors[0];
+    uint32_t may = rows_compare(b->rows, b->at, b->errors, b->lanes, b->longest, c->g->packed, c->level);
     for (may &= (1u << b->used) - 1; may; may &= may - 1) {
         int i = __builtin_ctz(may);
         survive(c, b->query[i], b->whole[i]);
@@ -77,20 +77,20 @@ static void compare_batch(Checker *c, Batch *b) {
     b->longest = 0;
 }
 
-/* Puts a candidate with its window into a batch. Where a long query matches with
- * k errors, any section of it does, too; so only one next to the seed is compared. */
-static void compare_later(Checker *c, Batch *b, const Candidate *x, const Query *q, Window whole) {
+/* Puts a candidate with its window into a batch. Of a long query only the block
+ * of the seed's part is compared. */
+static void compare_later(Checker *c, Batch *b, const Candidate *x, const Query *q, const Block *block, Window whole) {
     int i = b->used++;
-    b->query[i] = x->seed->query;
+    b->query[i] = c->seeds->section[x->seed->part].query;
     b->whole[i] = whole;
     Window w = whole;
-    if (q->words == 1) {
-        b->rows[i] = &q->rows;
-    } else {
-        const LongSection *section = &c->seeds->whole[x->seed->query * c->seeds->parts + x->seed->part];
-        int64_t start = x->pos - x->seed->at + section->from;
-        b->rows[i] = &section->rows;
-        w = (Window){max64(start - c->k, whole.lo), min64(start + SECTION + c->k, whole.hi)};
+    b->errors[i] = c->k;
+    b->rows[i] = &q->rows;
+    if (block) {
+        int64_t start = x->pos - x->seed->at + block->from;
+        b->rows[i] = &block->rows;
+        b->errors[i] = block->errors;
+        w = (Window){max64(start - block->errors, whole.lo), min64(start + block->rows.m + block->errors, whole.hi)};
     }
     b->at[i] = w.lo;
     b->longest = max64(b->longest, w.hi - w.lo);
@@ -100,34 +100,35 @@ static void compare_later(Checker *c, Batch *b, const Candidate *x, const Query 
 /* Drops the waiting places where the letters next to the word's part, or the
  * rest of an exact part, say that nothing can be found. */
 static void drop_most(Checker *c) {
-    static const Section any = {.match = ~0ull, .m = SECTION_LETTERS}; /* finds itself everywhere */
+    static const Section any = {.match = ~0ull, .m = 1}; /* finds itself everywhere */
     uint64_t match[SECTION_LANES] = {0}, text[SECTION_LANES] = {0};
-    uint16_t m[SECTION_LANES] = {0};
+    uint16_t m[SECTION_LANES] = {0}, errors[SECTION_LANES] = {0};
     const uint8_t *packed = c->g->packed;
     const Section *sections = c->seeds->section;
-    const int64_t parts = c->seeds->parts, letters = c->g->letters;
+    const int64_t letters = c->g->letters;
     const bool doubt = c->doubt;
-    int kept = 0, waiting = c->waiting, text_letters = section_text(c->k);
+    int kept = 0, waiting = c->waiting;
     for (int from = 0; from < waiting; from += SECTION_LANES) {
         int lanes = 0;
-        bool useful = false;
+        uint32_t reach = 0; /* the most letters of text that one of them needs */
         for (int i = from; i < waiting && i < from + SECTION_LANES; i++) {
             const Candidate x = c->wait[i];
             const Seed *s = x.seed;
             if (doubt && (s->word ^ (uint32_t)genome_letters29(packed, x.pos)) << (32 - 2 * s->letters)) c->wrong = true;
-            bool stays = !s->len || (x.pos >= s->left && exact_part_there(&c->q[s->query], s, packed, x.pos));
-            const Section *section = sections ? &sections[s->query * parts + s->part] : &any;
+            const Section *section = &sections[s->part];
+            bool stays = !s->len || (x.pos >= s->left && exact_part_there(&c->q[section->query], s, packed, x.pos));
             int64_t at = x.pos - s->at + section->from;
-            if (!section->useful || at < 0 || at > letters) section = &any, at = 0;
-            else useful = true;
+            if (!section->m || at < 0 || at > letters) section = &any, at = 0;
+            else reach = section->m + section->errors > reach ? section->m + section->errors : reach;
             match[lanes] = section->match;
             text[lanes] = genome_letters29(packed, at);
             m[lanes] = section->m;
+            errors[lanes] = section->errors;
             c->wait[from + lanes] = x;
             lanes += stays; /* no branch: it can't be guessed */
         }
         uint32_t may = ~0u;
-        if (useful) may = sections_compare(match, text, m, text_letters, (int)c->k, c->level);
+        if (reach) may = sections_compare(match, text, m, errors, (int)reach + SEED_MAX_ERRORS, c->level);
         for (int i = 0; i < lanes; i++) {
             c->wait[kept] = c->wait[from + i];
             kept += may >> i & 1;
@@ -141,20 +142,17 @@ void checker_flush(Checker *c) {
     Batch small = {.lanes = 16}, large = {.lanes = 8};
     for (int n = 0; n < c->waiting; n++) {
         const Candidate *x = &c->wait[n];
-        const Seed *s = x->seed;
-        const Query *q = &c->q[s->query];
-        Window w = place(c, x);
-        if (w.hi - w.lo < q->m - c->k || known(c, s->query, w)) continue;
-        if (q->words > 1 && c->k > SECTION_MOST_ERRORS) {
-            survive(c, s->query, w);
+        uint32_t query = c->seeds->section[x->seed->part].query;
+        const Query *q = &c->q[query];
+        Window w = place(c, x, q);
+        if (w.hi - w.lo < q->m - c->k || known(c, query, w)) continue;
+        const Block *block = q->words > 1 ? &c->seeds->block[x->seed->part] : NULL;
+        c->spent[query] += block ? block->rows.m + 2 * block->errors : q->m + 2 * c->k;
+        if (c->spent[query] > (c->to - c->from) * 4) { /* comparing many at once is about 4 times as fast */
+            survive(c, query, (Window){max64(c->from - q->m - c->k, 0), min64(c->to + q->m + c->k, c->g->letters)});
             continue;
         }
-        c->spent[s->query] += min64(q->m, SECTION) + 2 * c->k;
-        if (c->spent[s->query] > (c->to - c->from) * 4) { /* comparing many at once is about 4 times as fast */
-            survive(c, s->query, (Window){max64(c->from - q->m - c->k, 0), min64(c->to + q->m + c->k, c->g->letters)});
-            continue;
-        }
-        compare_later(c, q->m <= 32 ? &small : &large, x, q, w);
+        compare_later(c, (block ? block->rows.m : q->m) <= 32 ? &small : &large, x, q, block, w);
     }
     compare_batch(c, &small);
     compare_batch(c, &large);

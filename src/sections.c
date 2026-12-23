@@ -2,6 +2,7 @@
  * rows_template.h. */
 #include "sections.h"
 #include "util.h"
+#include <math.h>
 #include <string.h>
 
 typedef uint16_t Row __attribute__((vector_size(64)));
@@ -16,14 +17,14 @@ ALWAYS_INLINE void columns(const uint64_t *in, Row out[4]) {
     memcpy(out, all, sizeof all);
 }
 
-ALWAYS_INLINE uint32_t compare(const uint64_t *match, const uint64_t *text, const uint16_t *m, int n, int k) {
+ALWAYS_INLINE uint32_t compare(const uint64_t *match, const uint64_t *text, const uint16_t *m, const uint16_t *errors, int n) {
     const Row zero = {0};
     Row mask[4], letters[4], mv = zero, found = zero;
     columns(match, mask), columns(text, letters);
-    Row count, cost, a = mask[0], for_one = a ^ mask[1], for_two = a ^ mask[2], for_both = for_one ^ mask[2] ^ mask[3];
-    memcpy(&count, m, sizeof count);
+    Row count, most, cost, a = mask[0], for_one = a ^ mask[1], for_two = a ^ mask[2], for_both = for_one ^ mask[2] ^ mask[3];
+    memcpy(&count, m, sizeof count), memcpy(&most, errors, sizeof most);
     Row pv = (zero + 0xffff) << (SECTION_LETTERS - count);
-    cost = count - (uint16_t)(k + 1); /* top bit: found */
+    cost = count - most - 1; /* top bit: found */
     for (int j = 0; j < n; j++) {
         Row now = letters[j / 8] >> (j % 8 * 2);
         Row one = -(now & 1), two = -(now >> 1 & 1);
@@ -41,10 +42,10 @@ ALWAYS_INLINE uint32_t compare(const uint64_t *match, const uint64_t *text, cons
     return may;
 }
 
-typedef uint32_t (*CompareFn)(const uint64_t *match, const uint64_t *text, const uint16_t *m, int n, int k);
+typedef uint32_t (*CompareFn)(const uint64_t *match, const uint64_t *text, const uint16_t *m, const uint16_t *errors, int n);
 #define COMPILE_FOR(NAME, TARGET)                                                                                      \
-    TARGET static uint32_t NAME(const uint64_t *match, const uint64_t *text, const uint16_t *m, int n, int k) {      \
-        return compare(match, text, m, n, k);                                                                       \
+    TARGET static uint32_t NAME(const uint64_t *match, const uint64_t *text, const uint16_t *m, const uint16_t *errors, int n) {      \
+        return compare(match, text, m, errors, n);                                                                       \
     }
 COMPILE_FOR(compare_plain, )
 #if defined(__x86_64__)
@@ -65,11 +66,11 @@ AVX512 ALWAYS_INLINE void columns_avx512(const uint64_t *in, __m512i out[4]) {
     out[2] = _mm512_shuffle_i64x2(high01, high23, 0x88), out[3] = _mm512_shuffle_i64x2(high01, high23, 0xdd);
 }
 
-AVX512 static uint32_t compare_avx512(const uint64_t *match, const uint64_t *text, const uint16_t *m, int n, int k) {
+AVX512 static uint32_t compare_avx512(const uint64_t *match, const uint64_t *text, const uint16_t *m, const uint16_t *errors, int n) {
     __m512i mask[4], letters[4], mv = _mm512_setzero_si512(), found = mv, count = _mm512_loadu_si512(m);
     columns_avx512(match, mask), columns_avx512(text, letters);
     __m512i pv = _mm512_sllv_epi16(_mm512_set1_epi16(-1), _mm512_sub_epi16(_mm512_set1_epi16(SECTION_LETTERS), count));
-    __m512i cost = _mm512_sub_epi16(count, _mm512_set1_epi16((short)(k + 1)));
+    __m512i cost = _mm512_sub_epi16(count, _mm512_add_epi16(_mm512_loadu_si512(errors), _mm512_set1_epi16(1)));
     const __m512i a = mask[0], c = mask[1], g = mask[2], t = mask[3], one = _mm512_set1_epi16(1), two = _mm512_set1_epi16(2);
     for (int from = 0; from < n; from += 8) {
         __m512i now = letters[from / 8];
@@ -95,23 +96,22 @@ static const CompareFn compare_with[CPU_LEVELS] = {compare_plain, compare_plain,
 static const CompareFn compare_with[CPU_LEVELS] = {compare_plain, compare_plain, compare_plain, compare_plain, compare_plain};
 #endif
 
-uint32_t sections_compare(const uint64_t *match, const uint64_t *text, const uint16_t *m, int n, int k, int level) {
-    return compare_with[level](match, text, m, n, k);
+uint32_t sections_compare(const uint64_t *match, const uint64_t *text, const uint16_t *m, const uint16_t *errors, int n, int level) {
+    return compare_with[level](match, text, m, errors, n);
 }
 
-/* With so many letters at most 18 % of the random places get through, with 3 more hardly any. */
-static const int least[SECTIONS_MOST_ERRORS + 1] = {4, 5, 7, 9, 12, 14, 16};
+double chance_of(int64_t letters, int64_t k) {
+    /* fitted to the shares for 8 to 64 letters */
+    double enough = .465 * (double)letters - .6, one = 1.08 + 61 / ((double)letters + 14);
+    return (double)k < enough ? exp2(((double)k - enough) * one) : 1;
+}
 
-bool section_helps(int64_t letters, int64_t k) { return k <= SECTIONS_MOST_ERRORS && letters >= least[k]; }
-
-Section section_make(const Query *q, int64_t start, int64_t end, int errors, int64_t k) {
+Section section_make(const Query *q, int64_t start, int64_t end, int errors, int64_t lo, int64_t hi, int64_t k) {
+    static const double MOST = .2; /* else it says too little */
     Section s = {0};
-    bool behind = q->m - end >= start;
-    int64_t m = min64(behind ? q->m - end : start, SECTION_LETTERS), first = behind ? end : start - m;
-    if (!section_helps(m, k)) return s;
-    /* Up to there the text may have shifted by the errors in the part, or by k. */
-    s.from = (int32_t)(first - (behind ? errors : k));
-    s.m = (uint16_t)m;
+    if (k > SECTIONS_MOST_ERRORS) return s;
+    bool behind = hi - end >= start - lo;
+    int64_t m = min64(behind ? hi - end : start - lo, SECTION_LETTERS), first = behind ? end : start - m;
     s.match = ((1ull << (SECTION_LETTERS - m)) - 1) * 0x0001000100010001ull; /* always matching keeps unused rows at 0 */
     int saying = 0;
     for (int64_t i = 0; i < m; i++) {
@@ -120,6 +120,9 @@ Section section_make(const Query *q, int64_t start, int64_t end, int errors, int
         for (int c = 0; c < 4; c++)
             if (set >> c & 1) s.match |= 1ull << (16 * c + SECTION_LETTERS - m + i);
     }
-    s.useful = section_helps(saying, k);
+    if (saying <= k || chance_of(saying, k) > MOST) return (Section){0};
+    /* Up to there the text may have shifted by the errors in the part, or by k. */
+    s.from = (int32_t)(first - (behind ? errors : k));
+    s.m = (uint8_t)m, s.errors = (uint8_t)k;
     return s;
 }
