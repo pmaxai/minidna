@@ -50,6 +50,9 @@ double seeds_check_time(const Query *q, int64_t k) {
     return .7 + .3 * letters * (q->m <= 32 ? 1 : 2);
 }
 
+/* Nanoseconds for comparing the rest of an exact part, which nearly always ends it. */
+static const double PER_EXACT_PART = 30;
+
 Cut seeds_cut(const Query *q, int64_t k, Shape s, const SeedCosts *c, double *cost) {
     int letters = s.letters, step = s.step;
     Cut best = {0};
@@ -83,7 +86,7 @@ Cut seeds_cut(const Query *q, int64_t k, Shape s, const SeedCosts *c, double *co
             if (!p[i].errors && q->plain) sure += mine * (1 - 1 / pow4(max64(0, min64(p[i].len, 30) - letters)));
         }
         if (!(listed < 1e6 && words < INFINITY && listed * c->per_word < *cost)) continue;
-        double time = listed * c->per_word + found * ((words - sure) * check + sure * 8);
+        double time = listed * c->per_word + found * ((words - sure) * check + sure * PER_EXACT_PART);
         if (time < *cost) *cost = time, best = (Cut){(int)parts, listed, words / pow4(letters)};
     }
     return best;

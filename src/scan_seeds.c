@@ -20,12 +20,14 @@ enum {
 
 /* Nanoseconds, measured on one processor with tools/words.sh; only their
  * proportions matter. The arrays go by cpu_level(). */
-static const double PER_WORD = 60;
+static const double PER_WORD = 80;
 static const double FIXED = 30000; /* choosing, and the tables: a short genome is done before that */
 static const double PER_CANDIDATE[4] = {90, 90, 60, 45};
+static const double SECOND_CACHE = 130000; /* with more words the table and the seeds don't fit in there */
 static double per_position(int step, double words, int cpu) {
     static const double base[4] = {1.75, 1.75, 1.3, .72};
-    double size = words > 5000 ? .5 * log2(words / 5000) : 0; /* the table leaves the first cache */
+    double size = words > 5000 ? .12 * log2(words / 5000) : 0; /* the table leaves the first cache */
+    if (words > SECOND_CACHE) size += log2(words / SECOND_CACHE);
     return base[cpu] + size + .025 * step;
 }
 
@@ -62,6 +64,8 @@ static bool shape_given(Shape *shape) {
     return true;
 }
 
+static double word_count(int letters) { return (double)(1ull << 2 * letters); }
+
 static Shape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k, int cpu, double *expected) {
     enum { SAMPLE = 64 };
     Shape best = {0};
@@ -89,6 +93,8 @@ static Shape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k,
             }
             double share = (double)sample / (double)n; /* one pass serves all queries */
             time += positions * per_position(steps[s], words / share, cpu) * share;
+            /* the seed of a candidate then has to be loaded first */
+            if (words / share > SECOND_CACHE) time += positions * words / word_count(letters) * 5 * log2(words / share / SECOND_CACHE);
             if (time < best_time) best_time = time, best = (Shape){letters, steps[s], false};
         }
     }
@@ -121,7 +127,7 @@ static Table make_table(Seeds *s) {
     next = t.first + 1;
     for (int64_t i = 0; i < s->count; i++) {
         uint32_t h = hash(&t, s->s[i].word);
-        t.bits[h / 32] |= 1u << (h % 32);
+        t.bits[h / 32] |= word_bits(s->s[i].word, t.shift);
         t.seed[next[h >> t.down]++] = s->s[i];
     }
     return t;
@@ -132,6 +138,25 @@ static void look_up(const Table *t, Checker *check, uint32_t word, int64_t pos) 
     uint32_t b = hash(t, word) >> t->down;
     for (uint32_t i = t->first[b]; i < t->first[b + 1]; i++)
         if (t->seed[i].word == word) checker_add(check, &t->seed[i], pos);
+}
+
+/* The same for many positions. With many queries the table is far larger than
+ * the caches, so everything is fetched ahead in three rounds. */
+static void look_up_all(const Table *t, Checker *check, const uint8_t *packed, uint32_t mask, int64_t from, const uint32_t *found, int64_t n) {
+    uint32_t word[BLOCK], first[BLOCK], end[BLOCK];
+    for (int64_t i = 0; i < n; i++) {
+        word[i] = (uint32_t)genome_letters32(packed, from + found[i]) & mask;
+        first[i] = hash(t, word[i]) >> t->down;
+        __builtin_prefetch(&t->first[first[i]]);
+    }
+    for (int64_t i = 0; i < n; i++) {
+        uint32_t b = first[i];
+        first[i] = t->first[b], end[i] = t->first[b + 1];
+        __builtin_prefetch(&t->seed[first[i]]);
+    }
+    for (int64_t i = 0; i < n; i++)
+        for (uint32_t s = first[i]; s < end[i]; s++)
+            if (t->seed[s].word == word[i]) checker_add(check, &t->seed[s], from + found[i]);
 }
 
 static void do_chunk(void *ctx, int64_t task, int worker) {
@@ -147,8 +172,7 @@ static void do_chunk(void *ctx, int64_t task, int worker) {
         int64_t count = min64((end - from) / step / 64 * 64, BLOCK);
         if (count) {
             int64_t n = c->filter(&f, from, count, found);
-            for (int64_t i = 0; i < n; i++)
-                look_up(&c->table, check, (uint32_t)genome_letters32(packed, from + found[i]) & mask, from + found[i]);
+            look_up_all(&c->table, check, packed, mask, from, found, n);
             from += count * step;
         } else { /* the last few: the filter would read too far */
             look_up(&c->table, check, (uint32_t)genome_letters32(packed, from) & mask, from);
