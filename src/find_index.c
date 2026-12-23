@@ -118,11 +118,11 @@ static double list_words(const Genome *g, const Query *q, uint32_t number, int64
     int64_t before = seeds->count;
     /* Open words have at least 6 letters inside their part and at most 3 errors, so
      * they never stand where there is only N, which the index leaves out. */
-    Shape shape = {x->letters, x->step, true};
-    const SeedCosts costs = {PER_WORD, per_place(g), PER_COMPARE[cpu_level()], (double)x->count, false};
+    Shape shape = {.letters = x->letters, .step = x->step, .open = true};
+    const SeedCosts costs = {.per_word = PER_WORD, .per_place = per_place(g), .per_compare = PER_COMPARE[cpu_level()], .positions = (double)x->count};
     Cut cut = seeds_cut(q, k, shape, &costs, INFINITY, estimate);
     if (!cut.parts || cut.words * PER_WORD > limit || *estimate > share * SURELY) return INFINITY;
-    seeds_list(seeds, q, number, k, cut, shape);
+    seeds_list(seeds, NULL, q, number, k, cut, shape);
     /* where an exact part has further letters, hardly any place needs the real check */
     double time = 0, exact = costs.per_place * .8;
     for (int64_t i = before; i < seeds->count; i++) {

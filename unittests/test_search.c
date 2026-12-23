@@ -97,6 +97,12 @@ int main(void) {
             setenv("MINIDNA_SCAN", scan, 1), setenv("MINIDNA_CPU", cpu, 1);
             char words[32]; /* mostly a shape that is taken, else ignored */
             snprintf(words, sizeof words, "%d,%d", (int)below(14) + 1, below(2) ? 1 << below(7) : 4 * (int)below(17));
+            if (below(2)) { /* with words next to exact letters, and perhaps no others */
+                char more[8];
+                snprintf(more, sizeof more, ",%d", (int)below(9) + 4);
+                strcat(words, more);
+                if (!below(3)) snprintf(words, sizeof words, "0,1%s", more);
+            }
             setenv("MINIDNA_WORDS", words, 1);
             p.piece = 1 + below(t % 2 ? 20 : 400);
             p.threads = 1 + (int)below(3);

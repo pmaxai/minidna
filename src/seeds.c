@@ -43,31 +43,48 @@ static int choose_skip(const Query *q, const Part *p, Shape s) {
     return skip;
 }
 
-/* Shares k + 1 "errors + 1" out among the parts as evenly as possible, the
+/* Shares k + 1 "errors + 1" out among parts of the letters [from, to) as evenly as possible, the
  * larger ones in front or at the `back`. Parts that may have more errors get
  * more letters, so all are about as rare. */
-static void make_parts(const Query *q, int64_t k, int parts, bool back, Shape s, Part *p) {
-    int64_t each = (k + 1) / parts, rest = (k + 1) % parts, at = 0;
+static void cut_region(const Query *q, int64_t from, int64_t to, int64_t k, int parts, bool back, Shape s, Part *p) {
+    int64_t each = (k + 1) / parts, rest = (k + 1) % parts, at = from;
     double total = 0, letters = 0, before = 0; /* letters: weighed, as `before`, those in front of `at` */
     for (int i = 0; i < parts; i++) {
         p[i].errors = (int32_t)(each + (back ? i >= parts - rest : i < rest) - 1);
         total += extra_letters(p[i].errors);
     }
-    if (q->plain) letters = (double)q->m;
-    else for (int64_t i = 0; i < q->m; i++) letters += weight(q, i);
+    if (q->plain) letters = (double)(to - from);
+    else for (int64_t i = from; i < to; i++) letters += weight(q, i);
     double base = (letters - total) / parts, end = 0;
     if (base < 1) base = letters / parts, total = 0;
     for (int i = 0; i < parts; i++) {
-        p[i].start = (int32_t)at;
+        p[i] = (Part){.start = (int32_t)at, .errors = p[i].errors};
         end += base + (total > 0 ? extra_letters(p[i].errors) : 0);
-        if (i == parts - 1) at = q->m;
-        else if (q->plain) at = (int64_t)(end + .5);
+        if (i == parts - 1) at = to;
+        else if (q->plain) at = from + (int64_t)(end + .5);
         else /* an N between two parts goes to the first one, where it may be behind the word */
-            while (at < q->m && before + weight(q, at) <= end + .5) before += weight(q, at++);
+            while (at < to && before + weight(q, at) <= end + .5) before += weight(q, at++);
         p[i].len = (int32_t)(at - p[i].start);
         p[i].plain = q->plain || is_plain(q, &p[i]);
         p[i].skip = p[i].plain ? 0 : choose_skip(q, &p[i], s);
     }
+}
+
+static int64_t exact_letters(const Query *q) { return q->anchor.right ? q->exact_end : q->exact_start; }
+
+/* All parts of a cut. An anchored one is the first or the last, next to it the others with the errors that are left. */
+static void make_parts(const Query *q, int64_t k, const Cut *cut, Shape s, Part *p) {
+    if (!cut->anchor_letters) {
+        cut_region(q, 0, q->m, k, cut->parts, cut->back, s, p);
+        return;
+    }
+    bool right = q->anchor.right;
+    int64_t len = exact_letters(q) + cut->anchor_letters, others = cut->parts - 1, left = k - cut->anchor_errors - 1;
+    Part *a = right ? p + others : p;
+    if (others) cut_region(q, right ? 0 : len, right ? q->m - len : q->m, left, (int)others, cut->back, s, right ? p : p + 1);
+    *a = (Part){.start = (int32_t)(right ? q->m - len : 0), .len = (int32_t)len, .errors = cut->anchor_errors, .anchored = true};
+    a->skip = (int32_t)(right ? cut->anchor_letters - s.anchored : exact_letters(q));
+    a->plain = is_plain(q, a);
 }
 
 static double pow4(int64_t n) { return (double)(1ull << (2 * n)); }
@@ -144,10 +161,11 @@ enum { FEW_PARTS = 8 };
 
 /* The kinds of parts that a cut makes. Many parts are not made for that, which
  * would take longer than all the rest: then lengths are a little different. */
-static int find_kinds(const Query *q, int64_t k, int parts, bool back, Shape s, const SeedCosts *c, Part p[SEED_MAX_PARTS], Kind *kind) {
-    if (!c->rough || parts <= FEW_PARTS || !q->plain) {
+static int find_kinds(const Query *q, int64_t k, const Cut *cut, Shape s, const SeedCosts *c, Part p[SEED_MAX_PARTS], Kind *kind) {
+    const int parts = cut->parts;
+    if (!c->rough || parts <= FEW_PARTS || !q->plain || cut->anchor_letters) {
         Groups g;
-        make_parts(q, k, parts, back, s, p);
+        make_parts(q, k, cut, s, p);
         make_groups(q->m, p, parts, &g);
         for (int i = 0; i < parts; i++)
             kind[i] = (Kind){1, p[i].len, p[i].errors, check_time(c, q, k, &p[i], &g.pair[i], &g.block[i]), &p[i], 0, 0};
@@ -171,18 +189,26 @@ static int find_kinds(const Query *q, int64_t k, int parts, bool back, Shape s, 
 }
 
 /* The time for one cut, INFINITY if it takes `limit` or longer or is impossible. */
-static double cut_time(const Query *q, int64_t k, int parts, bool back, int least, Shape s, const SeedCosts *c, double limit, Cut *cut) {
+static double cut_time(const Query *q, int64_t k, Cut try, int least, Shape s, const SeedCosts *c, double limit, Cut *cut) {
     Part p[SEED_MAX_PARTS];
     Kind kind[SEED_MAX_PARTS];
-    int letters = s.letters, step = s.step, kinds = find_kinds(q, k, parts, back, s, c, p, kind);
+    int letters = s.letters, step = s.step, kinds = find_kinds(q, k, &try, s, c, p, kind);
     double found = c->positions / pow4(letters); /* of one word, by chance */
+    double anchored = 0; /* the time for the words next to anchors */
     double listed = 0, words = 0, sure = 0, check = 0; /* words: as if all had full length */
     for (int i = 0; i < kinds && listed * c->per_word < limit; i++) {
         const Kind *now = &kind[i];
         if (now->count < 1e-6) continue;
+        if (now->part && now->part->anchored) {
+            double tail, n = count_words(s.anchored, try.anchor_letters, now->errors, &tail) * count_choices(q, now->part, now->part->skip, s.anchored);
+            try.anchor_words = n;
+            anchored = n * (c->per_word + c->anchors[q->anchor.right] / pow4(s.anchored) * now->check);
+            if (n > 1e6 || anchored >= limit) return INFINITY;
+            continue;
+        }
         if (now->len < least || (now->errors && step + letters + now->errors > 60)) return INFINITY;
         double mine = 0, mine_listed = 0;
-        if (i && (!now->part || (now->part->plain && now[-1].part->plain)) && now->len == now[-1].len && now->errors == now[-1].errors) {
+        if (i && (!now->part || (now->part->plain && now[-1].part->plain && !now[-1].part->anchored)) && now->len == now[-1].len && now->errors == now[-1].errors) {
             mine = kind[i - 1].words, mine_listed = kind[i - 1].listed;
         } else {
             int skip = now->part ? now->part->skip : 0;
@@ -202,26 +228,47 @@ static double cut_time(const Query *q, int64_t k, int parts, bool back, int leas
         check += (mine - extra) * now->count * now->check;
     }
     if (!(listed < 1e6 && listed * c->per_word < limit)) return INFINITY;
-    double time = listed * c->per_word + found * (check + sure * PER_EXACT_PART);
+    double time = listed * c->per_word + found * (check + sure * PER_EXACT_PART) + anchored;
     if (time >= limit) return INFINITY;
-    *cut = (Cut){parts, back, listed, words / pow4(letters), check / fmax(words - sure, 1e-9)};
+    try.words = listed, try.chance = words / pow4(letters), try.check = check / fmax(words - sure, 1e-9);
+    *cut = try;
     return time;
 }
 
-Cut seeds_cut(const Query *q, int64_t k, Shape s, const SeedCosts *c, double limit, double *cost) {
+/* Tries all numbers of parts for `m` letters with up to k errors; `rest` is k without those of an anchored part. */
+static void try_parts(const Query *q, int64_t k, int64_t m, int64_t rest, Cut with, Shape s, const SeedCosts *c, double *cost, Cut *best) {
     int letters = s.letters, step = s.step;
-    Cut best = {0};
-    *cost = limit;
     /* a shorter part would give too many words, or too many places for them */
     int least = s.open ? (letters < 6 ? letters : 6) + step - 1 : (letters > 4 ? letters - 4 : 0) + step;
-    int64_t most = min64(min64(k + 1, SEED_MAX_PARTS), q->m / least);
-    int64_t fewest = (k + 1 + SEED_MAX_ERRORS) / (SEED_MAX_ERRORS + 1), half = (k + 2) / 2, third = (k + 3) / 3;
+    int64_t more = with.anchor_letters ? 1 : 0, most = min64(min64(rest + 1, SEED_MAX_PARTS - more), m / least);
+    int64_t fewest = (rest + 1 + SEED_MAX_ERRORS) / (SEED_MAX_ERRORS + 1), half = (rest + 2) / 2, third = (rest + 3) / 3;
     for (int64_t parts = most; parts >= fewest; parts--) {
         /* the best are as many as possible, or those that all have 1, 2 or 3 errors */
         if (parts < most - 3 && parts > fewest + 1 && (parts < half - 1 || parts > half + 1) && (parts < third - 1 || parts > third + 1)) continue;
-        for (int back = 0; back <= (!q->plain && (k + 1) % parts); back++) { /* for plain queries both are the same */
-            double time = cut_time(q, k, (int)parts, back, least, s, c, *cost, &best);
+        for (int back = 0; back <= (!q->plain && (rest + 1) % parts); back++) { /* for plain queries both are the same */
+            with.parts = (int)(parts + more), with.back = back;
+            double time = cut_time(q, k, with, least, s, c, *cost, best);
             if (time < *cost) *cost = time;
+        }
+    }
+}
+
+Cut seeds_cut(const Query *q, int64_t k, Shape s, const SeedCosts *c, double limit, double *cost) {
+    Cut best = {0};
+    *cost = limit;
+    if (!s.anchored) try_parts(q, k, q->m, k, (Cut){0}, s, c, cost, &best);
+    int64_t exact = s.anchored ? exact_letters(q) : 0, open = q->m - exact;
+    for (int errors = 0; s.anchored && exact <= ANCHOR_MOST_LETTERS && errors <= min64(k, SEED_MAX_ERRORS); errors++) {
+        Cut with = {.parts = 1, .anchor_letters = (int)min64(open, ANCHOR_MOST_LETTERS), .anchor_errors = errors};
+        if (errors == k) { /* no other parts needed */
+            if (s.letters || open < s.anchored) continue;
+            double time = cut_time(q, k, with, 0, s, c, *cost, &best);
+            if (time < *cost) *cost = time;
+            continue;
+        }
+        for (int more = 0; s.letters && more < 4 && s.anchored + more < open; more++) {
+            with.anchor_letters = s.anchored + more;
+            try_parts(q, k, open - with.anchor_letters, k - errors - 1, with, s, c, cost, &best);
         }
     }
     if (!best.parts) *cost = INFINITY;
@@ -251,12 +298,14 @@ typedef struct {
     int len;            /* letters of the part, at most 62 */
     int errors, letters;
     bool open; /* see Shape */
+    bool anchored; /* the letter before the part is an exact one: so an extra letter between them is an error of the part */
+    bool reversed; /* the last letter of part and word come first */
 } Lister;
 
 static void add_seed(Lister *l, uint32_t word, int letters, int errors) {
     if (l->out->count == l->out->cap) l->out->s = grow(l->out->s, &l->out->cap, l->out->count + 1, sizeof(Seed));
     Seed *s = &l->out->s[l->out->count++];
-    *s = (Seed){word, l->ref};
+    *s = (Seed){l->reversed ? genome_word_first_high(word, letters) : word, l->ref};
     s->ref.letters = letters & 31;
     s->ref.errors = errors & 3;
 }
@@ -319,12 +368,34 @@ static void extend(Lister *l, const uint64_t *state, int depth, uint32_t word) {
             next[d] = (state[d] & l->match[c]) << 1 | (state[d] & l->end);
             /* An extra letter before the first letter is never needed: it counts as
              * the previous part's, or the hit starts behind it. */
-            if (d) next[d] |= state[d - 1] << 1 | (state[d - 1] & ~1ull) | next[d - 1] << 1;
+            if (d) next[d] |= state[d - 1] << 1 | (l->anchored ? state[d - 1] : state[d - 1] & ~1ull) | next[d - 1] << 1;
             next[d] &= l->end * 2 - 1;
             alive |= next[d];
         }
         if (alive) extend(l, next, depth + 1, word | c << (2 * depth));
     }
+}
+
+/* What the letters that l->set holds match. */
+static void set_masks(Lister *l) {
+    l->end = 1ull << l->len;
+    for (int i = 0; l->errors && i < l->len; i++)
+        for (int c = 0; c < 4; c++)
+            if (l->set[i] >> c & 1) l->match[c] |= 1ull << i;
+}
+
+/* The words next to an anchor, beginning with the letter there. */
+static void list_anchored(Seeds *out, const Query *q, const Part *p, int64_t number, int letters) {
+    uint8_t set[ANCHOR_MOST_LETTERS];
+    bool right = q->anchor.right;
+    int len = p->len - (int)exact_letters(q);
+    Lister l = {.out = out, .errors = p->errors, .letters = letters, .anchored = true, .reversed = right, .set = set, .len = len};
+    l.ref.part = (uint32_t)number & (SEEDS_MOST_PARTS - 1), l.ref.offset = (uint32_t)p->skip & 63;
+    for (int i = 0; i < len; i++) set[i] = q->set[right ? p->start + len - 1 - i : p->start + p->len - len + i];
+    set_masks(&l);
+    uint64_t state[SEED_MAX_ERRORS + 1] = {0};
+    for (int d = 0; d <= p->errors; d++) state[d] = (2ull << d) - 1; /* so many letters may be missing */
+    extend(&l, state, 0, 0);
 }
 
 static void list_part(Seeds *out, const Query *q, const Part *p, int64_t number, Shape s) {
@@ -338,10 +409,7 @@ static void list_part(Seeds *out, const Query *q, const Part *p, int64_t number,
         l.packed = q->plain ? q->packed : NULL;
         l.at = p->start + from;
         l.len = len;
-        l.end = 1ull << len;
-        for (int i = 0; p->errors && i < len; i++)
-            for (int c = 0; c < 4; c++)
-                if (l.set[i] >> c & 1) l.match[c] |= 1ull << i;
+        set_masks(&l);
         uint64_t state[SEED_MAX_ERRORS + 1] = {0};
         for (int d = 0; d <= p->errors; d++)
             for (int i = (int)max64(o - from - d, 0); i <= min64(o - from + d, len); i++)
@@ -364,10 +432,10 @@ static Block make_block(const Query *q, const Part *p, const Part *block) {
     return b;
 }
 
-void seeds_list(Seeds *out, const Query *q, uint32_t index, int64_t k, Cut cut, Shape s) {
+void seeds_list(Seeds *out, Seeds *anchored, const Query *q, uint32_t index, int64_t k, Cut cut, Shape s) {
     Part p[SEED_MAX_PARTS];
     Groups groups;
-    make_parts(q, k, cut.parts, cut.back, s, p);
+    make_parts(q, k, &cut, s, p);
     make_groups(q->m, p, cut.parts, &groups);
     int64_t first = out->parts, parts = out->parts += cut.parts;
     out->section = grow(out->section, &out->section_cap, parts, sizeof *out->section);
@@ -391,7 +459,8 @@ void seeds_list(Seeds *out, const Query *q, uint32_t index, int64_t k, Cut cut, 
             .after = (uint8_t)(p[i].start + p[i].len < q->m ? ALL_ERRORS : p[i].errors),
         };
         if (q->words > 1) out->block[first + i] = make_block(q, &p[i], &groups.block[i]);
-        list_part(out, q, &p[i], first + i, s);
+        if (p[i].anchored) list_anchored(&anchored[q->anchor.right], q, &p[i], first + i, s.anchored);
+        else list_part(out, q, &p[i], first + i, s);
     }
 }
 

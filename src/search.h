@@ -22,7 +22,7 @@ typedef struct {
      * (seeds.h, Shape). Choosing again would take time, and could end differently. */
     struct {
         bool known;
-        int letters, step;
+        int letters, step, anchored;
     } words;
 } SearchOptions;
 

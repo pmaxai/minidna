@@ -14,7 +14,7 @@ A genome can be a FASTA file or a packed `.mdna` file everywhere; minidna looks 
 
 ## search
 
-`minidna search [-k N] [--all] [--forward-only] [--count] [--threads N] [--iupac] [--align] (-p LETTERS | -f PATTERNS.fa)... GENOME`
+`minidna search [-k N] [--all] [--forward-only] [--count] [--threads N] [--iupac] [--align] [--exact-start N] [--exact-end N] (-p LETTERS | -f PATTERNS.fa)... GENOME`
 
 Prints pattern, record, start, end, strand and number of errors. Positions count from 0, the end is not included, and both strands count along the record as written. An error is one changed, missing or extra letter; `-k` says how many are allowed (0 if not given).
 
@@ -65,6 +65,16 @@ p1	demo	4	10	-	1	1I6=
 p1	second	1	8	-	0	7=
 p1	second	4	11	+	0	7=
 ```
+
+`--exact-start N` and `--exact-end N` say that the first or last N letters of every pattern allow no error: each has to match its own letter, one beside the other, and errors may only lie between them. `-k` has to be smaller than the number of letters between them.
+
+```
+$ minidna search -k 1 --exact-end 3 -p ACGTACC demo.fa
+p1	second	1	8	-	0
+p1	second	4	11	+	0
+```
+
+This is the way to search for CRISPR guides: with the NGG of Cas9 at the end `--iupac --exact-end 3`, with the TTTV of Cas12a in front `--iupac --exact-start 4`. With 4 or more errors it is also up to twice as fast.
 
 `--threads N` uses N threads; the output stays the same.
 

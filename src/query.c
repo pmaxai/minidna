@@ -1,5 +1,6 @@
 /* Myers' bit-parallel comparison, one letter at a time. See query.h. */
 #include "query.h"
+#include "anchors.h"
 #include "util.h"
 #include <stdlib.h>
 #include <string.h>
@@ -53,6 +54,7 @@ void query_make(Query *q, const Pattern *p, int64_t number, int strand) {
 void query_exact(Query *q, int64_t start, int64_t end) {
     q->exact_start = q->strand ? end : start;
     q->exact_end = q->strand ? start : end;
+    if (query_has_exact(q)) anchor_choose(q);
 }
 
 void query_free(Query *q) {

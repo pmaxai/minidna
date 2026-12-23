@@ -49,7 +49,7 @@ static void find_fastest(const Genome *g, const Query *q, int64_t n, const Searc
     double time;
     FindFn find = fastest(g, q, n, o->k, &time, &shape);
     trace("%.3f ms expected", time / 1e6);
-    known.words.known = find == scan_seeds, known.words.letters = shape.letters, known.words.step = shape.step;
+    known.words.known = find == scan_seeds, known.words.letters = shape.letters, known.words.step = shape.step, known.words.anchored = shape.anchored;
     find(g, q, n, &known, windows);
 }
 

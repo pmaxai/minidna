@@ -19,13 +19,18 @@
  *
  * Only words at positions divisible by `step` are looked at: then the words
  * have to be listed for each of the `step` offsets inside the part, but only
- * every step-th position of the genome has to be read (or indexed). */
+ * every step-th position of the genome has to be read (or indexed).
+ *
+ * If the queries have exact letters, the part with these can be anchored: its
+ * words are only looked up where the exact letters stand, so it may have more
+ * errors than the others, which then need fewer. */
 #ifndef SEEDS_H
 #define SEEDS_H
+#include "anchors.h"
 #include "query.h"
 #include "sections.h"
 
-enum { SEED_MOST_EXACT = 29 /* as many as genome_letters29 loads */, SEED_MAX_LETTERS = 16, SEED_MAX_ERRORS = 3, SEED_MAX_PARTS = 256, SEED_MAX_STEP = 64 };
+enum { SEED_MOST_EXACT = 29 /* as many as genome_letters29 loads */, SEED_MAX_LETTERS = 16, SEED_MAX_ERRORS = 3, SEED_MAX_PARTS = 256, SEED_MAX_STEP = 64, ANCHOR_MOST_LETTERS = 40 /* exact ones, and others in the part */ };
 
 /* What a word belongs to. Small, because there may be millions: what is the same
  * for all words of a part is in PartInfo and Section. ranks.c and check.c also
@@ -71,13 +76,16 @@ typedef struct {
     int32_t start, len, errors;
     int32_t skip; /* its words begin so many letters behind its start, or up to `step` - 1 more */
     bool plain;   /* only A, C, G, T */
+    bool anchored; /* it holds the exact letters of the query's anchor (anchors.h), and its words stand right next to them */
 } Part;
 
 /* How to cut one query. parts = 0: seeds don't help this query. */
 typedef struct {
     int parts;
     bool back;     /* parts with more errors than others are the last ones, not the first */
-    double words;  /* how many words that makes, about */
+    int anchor_letters, anchor_errors; /* with an anchored part: its letters without the exact ones, or 0 if there is none; its errors */
+    double anchor_words; /* about how many words that one has */
+    double words;  /* how many words the other parts make, about */
     double chance; /* that one of them stands at a random position, about */
     double check;  /* the time for checking a place where one of them stands, on average */
 } Cut;
@@ -88,6 +96,7 @@ typedef struct {
     double per_place;     /* finding out which word stands at a place, and a look at the letters next to it */
     double per_compare;   /* comparing 23 letters there */
     double positions;     /* how many positions are looked at */
+    double anchors[2];    /* how many anchors there are of queries that have them on the left, on the right */
     bool rough;           /* a quick estimate is enough, to choose between shapes */
 } SeedCosts;
 
@@ -97,6 +106,7 @@ typedef struct {
 typedef struct {
     int letters, step;
     bool open;
+    int anchored; /* letters of the words next to anchors; 0: no parts are anchored. `letters` may be 0, too: then all are */
 } Shape;
 
 /* The best cut for words of this shape. *cost gets the expected time for this
@@ -117,7 +127,8 @@ typedef struct {
 /* The same as seeds_cut, but does nothing if a query like this one was among the last two. */
 Cut seeds_cut_again(Cuts *last, const Query *q, int64_t k, Shape s, const SeedCosts *c, double limit, double *cost);
 
-/* Appends the words of a query and what belongs to them. */
-void seeds_list(Seeds *out, const Query *q, uint32_t index, int64_t k, Cut cut, Shape s);
+/* Appends the words of a query and what belongs to them. The words next to anchors go to anchored[0] if these are
+ * on the left, else to anchored[1], of which only the words are used; NULL if the shape has none. */
+void seeds_list(Seeds *out, Seeds *anchored, const Query *q, uint32_t index, int64_t k, Cut cut, Shape s);
 void seeds_free(Seeds *s);
 #endif

@@ -2,6 +2,7 @@
  * the words of the genome in one pass, and checks the queries that a word
  * belongs to right there. One pass serves all queries, so many patterns cost
  * little more than one. */
+#include "anchors.h"
 #include "buckets.h"
 #include "check.h"
 #include "ranks.h"
@@ -62,10 +63,20 @@ typedef struct {
     bool often; /* the same */
 } Table;
 
+/* The words next to anchors on one side. */
+typedef struct {
+    Anchor anchor;
+    Ranks ranks;
+    int64_t shift; /* a word begins so many letters behind the anchor's place */
+    bool any;
+} AnchorTable;
+
 typedef struct {
     const Genome *g;
     Shape shape;
+    bool any; /* words that are not next to anchors */
     Table table;
+    AnchorTable anchored[2]; /* on the left, on the right */
     WordFilterFn filter;
     int64_t chunk; /* positions per task */
     Checker *check; /* one per thread */
@@ -75,57 +86,98 @@ typedef struct {
 static const int steps[] = {1, 2, 4, 8, 12, 16, 20, 24, 32, 48, 64};
 static int most_letters(int step) { return step == 1 ? 13 : step == 2 ? 14 : 16; } /* see word_filter.h */
 
-/* For tests and measurements: MINIDNA_WORDS=LETTERS,STEP */
+/* For tests and measurements: MINIDNA_WORDS=LETTERS,STEP or LETTERS,STEP,ANCHORED; LETTERS 0: only anchored words */
 static bool shape_given(Shape *shape) {
     const char *given = setting("MINIDNA_WORDS");
     Shape s = {0};
-    if (!given || sscanf(given, "%d,%d", &s.letters, &s.step) != 2) return false;
+    if (!given || sscanf(given, "%d,%d,%d", &s.letters, &s.step, &s.anchored) < 2) return false;
+    if (s.anchored && (s.anchored < 4 || s.anchored > RANKS_MOST_LETTERS)) return false;
+    if (s.anchored && !s.letters && s.step == 1) {
+        *shape = s;
+        return true;
+    }
     if (s.letters < 1 || (s.step != 1 && s.step != 2 && (s.step < 4 || s.step > 64 || s.step % 4)) || s.letters > most_letters(s.step))
         return false;
     *shape = s;
     return true;
 }
 
+enum { SAMPLE = 64 };
+/* What does not change while shapes are compared. Few queries stand for all. */
+typedef struct {
+    const Query *use[SAMPLE];
+    double other[SAMPLE]; /* the time for each with scan_lanes */
+    int64_t sample, k;
+    double share; /* of all queries: one pass serves all */
+    double letters, delay, anchors[2];
+    int cpu;
+    Shape best;
+    double best_time; /* for the sample */
+} Choice;
+
+/* Finding the anchors of one side, and what else does not depend on the words: per letter; per anchor for looking up its word. */
+static const double FIND_ANCHORS[CPU_LEVELS] = {.27, .27, .17, .17, .07}, PER_ANCHOR[CPU_LEVELS] = {1.4, 1.4, 1.5, 1.4, .8};
+
+static double anchors_time(const Choice *c, int letters) {
+    double time = 0, far = letters > 11 ? 2 : letters == 11 ? .4 : 0; /* the bits of longer words are not in the first caches */
+    for (int side = 0; side < 2; side++)
+        if (c->anchors[side] > 0) time += c->letters * FIND_ANCHORS[c->cpu] + c->anchors[side] * (PER_ANCHOR[c->cpu] + far) + word_count(letters) * .05;
+    return time;
+}
+
+static void try_shape(Choice *b, Shape s, double fewest) {
+    double positions = s.letters ? b->letters / s.step : 0, always = s.anchored ? anchors_time(b, s.anchored) : 0;
+    double least = (positions * (s.letters ? per_position(s.letters, s.step, 0, b->cpu, b->delay) : 0) + always) * b->share;
+    double time = least, cost = 0, words = 0, more = 0;
+    if (least + fewest >= b->best_time) return;
+    SeedCosts c = {PER_WORD, PER_PLACE[b->cpu], PER_COMPARE[b->cpu], positions, {b->anchors[0], b->anchors[1]}, true};
+    Cuts cuts = {0};
+    for (int64_t i = 0; i < b->sample && time < b->best_time; i++) {
+        Cut cut = seeds_cut_again(&cuts, b->use[i], b->k, s, &c, fmin(b->other[i], b->best_time - time), &cost);
+        if (cut.parts) time += cost, words += cut.words, more += cut.anchor_words;
+        else time += b->other[i];
+    }
+    double passes = passes_for((words + more) / b->share), each = words / b->share / passes;
+    if (s.letters) {
+        time += (positions * per_position(s.letters, s.step, each, b->cpu, b->delay) + always) * passes * b->share - least;
+        if (use_pairs(s.letters, s.step)) time += .1 * (double)pair_table_size(s.letters, s.step) * passes * b->share; /* emptying the table */
+        /* the seed of a candidate then has to be loaded first */
+        if (each > SECOND_CACHE)
+            time += positions * words / word_count(s.letters) * (s.letters <= RANKS_MOST_LETTERS ? 1 : 5) * log2(each / SECOND_CACHE);
+    }
+    if (time < b->best_time) b->best_time = time, b->best = s;
+}
+
 /* The fastest shape for these queries, and its time; step 0: none is faster
  * than scan_lanes for all of them, or than `limit`. */
 static Shape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k, int cpu, double limit, double *expected) {
-    enum { SAMPLE = 64 };
-    Shape best = {0};
-    double best_time = 0, other[SAMPLE]; /* other: with scan_lanes */
-    int64_t sample = min64(n, SAMPLE);
-    const Query *use[SAMPLE];
-    for (int64_t i = 0; i < sample; i++) use[i] = &q[i * n / sample], best_time += other[i] = scan_lanes_time(g, use[i], k);
-    double share = (double)sample / (double)n; /* one pass serves all queries */
-    *expected = best_time / share;
-    if (*expected < FIXED) return best;
-    best_time = fmin(best_time, limit * share) - FIXED * share;
-    double delay = word_filter_delay(cpu);
-    for (size_t s = 0; s < sizeof steps / sizeof *steps; s++) {
-        double positions = (double)g->letters / steps[s];
-        SeedCosts c = {PER_WORD, PER_PLACE[cpu], PER_COMPARE[cpu], positions, true};
-        /* a part with e errors makes at least e + 1 words per offset, however long they are */
-        double fewest = 0;
-        for (int64_t i = 0; i < sample; i++) fewest += fmin(other[i], (double)((k + 1) * steps[s]) * PER_WORD);
-        for (int letters = MIN_LETTERS; letters <= most_letters(steps[s]); letters++) {
-            double least = positions * per_position(letters, steps[s], 0, cpu, delay) * share, time = least, cost = 0, words = 0;
-            if (least + fewest >= best_time) continue;
-            Cuts cuts = {0};
-            for (int64_t i = 0; i < sample && time < best_time; i++) {
-                Cut cut = seeds_cut_again(&cuts, use[i], k, (Shape){letters, steps[s], false}, &c, fmin(other[i], best_time - time), &cost);
-                if (cut.parts) time += cost, words += cut.words;
-                else time += other[i];
-            }
-            double passes = passes_for(words / share), each = words / share / passes;
-            time += positions * per_position(letters, steps[s], each, cpu, delay) * passes * share - least;
-            if (use_pairs(letters, steps[s])) time += .1 * (double)pair_table_size(letters, steps[s]) * passes * share; /* emptying the table */
-            /* the seed of a candidate then has to be loaded first */
-            if (each > SECOND_CACHE)
-                time += positions * words / word_count(letters) * (letters <= RANKS_MOST_LETTERS ? 1 : 5) * log2(each / SECOND_CACHE);
-            if (time < best_time) best_time = time, best = (Shape){letters, steps[s], false};
+    Choice c = {.sample = min64(n, SAMPLE), .k = k, .letters = (double)g->letters, .cpu = cpu};
+    double all = 0;
+    for (int64_t i = 0; i < c.sample; i++) c.use[i] = &q[i * n / c.sample], all += c.other[i] = scan_lanes_time(g, c.use[i], k);
+    c.share = (double)c.sample / (double)n;
+    *expected = all / c.share;
+    if (*expected < FIXED) return c.best;
+    c.best_time = fmin(all, limit * c.share) - FIXED * c.share;
+    c.delay = word_filter_delay(cpu);
+    enum { FIRST_ANCHORED = 9 };
+    int most_anchored = 0;
+    if (query_has_exact(&q[0])) {
+        double shares[2] = {anchor_of(q, n, false).share, anchor_of(q, n, true).share};
+        for (int side = 0; side < 2; side++) c.anchors[side] = shares[side] * c.letters;
+        if (fmax(shares[0], shares[1]) < .3) most_anchored = RANKS_MOST_LETTERS;
+    }
+    for (int anchored = 0; anchored <= most_anchored; anchored = anchored ? anchored + 1 : FIRST_ANCHORED) {
+        if (anchored) try_shape(&c, (Shape){.step = 1, .anchored = anchored}, 0);
+        for (size_t s = 0; s < sizeof steps / sizeof *steps; s++) {
+            /* a part with e errors makes at least e + 1 words per offset, however long they are */
+            double fewest = 0;
+            for (int64_t i = 0; !anchored && i < c.sample; i++) fewest += fmin(c.other[i], (double)((k + 1) * steps[s]) * PER_WORD);
+            for (int letters = MIN_LETTERS; letters <= most_letters(steps[s]); letters++)
+                try_shape(&c, (Shape){.letters = letters, .step = steps[s], .anchored = anchored}, fewest);
         }
     }
-    if (best.step) *expected = best_time / share + FIXED;
-    return best;
+    if (c.best.step) *expected = c.best_time / c.share + FIXED;
+    return c.best;
 }
 
 double scan_seeds_time(const Genome *g, const Query *q, int64_t n, int64_t k, double limit, Shape *shape) {
@@ -173,6 +225,17 @@ static void look_up(const Table *t, Checker *check, const uint8_t *packed, int64
 }
 
 /* --- scanning ------------------------------------------------------------- */
+static void look_at_anchors(const Scan *c, const AnchorTable *a, Checker *check, int64_t from, int64_t end) {
+    enum { LETTERS = RANKS_MOST_PLACES };
+    uint32_t place[LETTERS + 64];
+    for (; from < end; from += LETTERS) {
+        int64_t n = anchors_find(&a->anchor, c->g->packed, from, (min64(end - from, LETTERS) + 63) / 64 * 64, check->level, place);
+        while (n && from + place[n - 1] >= end) n--;
+        n = anchors_with_word(a->ranks.bits, a->ranks.mask, c->g->packed, from, a->shift, place, n, check->level);
+        ranks_look_up(&a->ranks, check, c->g->packed, from + a->shift, place, n);
+    }
+}
+
 static void do_chunk(void *ctx, int64_t task, int worker) {
     const Scan *c = ctx;
     Checker *check = &c->check[worker];
@@ -183,7 +246,9 @@ static void do_chunk(void *ctx, int64_t task, int worker) {
     const Table *t = &c->table;
     WordFilter f = {packed, c->shape.letters, step, t->bits, t->factor, t->shift, t->shift_second, t->pairs, t->often};
     checker_begin(check, from, end);
-    while (from < end) {
+    for (int side = 0; side < 2; side++)
+        if (c->anchored[side].any) look_at_anchors(c, &c->anchored[side], check, from, end);
+    while (c->any && from < end) {
         int64_t count = min64((end - from) / step / 64 * 64, BLOCK);
         if (count) {
             int64_t n = c->filter(&f, from, count, found);
@@ -199,10 +264,15 @@ static void do_chunk(void *ctx, int64_t task, int worker) {
 
 /* --- all together --------------------------------------------------------- */
 /* One pass over the genome for all seeds. */
-static void look_for(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Shape shape, Seeds *seeds,
+static void look_for(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Shape shape, Seeds *seeds, const Seeds *anchored,
                      Windows *windows) {
-    Scan c = {.g = g, .shape = shape, .table = make_table(seeds, shape.letters, shape.step)};
+    Scan c = {.g = g, .shape = shape, .any = seeds->count > 0};
+    if (c.any) c.table = make_table(seeds, shape.letters, shape.step);
     c.filter = word_filter(cpu_level(), c.table.pairs);
+    for (int side = 0; side < 2; side++) {
+        if (!anchored[side].count) continue;
+        c.anchored[side] = (AnchorTable){anchor_of(q, n, side), ranks_make(anchored[side].s, anchored[side].count, shape.anchored), side ? -shape.anchored : 0, true};
+    }
     int64_t chunk = o->piece ? o->piece : CHUNK;
     c.chunk = (chunk / shape.step / 64 + 1) * 64;
     c.check = xmalloc((size_t)o->threads * sizeof *c.check);
@@ -213,18 +283,22 @@ static void look_for(const Genome *g, const Query *q, int64_t n, const SearchOpt
     trace("scanned");
     checkers_finish(c.check, o->threads, windows);
     xfree(c.check);
-    free_table(&c.table);
+    if (c.any) free_table(&c.table);
+    for (int side = 0; side < 2; side++)
+        if (c.anchored[side].any) ranks_free(&c.anchored[side].ranks);
 }
 
 void scan_seeds(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows) {
     int cpu = cpu_level();
     double time = 0;
-    Shape shape = {o->words.letters, o->words.step, false};
+    Shape shape = {.letters = o->words.letters, .step = o->words.step, .anchored = o->words.anchored};
     if (!o->words.known) shape = choose_shape(g, q, n, o->k, cpu, INFINITY, &time);
     bool given = shape_given(&shape);
-    Seeds seeds = {0};
-    SeedCosts costs = {PER_WORD, PER_PLACE[cpu], PER_COMPARE[cpu], (double)g->letters / (double)max64(shape.step, 1), false};
-    trace("words of %d letters at every %d. position", shape.letters, shape.step);
+    Seeds seeds = {0}, anchored[2] = {{0}, {0}};
+    if (!query_has_exact(&q[0]) && shape.anchored) shape.anchored = 0, shape.step = shape.letters ? shape.step : 0;
+    SeedCosts costs = {.per_word = PER_WORD, .per_place = PER_PLACE[cpu], .per_compare = PER_COMPARE[cpu], .positions = (double)g->letters / (double)max64(shape.step, 1)};
+    for (int side = 0; shape.anchored && side < 2; side++) costs.anchors[side] = anchor_of(q, n, side).share * (double)g->letters;
+    trace("words of %d letters at every %d. position, of %d at anchors", shape.letters, shape.step, shape.anchored);
     Cut *cut = xcalloc((size_t)n, sizeof *cut);
     Cuts cuts = {0};
     int64_t rest = 0; /* queries that are faster without seeds */
@@ -232,21 +306,22 @@ void scan_seeds(const Genome *g, const Query *q, int64_t n, const SearchOptions 
     for (int64_t i = 0; i < n; i++) {
         double cost;
         if (shape.step) cut[i] = seeds_cut_again(&cuts, &q[i], o->k, shape, &costs, given ? INFINITY : scan_lanes_time(g, &q[i], o->k), &cost);
-        words += cut[i].words;
+        words += cut[i].words + cut[i].anchor_words;
         if (!cut[i].parts) scan_lanes(g, &q[i], 1, o, &windows[i]), rest++;
     }
     double passes = passes_for(words), each = words / passes; /* per pass */
     trace("%.0f words in passes of %.0f, %lld queries scanned without", words, each, (long long)rest);
     words = 0; /* in this pass */
     for (int64_t i = 0; i < n; i++) {
-        if (cut[i].parts) seeds_list(&seeds, &q[i], (uint32_t)i, o->k, cut[i], shape);
-        words += cut[i].words;
+        if (cut[i].parts) seeds_list(&seeds, anchored, &q[i], (uint32_t)i, o->k, cut[i], shape);
+        words += cut[i].words + cut[i].anchor_words;
         /* the last pass takes everything that is left: a few words more cost less than one more pass */
-        if (!seeds.count || (i + 1 < n && (passes <= 1 || words < each))) continue;
+        int64_t listed = seeds.count + anchored[0].count + anchored[1].count;
+        if (!listed || (i + 1 < n && (passes <= 1 || words < each))) continue;
         words = 0, passes--;
-        trace("%lld seeds", (long long)seeds.count);
-        look_for(g, q, n, o, shape, &seeds, windows);
-        seeds_free(&seeds);
+        trace("%lld seeds, %lld of them at anchors", (long long)listed, (long long)(listed - seeds.count));
+        look_for(g, q, n, o, shape, &seeds, anchored, windows);
+        seeds_free(&seeds), seeds_free(&anchored[0]), seeds_free(&anchored[1]);
     }
     xfree(cut);
 }

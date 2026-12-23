@@ -1,5 +1,6 @@
 /* See check.h. */
 #include "check.h"
+#include "anchors.h"
 #include "rows.h"
 #include "util.h"
 #include <stddef.h>
@@ -202,6 +203,14 @@ __attribute__((target("avx512f,avx512bw,avx512dq,avx512vl"))) static void drop_m
 }
 #endif
 
+/* Whether the exact letters of a query stand anywhere where a hit in this window, which `place` gave, could have them. */
+static bool exact_near(const Checker *c, const Query *q, Window w) {
+    enum { MOST = 12 }; /* with more errors nearly always */
+    if (c->k > MOST) return true;
+    int64_t from = q->anchor.right ? w.hi - q->exact_end - 2 * c->k : w.lo + q->exact_start;
+    return anchor_near(&q->anchor, c->g->packed, c->g->letters, from, from + 2 * c->k + 1);
+}
+
 void checker_flush(Checker *c) {
 #if defined(__x86_64__)
     if (c->level >= 3 && !c->doubt) drop_most_avx512(c);
@@ -216,6 +225,7 @@ void checker_flush(Checker *c) {
         const Query *q = &c->q[query];
         Window w = place(c, ref, pos, q);
         if (w.hi - w.lo < q->m - c->k || known(c, query, w)) continue;
+        if (query_has_exact(q) && !exact_near(c, q, w)) continue;
         const Block *block = q->words > 1 ? &c->seeds->block[ref.part] : NULL;
         c->spent[query] += block ? block->rows.m + 2 * block->errors : q->m + 2 * c->k;
         if (c->spent[query] > (c->to - c->from) * 4) { /* comparing many at once is about 4 times as fast */

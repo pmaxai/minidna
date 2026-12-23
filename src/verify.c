@@ -4,6 +4,7 @@
  * Windows are cut into *slices* of limited length within one record. Slices
  * are worked on in rounds, several threads at once, and handed on in order
  * after each round; so memory stays limited however many hits there are. */
+#include "anchors.h"
 #include "costs.h"
 #include "search.h"
 #include "starts.h"
@@ -82,18 +83,31 @@ static void collect(const Round *r, Slice *s, const CostTask *t, int worker) {
     s->count = w->count - s->first;
 }
 
+enum { SMALL = 256 };
+
+/* Whether the exact letters of the query stand anywhere where they have to for a hit in this slice; only looked at if it is small. */
+static bool exact_possible(const Round *r, const Slice *s) {
+    const Query *q = &r->q[s->query];
+    if (!query_has_exact(q) || s->b - s->from > SMALL) return true;
+    bool right = q->anchor.right;
+    return anchor_near(&q->anchor, r->g->packed, r->g->letters, right ? s->a + 1 - q->exact_end : s->from + q->exact_start, right ? s->b - q->exact_end + 1 : s->b);
+}
+
 static void do_slice(const Round *r, Slice *s, int worker) {
     Workspace *w = &r->ws[worker];
     int64_t n = s->b - s->from;
     CostTask t = {.q = &r->q[s->query], .n = n};
-    if (costs_hopeless(t.q, r->g, s->from, n, r->o->k, w->starts.level)) {
+    if (!exact_possible(r, s) || costs_hopeless(t.q, r->g, s->from, n, r->o->k, w->starts.level)) {
         collect(r, s, &t, worker);
         return;
     }
     w->code = grow(w->code, &w->code_cap, n + STARTS_PAD, 1);
     w->cost = grow(w->cost, &w->cost_cap, n, sizeof *w->cost);
     genome_codes(r->g, s->from, n, w->code);
-    if (wave_fits(t.q, w->starts.level)) wave_costs(t.q, w->code, n, r->o->k, w->cost, w->starts.level);
+    if (t.q->exact_end && t.q->words == 1 && n <= SMALL && w->starts.level) {
+        /* so few ends have the exact letters that starts_apply_exact alone is faster: any cost up to k makes it look */
+        for (int64_t i = 0; i < n; i++) w->cost[i] = i + 1 < t.q->m - r->o->k ? (int32_t)r->o->k + 1 : 0;
+    } else if (wave_fits(t.q, w->starts.level)) wave_costs(t.q, w->code, n, r->o->k, w->cost, w->starts.level);
     else query_costs(t.q, w->code, n, r->o->k, w->cost);
     t.text = w->code, t.cost = w->cost, t.any = true;
     collect(r, s, &t, worker);

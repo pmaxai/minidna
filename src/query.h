@@ -13,6 +13,19 @@ typedef struct {
     int64_t m;
 } Rows;
 
+/* Exact letters as an anchor, see anchors.h. */
+enum { ANCHOR_MOST_SETS = 8 }; /* of more exact letters only those next to the others are looked at */
+
+/* What has to stand at an anchor, for all queries together. Its place is the letter next to the ones that need
+ * not be exact: the first letter of an exact end, but the first one behind an exact start. */
+typedef struct {
+    int sets;
+    int8_t at[ANCHOR_MOST_SETS]; /* how many letters behind the place; letters that fit everything are left out */
+    uint8_t set[ANCHOR_MOST_SETS];
+    double share; /* of the places in a random text */
+    bool right;   /* an exact end, not an exact start */
+} Anchor;
+
 typedef struct {
     int64_t pattern; /* number of the pattern */
     int strand;      /* 0: +, 1: - */
@@ -20,6 +33,7 @@ typedef struct {
     uint8_t *set;    /* per letter, see pattern.h */
     bool plain;      /* only A, C, G, T: every set has one letter */
     int64_t exact_start, exact_end; /* so many first and last letters (of this strand) must match without any error */
+    Anchor anchor;   /* those that stand at fewer places, the first or the last ones */
     uint64_t choices; /* a hash of how many letters each set has; 0 if plain */
     int64_t words;   /* (m + 63) / 64 */
     uint64_t *eq;    /* eq[code * words + w], code 0-4; bit i: letter i matches */

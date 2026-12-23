@@ -19,7 +19,7 @@ enum {
     MOST_WORDS = 20000,
 };
 typedef enum { NIBBLES, THREES } Kind; /* THREES: triples */
-static const Shape shape = {12, 4, true};
+static const Shape shape = {.letters = 12, .step = 4, .open = true};
 
 /* Nanoseconds, like in scan_seeds.c. READING is for the first pass only. */
 static const double PER_WORD = 170, PER_PLACE[CPU_LEVELS] = {48, 48, 36, 24, 20}, PER_COMPARE[CPU_LEVELS] = {32, 32, 24, 16, 14}, PER_LOOK_UP = 6, READING = .04, FIXED = 40000;
@@ -94,7 +94,7 @@ static void do_chunk(void *ctx, int64_t task, int worker) {
 }
 
 static SeedCosts costs_of(const Genome *g) {
-    return (SeedCosts){PER_WORD, PER_PLACE[cpu_level()], PER_COMPARE[cpu_level()], (double)g->letters / 4, false};
+    return (SeedCosts){.per_word = PER_WORD, .per_place = PER_PLACE[cpu_level()], .per_compare = PER_COMPARE[cpu_level()], .positions = (double)g->letters / 4};
 }
 
 /* The queries that share a pass. */
@@ -187,7 +187,7 @@ static void scan(const Genome *g, const Query *q, int64_t n, const SearchOptions
             chance += make_pass(&c.pass[c.passes++], seeds.s, seeds.count, g->letters / 4, kind);
             seeds.count = 0;
         }
-        seeds_list(&seeds, &q[i], (uint32_t)i, o->k, cut, shape);
+        seeds_list(&seeds, NULL, &q[i], (uint32_t)i, o->k, cut, shape);
     }
     if (seeds.count) chance += make_pass(&c.pass[c.passes++], seeds.s, seeds.count, g->letters / 4, kind);
     trace("%s: %lld passes, %.4f %% of the positions pass by chance", names[kind], (long long)c.passes, chance * 100);

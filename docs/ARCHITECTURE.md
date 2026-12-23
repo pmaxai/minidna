@@ -19,6 +19,7 @@ A search has two steps:
 | `scan_myers.c`, `lanes_layouts.h`, `lanes_template.h` | scan method `lanes`: Myers' algorithm on 4 to 64 parts of the genome at once |
 | `index.c`, `find_index.c` | building the index; finding windows with it |
 | `buckets.c`, `ranks.c` | which seeds stand at a place: sorted by hash; or, for many short words, found by rank |
+| `anchors.c` | where the exact letters stand (`--exact-end`), and which words are next to them |
 | `check.c`, `sections.c`, `rows.c` | collects places where a word was found; compares a few letters next to it, 32 places at a time; then the query, 8 or 16 at a time |
 | `verify.c`, `wave.c`, `costs.c`, `starts.c`, `align.c` | step 2; costs in one window, for long queries; in several small ones at once; the starts of neighbouring hits; alignments |
 | `minidna.c`, `minidna.h` | the library: open a file, memory or many short texts; search with a callback; close; prepared patterns |
@@ -35,7 +36,7 @@ A search has two steps:
 | `SCAN` | `auto` (`triples`, `nibbles` or `seeds`, whichever should be fastest), `seeds`, `triples` (fast with AVX-512 VBMI), `nibbles` (all three use `lanes` for patterns that seeds don't help), `lanes`, `myers64` (everything is a window) |
 | `INDEX` | `words`, `none` (always scan) |
 
-For tests and measurements: `MINIDNA_CPU=plain`, `sse`, `avx2` or `avx512` (without VBMI) limits the instructions used, `MINIDNA_WORDS=LETTERS,STEP` fixes the words of the seed scan, `MINIDNA_TRACE=1` prints the time of every step to stderr.
+For tests and measurements: `MINIDNA_CPU=plain`, `sse`, `avx2` or `avx512` (without VBMI) limits the instructions used, `MINIDNA_WORDS=LETTERS,STEP[,ANCHORED]` fixes the words of the seed scan, `MINIDNA_TRACE=1` prints the time of every step to stderr.
 
 ## Decisions
 
@@ -54,6 +55,7 @@ For tests and measurements: `MINIDNA_CPU=plain`, `sse`, `avx2` or `avx512` (with
 - **Bad cases stay bounded.** When a pattern has so many candidates in a piece of the genome that comparing everything would be faster, the whole piece becomes a window.
 - **The index is a sorted list of positions** (every 4th) with a table of the first letters. Words that begin alike lie together, so one index serves all shorter words. It knows how many places a pattern leads to, and the scan is used if that is faster.
 - **Exact letters are a rule for step 2.** With `--exact-start` or `--exact-end` no piece costs less than without, so every method for windows still finds all hits. `verify.c` computes the usual costs first, and only where these are low enough `starts_apply_exact` (`starts.c`) looks again: the same table with starts, for the letters between the exact ones, whose first row is 0 only behind the exact letters of the start.
+- **Exact letters as anchors.** NGG stands at every 16th place only. So the part next to it may have more errors and far more words than others, because these are only looked up there, and the rest of the pattern needs fewer (`anchors.c`, `Shape.anchored`). The cost model decides; for up to 3 errors the usual way is as fast.
 - **Slices and rounds in `verify.c`** keep memory limited however many hits there are, and split a long window over several threads.
 
 - **Rounds instead of exact filters.** `nibbles` looks at two letters at a time, which every processor can do 16 to 64 times at once. That says little about many words, so they are shared out among 8 to 64 groups, looked at 8 per round, and the number of rounds is picked by calculating how many places would pass. `triples` does the same with three letters at a time.

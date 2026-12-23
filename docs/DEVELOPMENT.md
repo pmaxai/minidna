@@ -18,6 +18,7 @@ python3 tests/bench.py              # benchmarks (--quick, --only NAME, --no-riv
 - `tools/fuzz.sh` also runs every search on an undamaged file a second time with other instructions and another method, and compares the answers.
 - `unittests/test_starts.c`, `test_costs.c` and `test_wave.c` compare `starts.c`, `costs.c` and `wave.c` with the slow way, one end, one window or one block at a time.
 - `unittests/test_rows.c` and `test_sections.c` compare `rows.c` and `sections.c` at every level with one letter at a time.
+- `unittests/test_ranks.c` and `test_anchors.c` compare `ranks.c` and `anchors.c` with looking at every seed and every place.
 - `unittests/test_align.c` tests alignments that need the divide-and-conquer path.
 - `unittests/test_library.c` tests `minidna.h`, also with memory running out at every possible block (`limit_memory`, only in the checking build).
 - gcc 13 aligns arrays wrongly for AVX-512 in the checking build (GCC bug 110027). Code with AVX-512 intrinsics therefore builds its constants without arrays on the stack.
@@ -25,7 +26,7 @@ python3 tests/bench.py              # benchmarks (--quick, --only NAME, --no-riv
 ## Measure
 
 - `MINIDNA_TRACE=1 ./minidna search …` prints the time of every step and what the cost model expected.
-- `tools/words.sh "-k 3 --forward-only -f p.fa" g.mdna 11,1 11,2 10,4` measures the seed scan for given word lengths and steps. The numbers at the top of `scan_seeds.c` come from it.
+- `tools/words.sh "-k 3 --forward-only -f p.fa" g.mdna 11,1 11,2 10,4` measures the seed scan for given word lengths and steps (with exact letters also `10,1,11`: 11 letters next to these; `0,1,11`: only those). The numbers at the top of `scan_seeds.c` come from it.
 - `tools/sweep.py ./minidna g.mdna g.fa` times every scan method for 41 kinds of pattern and says where `auto` picked a slow one. Run it after changing a method or a number of the cost model.
 - `python3 tools/compare.py` compares with Sassy, Edlib and Python, all with the genome in memory, for ten kinds of search from 10,000 to 100 million letters.
 - `tools/repeats.c` writes a genome with repeats like those of a mammal (`gcc -O2 -o /tmp/repeats tools/repeats.c && /tmp/repeats 1 100000000 24 > g.fa`). In random genomes nearly nothing has to be verified; here it is up to half of the time.

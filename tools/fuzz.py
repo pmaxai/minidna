@@ -72,7 +72,7 @@ def other_ways(r):
     """settings that must not change any answer"""
     env = {"MINIDNA_CPU": r.choice(["plain", "sse", "avx2", "avx512", "best"]), "MINIDNA_INDEX": r.choice(["words", "none"]),
            "MINIDNA_SCAN": r.choice(["auto", "seeds", "triples", "nibbles", "lanes", "myers64"])}
-    if r.random() < .5: env["MINIDNA_WORDS"] = f"{r.randint(6, 13)},{r.choice([1, 2, 4, 8, 12, 20])}"
+    if r.random() < .5: env["MINIDNA_WORDS"] = f"{r.randint(6, 13)},{r.choice([1, 2, 4, 8, 12, 20])}" + (f",{r.randint(4, 12)}" if r.random() < .5 else "")
     return env
 
 
@@ -91,6 +91,8 @@ def arguments(r, files, letters):
     a = ["search", "-k", number()]
     for o in ("--all", "--forward-only", "--count", "--iupac", "--align"):
         if r.random() < .3: a.append(o)
+    for o in ("--exact-start", "--exact-end"):
+        if r.random() < .2: a += [o, number()]
     if r.random() < .2: a += ["--threads", number()]
     for _ in range(r.randrange(1, 4)): a += ["-p", pattern()] if r.random() < .8 else ["-f", f()]
     a.append(f())
