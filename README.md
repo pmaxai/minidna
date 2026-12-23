@@ -8,22 +8,22 @@ The goal is to be the fastest exact search of its kind on an ordinary computer, 
 
 All nine stages of [SPEC.md](SPEC.md) pass their public tests (1012 of 1012): scan, packed files, seed index, IUPAC letters, alignments, shell, damaged files. In every benchmark that Sassy also runs, minidna gives exactly the same hits.
 
-Milliseconds per pattern, one thread, forward strand, all hits (2 cores, Intel Xeon @ 2.10GHz with AVX-512; `python3 tests/bench.py`). minidna is timed from start to exit, the others for the search alone; Edlib only finds the best places, the other two all of them.
+Milliseconds per pattern, one thread, forward strand, all hits (2 cores, Intel Xeon @ 2.80GHz with AVX-512, but without its byte permutations (VBMI); `python3 tests/bench.py`). minidna is timed from start to exit, the others for the search alone; Edlib only finds the best places, the other two all of them.
 
 | Genome | Pattern | minidna, FASTA | packed | index | Edlib | Sassy |
 |---|---|---|---|---|---|---|
-| *E. coli*, 4.9 million letters | 23 letters, 3 errors | 1.4 | 0.73 | 0.43 | 59 | 5.0 |
-| | 100 letters, 4 errors | 0.88 | 0.33 | 0.26 | 32 | 3.5 |
-| | 1000 letters, 40 errors | 2.2 | 1.3 | 1.1 | 50 | 13 |
-| | 200 patterns of 23 letters, 3 errors | 0.13 | 0.11 | 0.15 | | 3.8 |
-| synthetic, 100 million letters | 23 letters, 3 errors | 11 | 4.1 | 2.3 | 919 | 190 |
-| | 100 letters, 4 errors | 7.2 | 1.1 | 0.21 | 897 | 336 |
-| | 1000 letters, 40 errors | 22 | 3.6 | 1.3 | 1148 | 270 |
-| | 200 patterns of 23 letters, 3 errors | 1.9 | 1.3 | 1.3 | | |
+| *E. coli*, 4.9 million letters | 23 letters, 3 errors | 0.89 | 0.48 | 0.37 | 40 | 3.5 |
+| | 100 letters, 4 errors | 0.52 | 0.27 | 0.20 | 37 | 3.9 |
+| | 1000 letters, 40 errors | 1.93 | 1.25 | 1.06 | 54 | 12.3 |
+| | 200 patterns of 23 letters, 3 errors | 0.08 | 0.07 | 0.07 | | 3.5 |
+| synthetic, 100 million letters | 23 letters, 3 errors | 8.1 | 5.0 | 1.24 | 794 | 178 |
+| | 100 letters, 4 errors | 4.6 | 0.98 | 0.21 | 744 | 253 |
+| | 1000 letters, 40 errors | 16.8 | 4.0 | 1.62 | 1166 | 232 |
+| | 200 patterns of 23 letters, 3 errors | 0.80 | 0.73 | 0.60 | | |
 
-The rows without a number of patterns use 10 patterns (4 for 1000 letters), and minidna answers them all in one pass while the others take one after the other. With a single pattern in the packed 100 million letters, minidna needs 13 ms for 23 letters and 7 ms for 100 letters (3.8 and 0.6 ms with the index), Sassy 159 and 212 ms (best of several runs).
+The rows without a number of patterns use 10 patterns (4 for 1000 letters), and minidna answers them all in one pass while the others take one after the other. With a single pattern in the packed 100 million letters, minidna needs 12 ms for 23 letters and 4.3 ms for 100 letters (5.6 and 1.9 ms with the index), Sassy 182 and 243 ms (best of several runs). On processors with only AVX2 the scan takes about 1.5 times as long.
 
-A synthetic genome as large as the human one (3.1 billion letters) works on a computer with 8 GB of memory. Packing it with the index takes 25 seconds and 4 GB of memory; the file has 0.78 GB for the letters and 3.4 GB for the index. Finding 10 patterns of 100 letters with up to 4 errors takes 20 ms once the file is in the system's cache, and 10 patterns of 23 letters with 3 errors 0.9 seconds (1.4 seconds without the index).
+A synthetic genome as large as the human one (3.1 billion letters) works on a computer with 8 GB of memory. Packing it with the index takes 25 seconds and 4 GB of memory; the file has 0.78 GB for the letters and 3.4 GB for the index. Finding 10 patterns of 100 letters with up to 4 errors takes 18 ms once the file is in the system's cache, and 10 patterns of 23 letters with 3 errors 0.5 seconds (1.4 seconds without the index).
 
 ## Quick start
 
@@ -44,7 +44,7 @@ $ ./minidna search -k 3 -p ACGTTGCATTGCAGGATCCATGG genome.mdna
 $ ./minidna shell genome.mdna
 ```
 
-For C programs there is a library: `./build.sh lib` makes `libminidna.a`, and [src/minidna.h](src/minidna.h) describes its few functions.
+For C programs there is a library: `./build.sh lib` makes `libminidna.a`, and [src/minidna.h](src/minidna.h) describes its few functions. It also searches many short texts at once, such as a column of a database: 100,000 texts of 200 letters take about 10 ms.
 
 The columns: pattern, record, start, end, strand, number of errors. Positions count from 0, and the end is not included. `gcc` or `clang` is enough to build it.
 

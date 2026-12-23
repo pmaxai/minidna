@@ -1,8 +1,8 @@
 # Progress
-Updated: 2026-12-23 (run 1)
+Updated: 2026-12-23 (run 2)
 
 ## Session
-Focus: build done, now speed and ideas | since: 2026-12-23
+Focus: speed and ideas | since: 2026-12-23
 Proposals: none waiting
 Last run: finished
 
@@ -16,21 +16,24 @@ Benchmarks: README.md, perf/results.csv.
 None. Pick from "Next".
 
 ## Done (latest 10, newest first)
-- Scan method `bytes` for few patterns; open words in the index.
-- Library `libminidna.a` with `src/minidna.h`; short genomes use `lanes`, too.
-- FASTA with AVX2; index built in two steps; human-sized genome tested.
-- Fuzzer `tools/fuzz.sh`; deep checks: 10 random seeds in both builds, 75,000 fuzz runs in two rounds of 10 minutes, one finding (fixed).
-- Stages 7, 8, 9: alignments, shell, damaged files.
-- Scan method `lanes` for many errors.
-- Stages 5 and 6: seed index, IUPAC letters.
-- Scan method `seeds`; cost model; candidates checked 16 at a time.
-- Stage 4: packed genome in memory for FASTA and `.mdna`; search split into scan (windows) and verify (exact hits).
+- Shell builds an index in memory once that pays off.
+- Seed scan: two bits per word, look-ups fetched ahead, cost model refitted (1000 guides 883 -> 324 ms).
+- `tools/sweep.py`: does `auto` pick the fastest method?
+- Queries longer than 64 letters are checked by a section of 64; index or scan chosen better.
+- Missing positions in a damaged index are noticed.
+- Fuzzer compares answers between instructions and methods.
+- **Bug fixed:** with AVX2 a space (or zero byte) inside a FASTA line was read as A. New: `unittests/test_fasta.c`.
+- Library: `minidna_open_texts` for many short texts; no look at the environment.
+- Scan method `nibbles`, the default for few patterns, from SSSE3 on.
+- Run 1: all stages, library, scan methods `seeds`, `lanes`, `bytes`, index.
 
 ## Next (at most 10)
-- Library: a fast way for many short texts (minidb rows); now 8 µs per text of 200 letters. A fifth of the instructions compare letters, 12% look for environment variables, about 15% manage memory blocks (locks in the block list are no problem: leaving them out changed nothing).
-- `guide-23-k3` with the index on 3.1 billion letters takes 90 ms per pattern: about 1 million places each. Smaller step or compressed positions?
-- `verify.c` with SIMD for searches with very many hits.
-- Test on a processor without AVX-512, and on ARM: never done.
+- `nibbles` against `bytes` on a processor with AVX-512 VBMI: only the cost model decides so far, never compared on one machine. Several rounds with whole bytes may beat both.
+- Single guide with the index: about half of the look-up is first touches of a freshly mapped file (100m letters, both strands: 4.4 ms, the same again in the shell 2.0).
+- `guide-23-k3` with the index on 3.1 billion letters: 44 ms per pattern, limited by 4 KB pages (EXPERIMENTS.md, "Pages limit the index").
+- Library: a prepared pattern for texts that come one at a time (2.4 us each now).
+- `verify.c`: starts of very many hits with SIMD (2 million hits still take 0.5 s).
+- ARM: never tested; `nibbles` could use `vqtbl1q_u8` there.
 
 ## Parked (tried 3 times)
 
@@ -38,10 +41,10 @@ None. Pick from "Next".
 None. `tests/bench.py --human` needs more memory than this machine has (EXPERIMENTS.md, "Goal S6").
 
 ## Reflection (latest only; older ones in docs/history.md)
-2026-12-23, after 22 commits.
-- **Helped most:** splitting the search into windows and exact verification. Every new method only had to be complete, not exact, and `unittests/test_search.c` compares them all on tiny pieces. Then seeds with errors in the parts: that alone reached S1-S4.
-- **Wasted time:** measuring while the fuzzer or tests were running in the background (all numbers doubled); one speed-up written into a commit message without a measured "before" (corrected in EXPERIMENTS.md).
-- **Failures that came back:** none. Edge cases of the cost model (many words, many parts) cost time, never hits.
-- **Design:** fits all stages. The cost constants come from one processor; on others the choice may be a little off.
-- **Would teach most next:** other hardware, and texts with many repeats.
-- **Plan:** (1) short texts in the library, (2) index for large genomes, (3) a slower processor.
+2026-12-23, run 2, after 17 commits.
+- **Helped most:** another processor. Without VBMI single patterns were twice as slow, and the answer (`nibbles`) turned out faster than the VBMI method of run 1. Then measuring many kinds of pattern instead of the four of the benchmark: 100 letters with 10 errors was up to 8 times too slow with an index, unseen until then.
+- **Wasted time:** three ideas against waiting for memory (ring of places, single loads for the table, loading all pages at once) that changed nothing; a small program for each idea first would have told so in minutes. One comparison of a native with a portable build.
+- **Failures that came back:** none, but the space bug lived since the first version: all tests and the fuzzer ran with one kind of instructions and only looked for crashes. Now they compare.
+- **Design:** still fits. Methods and cost model grow; `tools/sweep.py` keeps them honest. Its numbers come from one Xeon again.
+- **Would teach most next:** a VBMI machine, then real genomes with their repeats.
+- **Plan:** (1) `nibbles` and `bytes` side by side, (2) prepared patterns in the library, (3) starts with SIMD, (4) a larger real genome if one ever becomes available.
