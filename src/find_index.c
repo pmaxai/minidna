@@ -53,31 +53,20 @@ static void do_group(void *ctx, int64_t task, int worker) {
     checker_flush(check);
 }
 
-/* The best cut for one query, whatever the word length. */
-static Cut best_cut(const Query *q, int64_t k, const Index *x, int *letters) {
-    Cut best = {0};
-    double least = INFINITY;
-    SeedCosts costs = {PER_WORD, PER_CANDIDATE, (double)x->count};
-    /* Words made only of N are missing in the index. A word of 6 letters has 3
-     * inside its part, so it could stand there only with 3 errors. */
-    for (int n = min64(x->letters, 6); n <= x->letters; n++) {
-        double cost;
-        Cut cut = seeds_cut(q, k, n, x->step, &costs, &cost);
-        if (cut.parts && cost < least) least = cost, best = cut, *letters = n;
-    }
-    return best;
-}
-
 /* Lists the words of a query if looking them up takes less than `limit` ns. */
 static double list_words(const Genome *g, const Query *q, uint32_t number, int64_t k, double limit, Seeds *seeds, bool *damaged) {
-    int letters = 0;
+    const Index *x = &g->index;
     int64_t before = seeds->count, places = 0;
-    Cut cut = best_cut(q, k, &g->index, &letters);
+    /* Open words have at least 4 letters inside their part and at most 2 errors, so
+     * they are never made only of N, which the index leaves out. */
+    Shape shape = {x->letters, x->step, true};
+    double cost;
+    Cut cut = seeds_cut(q, k, shape, &(SeedCosts){PER_WORD, PER_CANDIDATE, (double)x->count}, &cost);
     if (!cut.parts || cut.words * PER_WORD > limit) return INFINITY;
-    seeds_list(seeds, q, number, k, cut, letters, g->index.step);
+    seeds_list(seeds, q, number, k, cut, shape);
     for (int64_t i = before; i < seeds->count; i++) {
         uint32_t a, b;
-        if (!find_word(&g->index, seeds->s[i].word, letters, &a, &b)) *damaged = true;
+        if (!find_word(x, seeds->s[i].word, seeds->s[i].letters, &a, &b)) *damaged = true;
         else places += b - a;
     }
     double time = PER_WORD * (double)(seeds->count - before) + PER_CANDIDATE * (double)places;

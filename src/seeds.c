@@ -26,13 +26,14 @@ static void make_parts(int64_t m, int64_t k, int parts, Part *p) {
 
 static double pow4(int64_t n) { return (double)(1ull << (2 * n)); }
 
-/* About how many words a part gives at one offset: `len` letters are left of it. */
-static double count_words(int letters, int64_t len, int errors) {
-    if (len <= 0) return pow4(letters);
-    double inside = (double)min64(letters, len), free_tail = pow4(letters - min64(letters, len));
-    if (errors == 0) return free_tail;
-    double one = 1 + (len == letters ? 8.2 : 6) * inside;
-    return errors == 1 ? one * free_tail : (.36 * one * one + one) * free_tail;
+/* About how many words a part gives at one offset, where `len` letters are
+ * left of it. Behind the part any letters may follow: *tail gets their number of choices. */
+static double count_words(int letters, int64_t len, int errors, double *tail) {
+    int64_t inside = max64(min64(letters, len), 0);
+    *tail = pow4(letters - inside);
+    if (!errors) return 1;
+    double one = 1 + (len == letters ? 8.2 : 6) * (double)inside;
+    return errors == 1 ? one : .36 * one * one + one;
 }
 
 /* Letters like N in the query multiply the words. */
@@ -43,32 +44,42 @@ static double count_choices(const Query *q, const Part *p, int offset, int lette
     return n;
 }
 
-Cut seeds_cut(const Query *q, int64_t k, int letters, int step, const SeedCosts *c, double *cost) {
+Cut seeds_cut(const Query *q, int64_t k, Shape s, const SeedCosts *c, double *cost) {
+    int letters = s.letters, step = s.step;
     Cut best = {0};
     *cost = INFINITY;
     /* a query longer than 64 letters is checked by verify.c */
     double check = c->per_candidate * (q->words == 1 ? 1 : 1 + .03 * (double)((q->m + 2 * k) * q->words));
     double found = c->positions / pow4(letters); /* of one word, by chance */
-    int least = (letters > 4 ? letters - 4 : 0) + step; /* a shorter part would give too many words */
+    /* a shorter part would give too many words, or too many places for them */
+    int least = s.open ? (letters < 6 ? letters : 6) + step - 1 : (letters > 4 ? letters - 4 : 0) + step;
     int64_t most = min64(min64(k + 1, SEED_MAX_PARTS), q->m / least);
-    for (int64_t parts = (k + 1 + SEED_MAX_ERRORS) / (SEED_MAX_ERRORS + 1); parts <= most; parts++) {
+    int64_t fewest = (k + 1 + SEED_MAX_ERRORS) / (SEED_MAX_ERRORS + 1), half = (k + 2) / 2;
+    for (int64_t parts = most; parts >= fewest; parts--) {
+        /* the best are as many as possible, or those that all have 1 or all have 2 errors */
+        if (parts < most - 3 && parts > fewest + 1 && (parts < half - 1 || parts > half + 1)) continue;
         Part p[SEED_MAX_PARTS];
         make_parts(q->m, k, (int)parts, p);
-        double words = 0, sure = 0, mine = 0;
-        for (int i = 0; i < parts && words * c->per_word < *cost; i++) {
+        double listed = 0, words = 0, sure = 0, mine = 0, mine_listed = 0; /* words: as if all had full length */
+        for (int i = 0; i < parts && listed * c->per_word < *cost; i++) {
             bool again = i && q->plain && min64(p[i].len, 96) == min64(p[i - 1].len, 96) && p[i].errors == p[i - 1].errors;
-            if (!again) mine = 0; /* else the same number as before */
+            if (!again) mine = mine_listed = 0; /* else the same number as before */
             if (p[i].len < least) words = INFINITY;
             if (p[i].errors && step + letters + p[i].errors > 60) words = INFINITY;
-            for (int o = 0; o < step && !again && words < 1e6; o++)
-                mine += count_words(letters, p[i].len - o, p[i].errors) * (q->plain ? 1 : count_choices(q, &p[i], o, letters));
+            for (int o = 0; o < step && !again && listed + mine_listed < 1e6; o++) {
+                double tail, n = count_words(letters, p[i].len - o, p[i].errors, &tail);
+                if (!q->plain) n *= count_choices(q, &p[i], o, letters);
+                mine += n * tail;
+                mine_listed += s.open ? n : n * tail;
+            }
             words += mine;
+            listed += mine_listed;
             /* further letters of an exact part are compared before the real check */
             if (!p[i].errors && q->plain) sure += mine * (1 - 1 / pow4(max64(0, min64(p[i].len, 30) - letters)));
         }
-        if (!(words < 1e6 && words * c->per_word < *cost)) continue;
-        double time = words * c->per_word + found * ((words - sure) * check + sure * 8);
-        if (time < *cost) *cost = time, best = (Cut){(int)parts, words};
+        if (!(listed < 1e6 && words < INFINITY && listed * c->per_word < *cost)) continue;
+        double time = listed * c->per_word + found * ((words - sure) * check + sure * 8);
+        if (time < *cost) *cost = time, best = (Cut){(int)parts, listed};
     }
     return best;
 }
@@ -82,24 +93,26 @@ typedef struct {
     uint64_t end;       /* the bit behind the last letter: everything goes from there on */
     int len;            /* letters of the part, at most 62 */
     int errors, letters;
+    bool open; /* see Shape */
 } Lister;
 
-static void add_seed(Lister *l, uint32_t word) {
+static void add_seed(Lister *l, uint32_t word, int letters) {
     l->out->s = grow(l->out->s, &l->out->cap, l->out->count + 1, sizeof(Seed));
     Seed *s = &l->out->s[l->out->count++];
     *s = l->seed;
     s->word = word;
+    s->letters = (uint8_t)letters;
 }
 
 /* All errors are used up and the word stands right before letter i of the
  * part: only the exact letters can follow, and anything behind the part. */
 static void follow(Lister *l, int i, int depth, uint32_t word) {
-    for (; depth < l->letters; depth++, i++) {
+    for (; depth < l->letters && !(l->open && i >= l->len); depth++, i++) {
         uint32_t set = i >= l->len ? 15 : l->set[i];
         for (; set & (set - 1); set &= set - 1) follow(l, i + 1, depth + 1, word | (uint32_t)__builtin_ctz(set) << (2 * depth));
         word |= (uint32_t)__builtin_ctz(set) << (2 * depth);
     }
-    add_seed(l, word);
+    add_seed(l, word, depth);
 }
 
 /* state[d]: bit i is set when the first i letters of the part can stand before
@@ -107,11 +120,15 @@ static void follow(Lister *l, int i, int depth, uint32_t word) {
  * through for every word that keeps it alive. */
 static void extend(Lister *l, const uint64_t *state, int depth, uint32_t word) {
     if (depth == l->letters) {
-        add_seed(l, word);
+        add_seed(l, word, depth);
         return;
     }
     uint64_t last = state[l->errors], others = last & (last - 1);
     for (int d = 0; d < l->errors; d++) others |= state[d];
+    if (l->open && ((last | others) & l->end)) { /* through the part: every letter fits from here on */
+        add_seed(l, word, depth);
+        return;
+    }
     if (!others) {
         follow(l, __builtin_ctzll(last), depth, word);
         return;
@@ -130,9 +147,10 @@ static void extend(Lister *l, const uint64_t *state, int depth, uint32_t word) {
     }
 }
 
-static void list_part(Seeds *out, const Query *q, uint32_t index, const Part *p, int64_t k, int letters, int step) {
-    for (int o = 0; o < step; o++) {
-        Lister l = {.out = out, .errors = p->errors, .letters = letters, .seed = {.query = index, .at = p->start + o, .letters = (uint8_t)letters}};
+static void list_part(Seeds *out, const Query *q, uint32_t index, const Part *p, int64_t k, Shape s) {
+    int letters = s.letters;
+    for (int o = 0; o < s.step; o++) {
+        Lister l = {.out = out, .errors = p->errors, .letters = letters, .seed = {.query = index, .at = p->start + o}, .open = s.open};
         /* no letters before the first part, so no errors there either; the same behind the last one */
         l.seed.before = p->start ? (int32_t)k : p->errors;
         l.seed.after = p->start + p->len < q->m ? (int32_t)k : p->errors;
@@ -159,8 +177,8 @@ static void list_part(Seeds *out, const Query *q, uint32_t index, const Part *p,
     }
 }
 
-void seeds_list(Seeds *out, const Query *q, uint32_t index, int64_t k, Cut cut, int letters, int step) {
+void seeds_list(Seeds *out, const Query *q, uint32_t index, int64_t k, Cut cut, Shape s) {
     Part p[SEED_MAX_PARTS];
     make_parts(q->m, k, cut.parts, p);
-    for (int i = 0; i < cut.parts; i++) list_part(out, q, index, &p[i], k, letters, step);
+    for (int i = 0; i < cut.parts; i++) list_part(out, q, index, &p[i], k, s);
 }

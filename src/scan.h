@@ -11,6 +11,10 @@ double scan_lanes_time(const Genome *g, const Query *q, int64_t k);
 /* About how long scan_seeds will take, in nanoseconds on one thread. */
 double scan_seeds_time(const Genome *g, const Query *q, int64_t n, int64_t k);
 
+/* For few queries, on processors with AVX-512 VBMI (else its time is infinite). */
+void scan_bytes(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows);
+double scan_bytes_time(const Genome *g, const Query *q, int64_t n, int64_t k);
+
 /* find_index.c: finds the windows of the queries for which the index is faster than a scan
  * of scan_time ns for all; found[i] says for which. False if the index is
  * damaged: then nothing is found. */

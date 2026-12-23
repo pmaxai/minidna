@@ -30,10 +30,6 @@ static double per_position(int step, double words, int cpu) {
     return base[cpu] + fresh + size + .03 * step;
 }
 
-typedef struct {
-    int letters, step;
-} Shape;
-
 /* The seeds sorted by hash. */
 typedef struct {
     Seed *seed;
@@ -59,7 +55,7 @@ static int most_letters(int step) { return step == 1 ? 13 : step == 2 ? 14 : 16;
 /* For tests and measurements: MINIDNA_WORDS=LETTERS,STEP */
 static bool shape_given(Shape *shape) {
     const char *given = getenv("MINIDNA_WORDS");
-    Shape s;
+    Shape s = {0};
     if (!given || sscanf(given, "%d,%d", &s.letters, &s.step) != 2) return false;
     if (s.letters < 1 || (s.step != 1 && s.step != 2 && (s.step < 4 || s.step > 64 || s.step % 4)) || s.letters > most_letters(s.step))
         return false;
@@ -87,14 +83,14 @@ static Shape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k,
                 const Query *now = &q[i * n / sample];
                 double other = scan_lanes_time(g, now, k);
                 if (!before || before->m != now->m || !before->plain || !now->plain)
-                    cut = seeds_cut(now, k, letters, steps[s], &c, &cost);
+                    cut = seeds_cut(now, k, (Shape){letters, steps[s], false}, &c, &cost);
                 before = now;
                 if (cost < other) time += cost, words += cut.words;
                 else time += other;
             }
             double share = (double)sample / (double)n; /* one pass serves all queries */
             time += positions * per_position(steps[s], words / share, cpu) * share;
-            if (time < best_time) best_time = time, best = (Shape){letters, steps[s]};
+            if (time < best_time) best_time = time, best = (Shape){letters, steps[s], false};
         }
     }
     if (best.step) *expected = best_time * (double)n / (double)sample + FIXED;
@@ -193,9 +189,9 @@ void scan_seeds(const Genome *g, const Query *q, int64_t n, const SearchOptions 
     for (int64_t i = 0; i < n; i++) {
         double cost = INFINITY;
         Cut cut = {0};
-        if (shape.step) cut = seeds_cut(&q[i], o->k, shape.letters, shape.step, &costs, &cost);
+        if (shape.step) cut = seeds_cut(&q[i], o->k, shape, &costs, &cost);
         if (cut.parts && (given || cost < scan_lanes_time(g, &q[i], o->k))) {
-            seeds_list(&seeds, &q[i], (uint32_t)i, o->k, cut, shape.letters, shape.step);
+            seeds_list(&seeds, &q[i], (uint32_t)i, o->k, cut, shape);
         } else {
             scan_lanes(g, &q[i], 1, o, &windows[i]);
             rest++;

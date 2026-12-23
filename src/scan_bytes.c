@@ -1,0 +1,141 @@
+/* The scan method "bytes": seeds like in scan_seeds.c, but found with a filter
+ * for whole bytes (byte_filter.h). It is several times faster per query, and
+ * takes one pass per query; so it is for few queries. */
+#include "byte_filter.h"
+#include "check.h"
+#include "scan.h"
+#include "util.h"
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum {
+    CHUNK = 1 << 19, /* bytes per task */
+    BLOCK = 1 << 13, /* bytes looked at for one query after the other, so that they stay in the first cache */
+    BUCKET_BITS = 10,
+    MOST_WORDS = 2200, /* more fill the 8 groups of the filter so that it lets nearly everything pass */
+};
+static const Shape shape = {12, 4, true};
+
+/* Nanoseconds, like in scan_seeds.c. A candidate comes with about 8 places
+ * where the filter was wrong. READING is for the first query only. */
+static const double PER_WORD = 100, PER_CANDIDATE = 120, PER_POSITION = .1, READING = .18, FIXED = 40000;
+
+/* One query: its filter, and its seeds sorted by the hash of their first letters. */
+typedef struct {
+    ByteFilter filter;
+    Seed *seed;
+    uint32_t *first;
+    uint32_t mask; /* the letters that all seeds have */
+    uint8_t begin[1 << 13]; /* a bit for the first 8 letters of every seed */
+} Pass;
+
+typedef struct {
+    const Genome *g;
+    Pass *pass;
+    int64_t passes, chunk;
+    ByteFilterFn filter;
+    Checker *check; /* one per thread */
+} Scan;
+
+static uint32_t bucket(const Pass *p, uint32_t word) { return (word & p->mask) * 0x9e3779b1u >> (32 - BUCKET_BITS); }
+
+static double make_pass(Pass *p, const Seed *s, int64_t n, const Query *q) {
+    int least = SEED_MAX_LETTERS;
+    for (int64_t i = 0; i < n; i++) least = s[i].letters < least ? s[i].letters : least;
+    p->mask = (1u << 2 * least) - 1;
+    p->first = xcalloc((1 << BUCKET_BITS) + 2, sizeof *p->first);
+    p->seed = xmalloc((size_t)n * sizeof *p->seed);
+    uint32_t *next = p->first + 2; /* counting sort, as in scan_seeds.c */
+    for (int64_t i = 0; i < n; i++) next[bucket(p, s[i].word)]++;
+    for (int b = 1; b < 1 << BUCKET_BITS; b++) next[b] += next[b - 1];
+    next = p->first + 1;
+    for (int64_t i = 0; i < n; i++) p->seed[next[bucket(p, s[i].word)]++] = s[i];
+    memset(p->begin, 0, sizeof p->begin);
+    for (int64_t i = 0; i < n; i++) {
+        uint32_t known = s[i].letters < 8 ? 1u << 2 * s[i].letters : 1u << 16;
+        for (uint32_t w = s[i].word & (known - 1); w < 1u << 16; w += known) p->begin[w / 8] |= (uint8_t)(1u << w % 8);
+    }
+    return byte_filter_make(&p->filter, s, n, q);
+}
+
+static void look_up(const Pass *p, Checker *check, uint32_t text, int64_t pos) {
+    uint32_t b = bucket(p, text);
+    for (uint32_t i = p->first[b]; i < p->first[b + 1]; i++)
+        if (!((p->seed[i].word ^ text) << (32 - 2 * p->seed[i].letters))) checker_add(check, &p->seed[i], pos);
+}
+
+static void do_chunk(void *ctx, int64_t task, int worker) {
+    const Scan *c = ctx;
+    Checker *check = &c->check[worker];
+    const uint8_t *packed = c->g->packed;
+    int64_t bytes = c->g->letters / 4 + 1, from = task * c->chunk, end = min64(from + c->chunk, bytes);
+    uint16_t found[BLOCK + 64];
+    checker_begin(check, from * 4, min64(end * 4, c->g->letters));
+    for (; from < end; from += BLOCK) {
+        /* up to 63 bytes too many: there are PACKED_PAD of them */
+        int64_t count = (min64(end - from, BLOCK) + 63) / 64 * 64;
+        for (int64_t p = 0; p < c->passes; p++) {
+            int64_t n = c->filter(&c->pass[p].filter, packed + from, count, found);
+            /* a second look, at 8 letters together; without a branch, because it often says no */
+            int64_t kept = 0;
+            for (int64_t i = 0; i < n; i++) {
+                uint16_t at = found[i], w;
+                memcpy(&w, packed + from + at, 2);
+                found[kept] = at;
+                kept += c->pass[p].begin[w / 8] >> w % 8 & 1;
+            }
+            for (int64_t i = 0; i < kept; i++) {
+                int64_t pos = (from + found[i]) * 4;
+                if (pos < c->g->letters) look_up(&c->pass[p], check, (uint32_t)genome_letters32(packed, pos), pos);
+            }
+        }
+    }
+    checker_flush(check);
+}
+
+double scan_bytes_time(const Genome *g, const Query *q, int64_t n, int64_t k) {
+    if (!byte_filter_fast()) return INFINITY;
+    double positions = (double)g->letters / 4, time = FIXED + positions * READING;
+    SeedCosts costs = {PER_WORD, PER_CANDIDATE, positions};
+    for (int64_t i = 0; i < n; i++) {
+        double cost;
+        Cut cut = seeds_cut(&q[i], k, shape, &costs, &cost);
+        if (!cut.parts || cut.words > MOST_WORDS) return INFINITY;
+        time += cost + positions * PER_POSITION;
+    }
+    return time;
+}
+
+void scan_bytes(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows) {
+    Scan c = {.g = g, .filter = byte_filter()};
+    Seeds seeds = {0};
+    SeedCosts costs = {PER_WORD, PER_CANDIDATE, (double)g->letters / 4};
+    char *memory = xmalloc((size_t)n * sizeof(Pass) + 64);
+    c.pass = (Pass *)(void *)(memory + (64 - (uintptr_t)memory % 64));
+    double chance = 0;
+    for (int64_t i = 0; i < n; i++) {
+        double cost;
+        Cut cut = seeds_cut(&q[i], o->k, shape, &costs, &cost);
+        if (!cut.parts || cost > scan_lanes_time(g, &q[i], o->k)) {
+            scan_lanes(g, &q[i], 1, o, &windows[i]);
+            continue;
+        }
+        seeds.count = 0;
+        seeds_list(&seeds, &q[i], (uint32_t)i, o->k, cut, shape);
+        chance += make_pass(&c.pass[c.passes++], seeds.s, seeds.count, &q[i]);
+    }
+    trace("bytes: %lld queries, %.4f %% of the positions pass by chance", (long long)c.passes, chance * 100);
+    if (c.passes) {
+        c.chunk = o->piece ? o->piece * 64 : CHUNK;
+        c.check = xmalloc((size_t)o->threads * sizeof *c.check);
+        for (int i = 0; i < o->threads; i++) checker_init(&c.check[i], g, q, n, o->k);
+        run_tasks(o->threads, (g->letters / 4 + c.chunk) / c.chunk, do_chunk, &c);
+        trace("scanned");
+        checkers_finish(c.check, o->threads, windows);
+        xfree(c.check);
+    }
+    for (int64_t i = 0; i < c.passes; i++) xfree(c.pass[i].seed), xfree(c.pass[i].first);
+    xfree(memory);
+    xfree(seeds.s);
+}

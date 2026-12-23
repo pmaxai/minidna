@@ -23,7 +23,7 @@ typedef struct {
     int32_t at;     /* the word's place in the query, if there are no errors before it */
     int32_t before, after; /* so a hit starts at most `before` letters before position - at,
                               and ends at most `after` letters behind position - at + m */
-    uint8_t letters;   /* in the word */
+    uint8_t letters;   /* in the word, 1 to 16 */
     uint8_t left, len; /* len > 0: the letters [at - left, at - left + len) of the query must stand there exactly */
 } Seed;
 
@@ -49,10 +49,18 @@ typedef struct {
     double positions;     /* how many positions are looked at */
 } SeedCosts;
 
-/* The best cut for words of q letters at every step-th position. *cost gets the expected
- * time for this query, without looking at the positions. */
-Cut seeds_cut(const Query *q, int64_t k, int letters, int step, const SeedCosts *c, double *cost);
+/* What words are wanted. `open`: words end where their part ends, so there
+ * are shorter ones among them; else they are filled up with all possible
+ * letters behind the part. */
+typedef struct {
+    int letters, step;
+    bool open;
+} Shape;
+
+/* The best cut for words of this shape. *cost gets the expected time for this
+ * query, without looking at the positions. */
+Cut seeds_cut(const Query *q, int64_t k, Shape s, const SeedCosts *c, double *cost);
 
 /* Appends the words of a query. */
-void seeds_list(Seeds *out, const Query *q, uint32_t index, int64_t k, Cut cut, int letters, int step);
+void seeds_list(Seeds *out, const Query *q, uint32_t index, int64_t k, Cut cut, Shape s);
 #endif

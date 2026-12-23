@@ -3,12 +3,14 @@
 | Area | Method | Status | Key numbers | Branch or commit |
 |---|---|---|---|---|
 | scan | myers64 (one letter at a time, any length) | kept | 100m letters: about 5 ns per letter for up to 64 letters | first commit |
-| scan | seeds (words within 0-2 errors of a part, one pass for all patterns) | default | ecoli/guide-23-k3 26 -> 0.41 ms, synth100m/read-100-k4 960 -> 1.2 ms | fade534 |
+| scan | seeds (words within 0-2 errors of a part, one pass for all patterns) | default for several patterns | ecoli/guide-23-k3 26 -> 0.41 ms, synth100m/read-100-k4 960 -> 1.2 ms | fade534 |
 | scan | lanes (Myers on 8 or 16 parts of the text) | kept; `seeds` uses it for many errors | 100m letters, 20 letters 5 errors: 520 -> 60 ms; 1000 letters 200 errors: 4400 -> 670 ms (the message of 0a8c89e says 220 -> 47 ms; the 220 was never measured) | 0a8c89e |
+| scan | bytes (three table lookups for whole bytes, 64 at a time, AVX-512 VBMI) | default for few patterns | 100m letters, one pattern: 23 letters 3 errors 19 -> 12 ms, 100 letters 10 errors 22 -> 12 ms; ten patterns: 34 -> 104 ms | see git log |
 | index | words (sorted positions of every 4th word, table of the first 4-14 letters) | default | synth100m/read-100-k4 0.25 ms, guide-23-k3 1.9 ms; 1.2 bytes per letter | see git log |
 | index | building: one counting sort -> two steps with 1024 buckets | default | 100m letters 1.3 -> 0.26 s, 3100m letters 94 -> 21 s | see git log |
 | packing | 2 bits per letter, list of runs for other letters | default (the only one) | 0.25 bytes per letter | stage 4 |
 | check | candidates one by one -> 16 or 8 at once with SIMD | default | ecoli/batch-23-k3 scan 21 -> 14 ms (single runs, noisy) | see git log |
+| index | open words: a word ends where its part ends, instead of all 4^n ways to go on | default | synth100m/guide-23-k3 56,154 -> 4,605 words for the same places; time within the noise | see git log |
 | check | separate loop when all 16 candidates are of one query | kept | within the noise (index 0.87 -> 0.80 ms on ecoli/guide) | see git log |
 
 Status is one of: default, kept, dropped, returned, in progress.
@@ -33,6 +35,8 @@ Starting points, not a plan.
 - **Goal S5 on *E. coli*.** `guide-23-k3` 20 times faster than Sassy would be about 0.18-0.21 ms per pattern, 1.8-2.1 ms for the whole run. An empty static program, started by `tests/bench.py` in the same way, already takes 1.8-2.0 ms (`--bin` with a program that only returns). So this is impossible for a new process per run on this machine. The search itself takes 0.13 ms per pattern (`MINIDNA_TRACE=1`). On 100 million letters the goal is reached (100 times faster).
 - **Why seeds win.** A guide with 3 errors has about 150 words of 11 letters (both halves with at most one error), of 4 million possible ones. So the scan is one table lookup per 1, 2 or 4 letters, and by chance only 1 of 27,000 places has to be compared. With longer parts only every 8th to 64th letter is read. Wu & Manber 1992, Navarro & Raffinot 2002 (pigeonhole with errors in the parts).
 - **Leading extra letters** of a part are never listed: they can be counted as belonging to the part before. That saves only 4% of the words (1583 -> 1523 for 10 guides, 11 letters, step 1).
+- **Limits of `bytes`.** 8 groups of words are few: 10 guides in one pass would let nearly everything pass, so each pattern gets its own pass over 8 KB blocks, which costs 2.5 ms per 100 million letters. With many words (60 letters, 10 errors) 93% of the positions pass, so it is only used up to 2200 words. Reading 25 MB from a mapped file costs about 5 of the 12 ms. Processors without VBMI have no fast table with 256 entries; a version with half bytes was not tried because one error changes most values of a half byte.
+- **Number of parts.** Trying all (up to 101) took 5 ms for 1000 letters; trying only the last few made 100 errors much worse (21,144 -> 388,657 words). Now: the last 4, and those where all parts have 1 or 2 errors.
 - **Reading ahead.** For few places in a mapped file `MADV_RANDOM` helps (3100m/read-100-k4: 20 -> 10 ms warm); for a million places it makes the first run 7 times slower (4 -> 30 s). So it depends on the number of places.
 - **MADV_HUGEPAGE** for the index arrays while building was measured only together with the two-step sort.
 

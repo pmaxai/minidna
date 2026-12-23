@@ -11,9 +11,10 @@ stage1 155/155 | stage2 123/123 | stage3 105/105 | stage4 104/104 | stage5 104/1
 Goals: S1, S2, S3, S4, S6 reached. S5 reached on synth100m; impossible on ecoli (starting a process takes as long, see EXPERIMENTS.md).
 
 ## Current task
-Speed step on the check of candidates.
+Reflection after the first 20 commits, then a fast library call for short texts.
 
 ## Done (latest 10, newest first)
+- Scan method `bytes` for few patterns; open words in the index.
 - Library `libminidna.a` with `src/minidna.h`; short genomes use `lanes`, too.
 - FASTA with AVX2; index built in two steps; human-sized genome tested (search 1 ms per read, pack 31 s, 4 GB).
 - Fuzzer `tools/fuzz.sh`, 45,000 runs without a finding after one fix.
@@ -22,7 +23,6 @@ Speed step on the check of candidates.
 - Stages 5 and 6: seed index, IUPAC letters.
 - Scan method `seeds`; cost model; candidates checked 16 at a time.
 - Stage 4: packed genome in memory for FASTA and `.mdna`; search split into scan (windows) and verify (exact hits).
-- Setup: specification, tests with oracle, benchmark, first scan (Myers, one letter at a time).
 
 ## Next (at most 10)
 - Library: a fast way for many short texts (minidb rows).

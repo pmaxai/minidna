@@ -15,6 +15,7 @@ A search has two steps:
 | `search.c` | picks the methods, runs both steps for batches of 1024 patterns |
 | `seeds.c` | cuts patterns into parts and lists the words that must stand near a hit |
 | `scan_seeds.c`, `word_filter.c` | scan method `seeds`: looks up all words of all patterns in one pass |
+| `scan_bytes.c`, `byte_filter.c` | scan method `bytes`: seeds of few patterns, found 64 bytes at a time |
 | `scan_myers.c`, `lanes_template.h` | scan method `lanes`: Myers' algorithm on 8 or 16 parts of the genome at once |
 | `index.c`, `find_index.c` | building the index; finding windows with it |
 | `check.c` | compares places where a word was found, 8 or 16 at a time |
@@ -29,7 +30,7 @@ A search has two steps:
 
 | Area | Methods |
 |---|---|
-| `SCAN` | `seeds` (uses `lanes` for patterns that seeds don't help), `lanes`, `myers64` (everything is a window) |
+| `SCAN` | `auto` (`bytes` or `seeds`, whichever should be faster), `seeds`, `bytes` (both use `lanes` for patterns that seeds don't help), `lanes`, `myers64` (everything is a window) |
 | `INDEX` | `words`, `none` (always scan) |
 
 For tests and measurements: `MINIDNA_CPU=plain` or `avx2` limits the instructions used, `MINIDNA_WORDS=LETTERS,STEP` fixes the words of the seed scan, `MINIDNA_TRACE=1` prints the time of every step to stderr.

@@ -20,12 +20,22 @@ static void find_all(const Genome *g, const Query *q, int64_t n, const SearchOpt
     for (int64_t i = 0; i < n; i++) windows_add(&windows[i], 0, g->letters);
 }
 
+static void find_fastest(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows) {
+    FindFn find = scan_bytes_time(g, q, n, o->k) < scan_seeds_time(g, q, n, o->k) ? scan_bytes : scan_seeds;
+    find(g, q, n, o, windows);
+}
+
+static double fastest_time(const Genome *g, const Query *q, int64_t n, int64_t k) {
+    double a = scan_seeds_time(g, q, n, k), b = scan_bytes_time(g, q, n, k);
+    return a < b ? a : b;
+}
+
 typedef struct {
     const char *name;
     FindFn find;
 } Method;
 /* The first one is the default. */
-static const Method scans[] = {{"seeds", scan_seeds}, {"lanes", scan_lanes}, {"myers64", find_all}, {NULL, NULL}};
+static const Method scans[] = {{"auto", find_fastest}, {"seeds", scan_seeds}, {"bytes", scan_bytes}, {"lanes", scan_lanes}, {"myers64", find_all}, {NULL, NULL}};
 static const Method indexes[] = {{"words", NULL}, {"none", NULL}, {NULL, NULL}};
 
 /* The method that the environment variable names, else the first one. */
@@ -49,7 +59,7 @@ static void find_windows(const Genome *g, const Query *q, int64_t n, const Searc
         return;
     }
     bool *found = xcalloc((size_t)n, sizeof *found);
-    find_with_index(g, q, n, o, scan_seeds_time(g, q, n, o->k), windows, found);
+    find_with_index(g, q, n, o, fastest_time(g, q, n, o->k), windows, found);
     Query *rest = xmalloc((size_t)n * sizeof *rest);
     Windows *more = xcalloc((size_t)n, sizeof *more);
     int64_t left = 0;

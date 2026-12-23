@@ -3,7 +3,7 @@ so that the damage reaches the code behind them. An answer from such a file may
 be anything; it only must not crash."""
 import os, random, shutil, struct, subprocess, sys, tempfile, time
 
-BIN, M = os.path.abspath("minidna-check"), (1 << 64) - 1
+BIN, M = os.path.abspath(os.environ.get("BIN", "minidna-check")), (1 << 64) - 1
 HEAD_FIELDS = 17  # 8-byte fields before head_sum in FileHeader (src/mdna.c)
 
 
