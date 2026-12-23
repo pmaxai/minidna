@@ -1,7 +1,7 @@
 /* The scan methods "bytes" and "nibbles": seeds like in scan_seeds.c, but found
  * with a filter for whole bytes (byte_filter.h) or half ones
- * (nibble_filter.h). They are several times faster per query, and take one
- * pass per query; so they are for few queries. */
+ * (nibble_filter.h). They are several times faster per pass, but need one for
+ * each query or for a few queries with few words; so they are for few queries. */
 #include "byte_filter.h"
 #include "check.h"
 #include "nibble_filter.h"
@@ -26,7 +26,7 @@ static const Shape shape = {12, 4, true};
 static const double PER_WORD = 100, PER_CANDIDATE = 120, PER_POSITION = .1, READING = .18, FIXED = 40000;
 static const double PER_CANDIDATE_NIBBLES[4] = {100, 100, 70, 55}, READING_NIBBLES = .1;
 
-/* One query: its filter, and its seeds sorted by the hash of their first letters. */
+/* One query, or a few: the filter, and the seeds sorted by the hash of their first letters. */
 typedef struct {
     union {
         ByteFilter bytes;
@@ -122,19 +122,43 @@ double scan_bytes_time(const Genome *g, const Query *q, int64_t n, int64_t k) {
     return time;
 }
 
+/* Several queries whose parts are all exact share a pass of the nibble filter
+ * as long as they have few words together: those say more than words with errors. */
+typedef struct {
+    double words; /* in the pass so far */
+    bool exact;
+} Share;
+enum { MOST_SHARED = 256 };
+
+/* Whether the next query joins the pass; else a new one begins with it. */
+static bool joins(Share *s, Cut cut, int64_t k) {
+    bool exact = cut.parts == k + 1, yes = exact && s->exact && s->words + cut.words <= MOST_SHARED;
+    *s = (Share){yes ? s->words + cut.words : cut.words, exact};
+    return yes;
+}
+
+/* Nanoseconds per position for looking at a pass. */
+static double look_time(Share s) {
+    NibbleCosts c = nibble_filter_costs(cpu_level());
+    double best = INFINITY;
+    for (int rounds = 1; rounds <= NIBBLE_MOST_ROUNDS; rounds *= 2)
+        best = fmin(best, c.fixed + rounds * c.round + nibble_filter_guess(s.words, s.exact, rounds) * c.passed);
+    return best;
+}
+
 double scan_nibbles_time(const Genome *g, const Query *q, int64_t n, int64_t k) {
     SeedCosts costs = costs_of(g, true);
-    NibbleCosts filter = nibble_filter_costs(cpu_level());
-    double time = FIXED + costs.positions * READING_NIBBLES;
+    double time = FIXED + costs.positions * READING_NIBBLES, last = 0; /* last: for the pass so far */
+    Share share = {0};
     for (int64_t i = 0; i < n; i++) {
-        double cost, look = INFINITY;
+        double cost;
         Cut cut = seeds_cut(&q[i], k, shape, &costs, &cost);
         if (!cut.parts || cut.words > MOST_WORDS_NIBBLES) return INFINITY;
-        for (int rounds = 1; rounds <= NIBBLE_MOST_ROUNDS; rounds *= 2)
-            look = fmin(look, rounds * filter.round + nibble_filter_guess(cut.words, rounds) * filter.passed);
-        time += cost + costs.positions * (look + filter.fixed);
+        if (!joins(&share, cut, k)) time += last;
+        last = costs.positions * look_time(share);
+        time += cost;
     }
-    return time;
+    return time + last;
 }
 
 static void scan(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows, bool nibbles) {
@@ -144,6 +168,8 @@ static void scan(const Genome *g, const Query *q, int64_t n, const SearchOptions
     char *memory = xmalloc((size_t)n * sizeof(Pass) + 64);
     c.pass = (Pass *)(void *)(memory + (64 - (uintptr_t)memory % 64));
     double chance = 0;
+    Share share = {0};
+    int64_t before = 0; /* the query that the waiting seeds belong to, or the last of several */
     for (int64_t i = 0; i < n; i++) {
         double cost;
         Cut cut = seeds_cut(&q[i], o->k, shape, &costs, &cost);
@@ -151,11 +177,15 @@ static void scan(const Genome *g, const Query *q, int64_t n, const SearchOptions
             scan_lanes(g, &q[i], 1, o, &windows[i]);
             continue;
         }
-        seeds.count = 0;
+        if (!(joins(&share, cut, o->k) && nibbles) && seeds.count) {
+            chance += make_pass(&c.pass[c.passes++], seeds.s, seeds.count, &q[before], nibbles);
+            seeds.count = 0;
+        }
         seeds_list(&seeds, &q[i], (uint32_t)i, o->k, cut, shape);
-        chance += make_pass(&c.pass[c.passes++], seeds.s, seeds.count, &q[i], nibbles);
+        before = i;
     }
-    trace("%s: %lld queries, %.4f %% of the positions pass by chance", nibbles ? "nibbles" : "bytes", (long long)c.passes, chance * 100);
+    if (seeds.count) chance += make_pass(&c.pass[c.passes++], seeds.s, seeds.count, &q[before], nibbles);
+    trace("%s: %lld passes, %.4f %% of the positions pass by chance", nibbles ? "nibbles" : "bytes", (long long)c.passes, chance * 100);
     if (c.passes) {
         c.chunk = o->piece ? o->piece * 64 : CHUNK;
         c.check = xmalloc((size_t)o->threads * sizeof *c.check);
