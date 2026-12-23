@@ -13,10 +13,7 @@
 /* Nanoseconds, see scan_seeds.c. A place found with the index is usually not
  * in the cache, which the scan has already paid for. */
 static const double PER_WORD = 80;
-static double per_candidate(void) {
-    static const double each[CPU_LEVELS] = {50, 50, 35, 29, 24};
-    return each[cpu_level()];
-}
+static const double PER_PLACE[CPU_LEVELS] = {30, 30, 21, 17, 14}, PER_COMPARE[CPU_LEVELS] = {50, 50, 34, 25, 22};
 enum { GROUP = 64 }; /* words per task */
 
 typedef struct {
@@ -108,15 +105,16 @@ static double list_words(const Genome *g, const Query *q, uint32_t number, int64
     /* Open words have at least 4 letters inside their part and at most 2 errors, so
      * they are never made only of N, which the index leaves out. */
     Shape shape = {x->letters, x->step, true};
-    Cut cut = seeds_cut(q, k, shape, &(SeedCosts){PER_WORD, per_candidate(), (double)x->count}, INFINITY, estimate);
+    const SeedCosts costs = {PER_WORD, PER_PLACE[cpu_level()], PER_COMPARE[cpu_level()], (double)x->count};
+    Cut cut = seeds_cut(q, k, shape, &costs, INFINITY, estimate);
     if (!cut.parts || cut.words * PER_WORD > limit || *estimate > share * SURELY) return INFINITY;
     seeds_list(seeds, q, number, k, cut, shape);
     /* where an exact part has further letters, hardly any place needs the real check */
-    double time = 0, check = per_candidate() * cut.check, exact = per_candidate() * .5;
+    double time = 0, exact = costs.per_place * .8;
     for (int64_t i = before; i < seeds->count; i++) {
         uint32_t a, b;
         if (!find_word(x, seeds->s[i].word, seeds->s[i].letters, &a, &b)) *damaged = true;
-        else time += PER_WORD + (double)(b - a) * (seeds->s[i].len ? exact : check);
+        else time += PER_WORD + (double)(b - a) * (seeds->s[i].len ? exact : cut.check);
     }
     if (time > *estimate) time = (time + *estimate) / 2;
     if (time > limit) seeds->count = before;

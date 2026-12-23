@@ -22,7 +22,7 @@ typedef enum { NIBBLES, THREES } Kind; /* THREES: triples */
 static const Shape shape = {12, 4, true};
 
 /* Nanoseconds, like in scan_seeds.c. READING is for the first pass only. */
-static const double PER_WORD = 170, PER_CANDIDATE[CPU_LEVELS] = {80, 80, 60, 40, 34}, PER_LOOK_UP = 6, READING = .04, FIXED = 40000;
+static const double PER_WORD = 170, PER_PLACE[CPU_LEVELS] = {48, 48, 36, 24, 20}, PER_COMPARE[CPU_LEVELS] = {32, 32, 24, 16, 14}, PER_LOOK_UP = 6, READING = .04, FIXED = 40000;
 
 /* One query, or a few: the filter, and the seeds sorted by the hash of their first letters. */
 typedef struct {
@@ -94,7 +94,7 @@ static void do_chunk(void *ctx, int64_t task, int worker) {
 }
 
 static SeedCosts costs_of(const Genome *g) {
-    return (SeedCosts){PER_WORD, PER_CANDIDATE[cpu_level()], (double)g->letters / 4};
+    return (SeedCosts){PER_WORD, PER_PLACE[cpu_level()], PER_COMPARE[cpu_level()], (double)g->letters / 4};
 }
 
 /* The queries that share a pass. */

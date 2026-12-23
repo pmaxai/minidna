@@ -1,5 +1,14 @@
-/* lanes_template.h for 16 and for 8 lanes, and one function for each; TARGET,
+/* lanes_template.h for 32, 16 and 8 lanes, and one function for each; TARGET,
  * LEVEL and FOR_LEVEL(x), a name for this kind of processor, are defined. */
+#define WORD uint16_t
+#define SIGNED int16_t
+#define LANES 32
+#define NAME(x) FOR_LEVEL(tiny_##x)
+#include "lanes_template.h"
+#undef WORD
+#undef SIGNED
+#undef LANES
+#undef NAME
 #define WORD uint32_t
 #define SIGNED int32_t
 #define LANES 16
@@ -18,6 +27,11 @@
 #undef SIGNED
 #undef LANES
 #undef NAME
+
+TARGET static void FOR_LEVEL(lanes32)(const Query *q, const Lanes *l, int64_t k, void *state, uint32_t *hit) {
+    (void)state;
+    FOR_LEVEL(tiny_short)(q, l, k, hit);
+}
 
 TARGET static void FOR_LEVEL(lanes16)(const Query *q, const Lanes *l, int64_t k, void *state, uint32_t *hit) {
     (void)state;

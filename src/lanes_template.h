@@ -14,6 +14,23 @@ enum { NAME(BITS) = 512 / LANES, NAME(BLOCK) = NAME(BITS) / 2 };
  * each lane. Every lane begins at a multiple of BLOCK letters, so these are
  * whole words. */
 TARGET static inline void NAME(read)(WORD text[][LANES], const Lanes *l, int64_t from, int64_t n) {
+#if LEVEL >= 3 && LANES == 32 /* so little at a time that loading takes long: 4 blocks at once */
+    int64_t begin = l->at[0] + from * NAME(BLOCK), end = l->at[LANES - 1] + (from + n) * NAME(BLOCK);
+    if (begin >= 0 && end <= l->letters && n % 4 == 0) {
+        for (int64_t b = 0; b < n; b += 4) {
+            uint64_t in[LANES];
+            for (int i = 0; i < LANES; i++) {
+                const uint8_t *p = l->packed + (l->at[i] + (from + b) * NAME(BLOCK)) / 4;
+                memcpy(&in[i], p, sizeof in[i]);
+                if (b % READ_BLOCKS == 0) fetch_ahead(p, 64);
+            }
+            __m512i out[4];
+            columns_avx512(in, out);
+            for (int j = 0; j < 4; j++) _mm512_storeu_si512(text[b + j], out[j]);
+        }
+        return;
+    }
+#endif
     for (int i = 0; i < LANES; i++) {
         int64_t at = l->at[i] + from * NAME(BLOCK);
         if (at >= 0 && at + n * NAME(BLOCK) <= l->letters) {
@@ -31,10 +48,16 @@ TARGET static inline void NAME(read)(WORD text[][LANES], const Lanes *l, int64_t
 /* The lanes with the top bit set, as bits. Vectors go through pointers:
  * passing them by value depends on the processor. */
 TARGET static inline uint32_t NAME(mask)(const NAME(u) *v) {
-#if LEVEL >= 3 && LANES == 16
+#if LEVEL >= 3 && LANES == 32
+    return _mm512_movepi16_mask((__m512i)*v);
+#elif LEVEL >= 3 && LANES == 16
     return _mm512_movepi32_mask((__m512i)*v);
 #elif LEVEL >= 3
     return _mm512_movepi64_mask((__m512i)*v);
+#elif LEVEL == 2 && LANES == 32
+    const __m256i *x = (const __m256i *)(const void *)v; /* the pack puts the middle quarters in the wrong order */
+    __m256i bytes = _mm256_packs_epi16(_mm256_loadu_si256(x), _mm256_loadu_si256(x + 1));
+    return (uint32_t)_mm256_movemask_epi8(_mm256_permute4x64_epi64(bytes, 0xd8));
 #elif LEVEL == 2 && LANES == 16
     const float *x = (const float *)(const void *)v;
     return (uint32_t)_mm256_movemask_ps(_mm256_loadu_ps(x)) | (uint32_t)_mm256_movemask_ps(_mm256_loadu_ps(x + 8)) << 8;
@@ -59,7 +82,9 @@ TARGET static inline void NAME(table)(NAME(u) *v, uint64_t a, uint64_t c, uint64
 
 /* Per lane, the mask for the letter in the lowest two bits of its text. */
 TARGET static inline void NAME(match)(NAME(u) *e, const NAME(u) *table, const NAME(u) *text) {
-#if LEVEL >= 3 && LANES == 16
+#if LEVEL >= 3 && LANES == 32
+    *e = (NAME(u))_mm512_permutexvar_epi16((__m512i)*text, (__m512i)*table);
+#elif LEVEL >= 3 && LANES == 16
     *e = (NAME(u))_mm512_permutexvar_epi32((__m512i)*text, (__m512i)*table);
 #elif LEVEL >= 3
     *e = (NAME(u))_mm512_permutexvar_epi64((__m512i)*text, (__m512i)*table);
@@ -67,7 +92,11 @@ TARGET static inline void NAME(match)(NAME(u) *e, const NAME(u) *table, const NA
     __m256i masks = _mm256_loadu_si256((const __m256i *)(const void *)table);
     for (int half = 0; half < 2; half++) {
         __m256i at = _mm256_loadu_si256((const __m256i *)(const void *)text + half);
-#if LANES == 8 /* the numbers of both halves of a mask */
+#if LANES == 32 /* the numbers of both bytes of a mask */
+        at = _mm256_add_epi16(_mm256_mullo_epi16(_mm256_and_si256(at, _mm256_set1_epi16(3)), _mm256_set1_epi16(0x0202)), _mm256_set1_epi16(0x0100));
+        _mm256_storeu_si256((__m256i *)(void *)e + half, _mm256_shuffle_epi8(masks, at));
+        continue;
+#elif LANES == 8 /* the numbers of both halves of a mask */
         at = _mm256_slli_epi64(_mm256_and_si256(at, _mm256_set1_epi64x(3)), 1);
         at = _mm256_add_epi64(_mm256_or_si256(at, _mm256_slli_epi64(at, 32)), _mm256_set1_epi64x(1ll << 32));
 #endif

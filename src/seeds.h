@@ -61,13 +61,14 @@ typedef struct {
     int parts;
     double words;  /* how many words that makes, about */
     double chance; /* that one of them stands at a random position, about */
-    double check;  /* the time for checking a place, as a multiple of SeedCosts.per_candidate */
+    double check;  /* the time for checking a place where one of them stands, on average */
 } Cut;
 
 /* What the steps cost, in nanoseconds. */
 typedef struct {
     double per_word;      /* listing it and putting it into the table */
-    double per_candidate; /* checking a place where a word was found, with all 23 letters of a query */
+    double per_place;     /* finding out which word stands at a place, and a look at the letters next to it */
+    double per_compare;   /* comparing 23 letters there */
     double positions;     /* how many positions are looked at */
 } SeedCosts;
 

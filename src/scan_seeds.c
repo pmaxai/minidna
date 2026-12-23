@@ -23,7 +23,7 @@ enum {
  * proportions matter. The arrays go by cpu_level(). */
 static const double PER_WORD = 55;
 static const double FIXED = 30000; /* choosing, and the tables: a short genome is done before that */
-static const double PER_CANDIDATE[CPU_LEVELS] = {90, 90, 60, 45, 38};
+static const double PER_PLACE[CPU_LEVELS] = {54, 54, 36, 27, 23}, PER_COMPARE[CPU_LEVELS] = {36, 36, 24, 18, 15};
 static const double SECOND_CACHE = 130000; /* with more words the table and the seeds don't fit in there */
 /* More words are looked for in several passes: otherwise memory is too slow for them. */
 static const double MOST_WORDS = 1500000;
@@ -86,7 +86,7 @@ static Shape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k,
     double delay = word_filter_delay(cpu);
     for (size_t s = 0; s < sizeof steps / sizeof *steps; s++) {
         double positions = (double)g->letters / steps[s], least = positions * (delay + per_position(steps[s], 0, cpu)) * share;
-        SeedCosts c = {PER_WORD, PER_CANDIDATE[cpu], positions};
+        SeedCosts c = {PER_WORD, PER_PLACE[cpu], PER_COMPARE[cpu], positions};
         for (int letters = MIN_LETTERS; letters <= most_letters(steps[s]) && least < best_time; letters++) {
             double time = least, cost = 0, words = 0;
             Cut cut = {0};
@@ -174,7 +174,7 @@ void scan_seeds(const Genome *g, const Query *q, int64_t n, const SearchOptions 
     if (!o->words.known) shape = choose_shape(g, q, n, o->k, cpu, INFINITY, &time);
     bool given = shape_given(&shape);
     Seeds seeds = {0};
-    SeedCosts costs = {PER_WORD, PER_CANDIDATE[cpu], (double)g->letters / max64(shape.step, 1)};
+    SeedCosts costs = {PER_WORD, PER_PLACE[cpu], PER_COMPARE[cpu], (double)g->letters / max64(shape.step, 1)};
     trace("words of %d letters at every %d. position", shape.letters, shape.step);
     Cut *cut = xcalloc((size_t)n, sizeof *cut);
     int64_t rest = 0; /* queries that are faster without seeds */

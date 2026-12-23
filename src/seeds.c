@@ -77,16 +77,15 @@ static void make_groups(int64_t m, const Part *p, int parts, Groups *g) {
 }
 
 /* Checking places of a part: a look at the letters next to it, for those that
- * pass a comparison of a block or the whole query, and then verify.c. As a
- * multiple of SeedCosts.per_candidate. */
-static double check_time(const Query *q, int64_t k, const Part *p, const Part *pair, const Part *block) {
+ * pass a comparison of a block or the whole query, and then verify.c. */
+static double check_time(const SeedCosts *c, const Query *q, int64_t k, const Part *p, const Part *pair, const Part *block) {
     int64_t next = min64(max64(p->start - pair->start, pair->start + pair->len - p->start - p->len), SECTION_LETTERS);
     double passes = pair->errors <= SECTIONS_MOST_ERRORS && next > pair->errors ? chance_of(next, pair->errors) : 1;
     if (passes > .2) passes = 1;
     int64_t m = q->words == 1 ? q->m : min64(block->len, SECTION), errors = q->words == 1 ? k : block->errors;
-    double rows = .1 + .3 * (double)(m + 2 * errors) / 29 * (m <= 32 ? 1 : 2);
-    double exact = 1 + .03 * (double)((q->m + 2 * k) * q->words);
-    return .6 + passes * (rows + (q->words == 1 ? 0 : chance_of(m, errors) * exact));
+    double rows = c->per_compare * (.25 + .75 * (double)(m + 2 * errors) / 29 * (m <= 32 ? 1 : 2));
+    double exact = c->per_compare * .075 * (double)((q->m + 2 * k) * q->words);
+    return c->per_place + passes * (rows + (q->words == 1 ? 0 : chance_of(m, errors) * exact));
 }
 
 /* Nanoseconds for comparing the rest of an exact part, which nearly always ends it. */
@@ -138,11 +137,11 @@ Cut seeds_cut(const Query *q, int64_t k, Shape s, const SeedCosts *c, double lim
             double extra = !p[i].errors && q->plain ? mine * (1 - 1 / pow4(max64(0, min64(p[i].len, SEED_MOST_EXACT) - letters))) : 0;
             sure += extra;
             /* nearly the same for all parts, so only the first few and the last */
-            if (i < 4 || i == parts - 1) each = check_time(q, k, &p[i], &groups.pair[i], &groups.block[i]);
+            if (i < 4 || i == parts - 1) each = check_time(c, q, k, &p[i], &groups.pair[i], &groups.block[i]);
             check += (mine - extra) * each;
         }
         if (!(listed < 1e6 && words < INFINITY && listed * c->per_word < *cost)) continue;
-        double time = listed * c->per_word + found * (check * c->per_candidate + sure * PER_EXACT_PART);
+        double time = listed * c->per_word + found * (check + sure * PER_EXACT_PART);
         if (time < *cost) *cost = time, best = (Cut){(int)parts, listed, words / pow4(letters), check / fmax(words - sure, 1e-9)};
     }
     if (!best.parts) *cost = INFINITY;
