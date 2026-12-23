@@ -15,6 +15,7 @@ typedef struct {
     bool plain;      /* only A, C, G, T: every set has one letter */
     int64_t words;   /* (m + 63) / 64 */
     uint64_t *eq;    /* eq[code * words + w], code 0-4; bit i: letter i matches */
+    uint64_t high[4]; /* up to 64 letters: eq moved up so that the last letter has the top bit, ones below */
     uint64_t *back;  /* the same for the query read backwards */
 } Query;
 
@@ -22,8 +23,9 @@ void query_make(Query *q, const Pattern *p, int64_t number, int strand);
 void query_free(Query *q);
 
 /* cost[j] = the smallest edit distance of the query to a piece of text that
- * ends right behind text[j] (and starts anywhere in text). Codes 0-4. */
-void query_costs(const Query *q, const uint8_t *text, int64_t n, int32_t *cost);
+ * ends right behind text[j] (and starts anywhere in text). Codes 0-4.
+ * Only exact up to k; above, it is any number larger than k. */
+void query_costs(const Query *q, const uint8_t *text, int64_t n, int64_t k, int32_t *cost);
 /* The shortest piece text[n-len, n) with exactly this distance, which must
  * exist: returns len. */
 int64_t query_length(const Query *q, const uint8_t *text, int64_t n, int64_t cost);

@@ -18,6 +18,7 @@ void query_make(Query *q, const Pattern *p, int64_t number, int strand) {
             if (q->set[m - 1 - i] >> c & 1) q->back[c * words + i / 64] |= 1ull << (i % 64);
         }
     }
+    for (int c = 0; m <= 64 && c < 4; c++) q->high[c] = m == 64 ? q->eq[c] : q->eq[c] << (64 - m) | ((1ull << (64 - m)) - 1);
 }
 
 void query_free(Query *q) {
@@ -48,16 +49,53 @@ static inline int step(Block *b, uint64_t eq, int top, unsigned *carry) {
     return change;
 }
 
-static Block *new_blocks(int64_t words, Block *few, int64_t n) {
-    Block *b = words <= n ? few : xmalloc((size_t)words * sizeof *b);
-    for (int64_t w = 0; w < words; w++) b[w] = (Block){~0ull, 0};
-    return b;
+/* A column in blocks, of which only first..last are computed: the others
+ * cannot hold a value of k or less (Ukkonen 1985; blocks as in Edlib's paper,
+ * Sosic & Sikic 2017). */
+typedef struct {
+    Block *b;
+    int64_t *low; /* the value in each block's last row (row m in the last block) */
+    int64_t first, last;
+} Column;
+
+enum { FEW = 32 };
+
+/* Row i starts at i. */
+static Column new_column(const Query *q, int64_t k, Block *few, int64_t *few_low) {
+    Column c = {few, few_low, 0, min64(k / 64, q->words - 1)};
+    if (q->words > FEW) {
+        c.b = xmalloc((size_t)q->words * (sizeof *c.b + sizeof *c.low));
+        c.low = (int64_t *)(void *)(c.b + q->words);
+    }
+    for (int64_t w = 0; w <= c.last; w++) {
+        c.b[w] = (Block){~0ull, 0};
+        c.low[w] = min64((w + 1) * 64, q->m);
+    }
+    return c;
 }
 
-void query_costs(const Query *q, const uint8_t *text, int64_t n, int32_t *cost) {
-    int top = (int)((q->m - 1) % 64);
-    int32_t now = (int32_t)q->m;
+/* One text letter; `above` is the change of the row above, as in step(). */
+static inline void next_column(Column *c, const Query *q, const uint64_t *eq, int64_t k, unsigned above) {
+    unsigned carry = above;
+    int64_t end = q->words - 1;
+    int top = (int)((q->m - 1) % 64), change = 0;
+    for (int64_t w = c->first; w <= c->last; w++) c->low[w] += change = step(&c->b[w], eq[w], w == end ? top : 63, &carry);
+    /* the row below the last block can only come down to k from a k above or beside it */
+    if (c->last < end && c->low[c->last] - change <= k && (eq[c->last + 1] & 1 || change < 0)) {
+        int64_t before = c->low[c->last] - change;
+        c->last++;
+        c->b[c->last] = (Block){~0ull, 0};
+        c->low[c->last] = before + (c->last == end ? q->m - end * 64 : 64);
+        c->low[c->last] += step(&c->b[c->last], eq[c->last], c->last == end ? top : 63, &carry);
+    } else {
+        while (c->last > c->first && c->low[c->last] >= k + 64) c->last--;
+    }
+}
+
+void query_costs(const Query *q, const uint8_t *text, int64_t n, int64_t k, int32_t *cost) {
     if (q->words == 1) {
+        int top = (int)(q->m - 1);
+        int32_t now = (int32_t)q->m;
         Block b = {~0ull, 0};
         for (int64_t j = 0; j < n; j++) {
             unsigned carry = 0;
@@ -66,29 +104,27 @@ void query_costs(const Query *q, const uint8_t *text, int64_t n, int32_t *cost) 
         }
         return;
     }
-    Block few[32], *b = new_blocks(q->words, few, 32);
-    int64_t last = q->words - 1;
+    Block few[FEW];
+    int64_t few_low[FEW];
+    Column c = new_column(q, k, few, few_low);
     for (int64_t j = 0; j < n; j++) {
-        const uint64_t *eq = q->eq + text[j] * q->words;
-        unsigned carry = 0;
-        for (int64_t w = 0; w < last; w++) step(&b[w], eq[w], 63, &carry);
-        now += step(&b[last], eq[last], top, &carry);
-        cost[j] = now;
+        next_column(&c, q, q->eq + text[j] * q->words, k, 0);
+        cost[j] = c.last == q->words - 1 ? (int32_t)c.low[c.last] : INT32_MAX;
     }
-    if (b != few) free(b);
+    if (c.b != few) free(c.b);
 }
 
 int64_t query_length(const Query *q, const uint8_t *text, int64_t n, int64_t cost) {
-    int top = (int)((q->m - 1) % 64);
-    int64_t now = q->m, last = q->words - 1, len = 0;
-    Block few[32], *b = new_blocks(q->words, few, 32);
-    while (now != cost && len < n) {
-        const uint64_t *eq = q->back + text[n - 1 - len] * q->words;
-        unsigned carry = 1; /* the piece has to end here, so the row above counts up */
-        for (int64_t w = 0; w < last; w++) step(&b[w], eq[w], 63, &carry);
-        now += step(&b[last], eq[last], top, &carry);
+    Block few[FEW];
+    int64_t few_low[FEW], len = 0;
+    Column c = new_column(q, cost, few, few_low);
+    while (len < n) {
+        /* the piece has to end here, so the row above counts up */
+        next_column(&c, q, q->back + text[n - 1 - len] * q->words, cost, 1);
         len++;
+        if (c.last == q->words - 1 && c.low[c.last] == cost) break;
+        while (c.first < c.last && c.low[c.first] >= cost + 64) c.first++;
     }
-    if (b != few) free(b);
+    if (c.b != few) free(c.b);
     return len;
 }

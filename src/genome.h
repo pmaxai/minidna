@@ -8,6 +8,7 @@
 #define GENOME_H
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 /* Readable bytes behind the last packed one, so that reading 8 bytes (or one
  * vector) at any letter is always allowed. */
@@ -45,6 +46,14 @@ int64_t genome_record_at(const Genome *g, int64_t pos);
 void genome_codes(const Genome *g, int64_t pos, int64_t n, uint8_t *code);
 /* Letters [pos, pos+n) as text. */
 void genome_text(const Genome *g, int64_t pos, int64_t n, char *text);
+
+/* 32 letters from pos on, 2 bits each; pos may lie up to 256 letters behind the end. */
+static inline uint64_t genome_letters32(const uint8_t *packed, int64_t pos) {
+    uint64_t a;
+    memcpy(&a, packed + pos / 4, 8);
+    int r = (int)(pos % 4) * 2;
+    return r ? a >> r | (uint64_t)packed[pos / 4 + 8] << (64 - r) : a;
+}
 
 /* fasta.c: reads FASTA from memory. */
 bool fasta_parse(Genome *g, const char *data, int64_t size, const char *path);

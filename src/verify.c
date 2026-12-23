@@ -61,7 +61,7 @@ static void do_slice(Round *r, Slice *s, int worker) {
     w->code = grow(w->code, &w->code_cap, n, 1);
     w->cost = grow(w->cost, &w->cost_cap, n, sizeof *w->cost);
     genome_codes(r->g, s->from, n, w->code);
-    query_costs(q, w->code, n, w->cost);
+    query_costs(q, w->code, n, k, w->cost);
     s->worker = worker;
     s->first = w->count;
     s->open_left = n > skip && w->cost[skip] <= k;

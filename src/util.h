@@ -38,4 +38,6 @@ void run_tasks(int threads, int64_t tasks, TaskFn fn, void *ctx);
 int cpu_level(void);
 
 double now_ms(void);
+/* With MINIDNA_TRACE=1: a line on stderr with the time since the last one. */
+void trace(const char *format, ...) PRINTF_LIKE(1, 2);
 #endif

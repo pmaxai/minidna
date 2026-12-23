@@ -1,4 +1,4 @@
-/* See util.h. The output buffer is the only global state. */
+/* See util.h. Global state: the output buffer and the clock of trace(). */
 #include "util.h"
 #include <errno.h>
 #include <pthread.h>
@@ -145,4 +145,21 @@ double now_ms(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6;
+}
+
+void trace(const char *format, ...) {
+    static double last;
+    static int on = -1;
+    if (on < 0) {
+        on = getenv("MINIDNA_TRACE") != NULL;
+        last = now_ms();
+    }
+    if (!on) return;
+    va_list args;
+    va_start(args, format);
+    fprintf(stderr, "%9.3f ms  ", now_ms() - last);
+    vfprintf(stderr, format, args);
+    fputc('\n', stderr);
+    va_end(args);
+    last = now_ms();
 }

@@ -24,10 +24,12 @@ static void make_parts(int64_t m, int64_t k, int parts, Part *p) {
     }
 }
 
+static double pow4(int64_t n) { return (double)(1ull << (2 * n)); }
+
 /* About how many words a part gives at one offset: `len` letters are left of it. */
 static double count_words(int letters, int64_t len, int errors) {
-    if (len <= 0) return ldexp(1, 2 * letters);
-    double inside = (double)min64(letters, len), free_tail = ldexp(1, (int)(2 * (letters - inside)));
+    if (len <= 0) return pow4(letters);
+    double inside = (double)min64(letters, len), free_tail = pow4(letters - min64(letters, len));
     if (errors == 0) return free_tail;
     double one = 1 + (len == letters ? 8.2 : 6) * inside;
     return errors == 1 ? one * free_tail : (.36 * one * one + one) * free_tail;
@@ -46,23 +48,25 @@ Cut seeds_cut(const Query *q, int64_t k, int letters, int step, const SeedCosts 
     *cost = INFINITY;
     /* a query longer than 64 letters is checked by verify.c */
     double check = c->per_candidate * (q->words == 1 ? 1 : 1 + .03 * (double)((q->m + 2 * k) * q->words));
-    double found = ldexp(c->positions, -2 * letters); /* of one word, by chance */
-    int64_t most = min64(min64(k + 1, SEED_MAX_PARTS), q->m);
+    double found = c->positions / pow4(letters); /* of one word, by chance */
+    int least = (int)max64(letters + step - 4, 1); /* a shorter part would give too many words */
+    int64_t most = min64(min64(k + 1, SEED_MAX_PARTS), q->m / least);
     for (int64_t parts = (k + 1 + SEED_MAX_ERRORS) / (SEED_MAX_ERRORS + 1); parts <= most; parts++) {
         Part p[SEED_MAX_PARTS];
         make_parts(q->m, k, (int)parts, p);
-        double words = 0, sure = 0;
-        for (int i = 0; i < parts; i++) {
-            if (p[i].len < letters + step - 4) words = INFINITY;
+        double words = 0, sure = 0, mine = 0;
+        for (int i = 0; i < parts && words * c->per_word < *cost; i++) {
+            bool again = i && q->plain && min64(p[i].len, 96) == min64(p[i - 1].len, 96) && p[i].errors == p[i - 1].errors;
+            if (!again) mine = 0; /* else the same number as before */
+            if (p[i].len < least) words = INFINITY;
             if (p[i].errors && step + letters + p[i].errors > 60) words = INFINITY;
-            double mine = 0;
-            for (int o = 0; o < step && words < 1e6; o++)
+            for (int o = 0; o < step && !again && words < 1e6; o++)
                 mine += count_words(letters, p[i].len - o, p[i].errors) * (q->plain ? 1 : count_choices(q, &p[i], o, letters));
             words += mine;
             /* further letters of an exact part are compared before the real check */
-            if (!p[i].errors && q->plain) sure += mine * (1 - ldexp(1, (int)(-2 * max64(0, min64(p[i].len, 32) - letters))));
+            if (!p[i].errors && q->plain) sure += mine * (1 - 1 / pow4(max64(0, min64(p[i].len, 30) - letters)));
         }
-        if (!(words < 1e6)) continue;
+        if (!(words < 1e6 && words * c->per_word < *cost)) continue;
         double time = words * c->per_word + found * ((words - sure) * check + sure * 8);
         if (time < *cost) *cost = time, best = (Cut){(int)parts, words};
     }

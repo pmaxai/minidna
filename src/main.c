@@ -122,6 +122,7 @@ static bool cmd_search(Args *a, int argc, char **argv) {
                         (long long)a->patterns.p[i].len);
     Genome g;
     if (!genome_open(&g, a->plain[0])) return false;
+    trace("opened %lld letters, %lld records", (long long)g.letters, (long long)g.records);
     Printer p = {.g = &g, .ps = &a->patterns};
     if (a->count) p.count = xcalloc((size_t)a->patterns.count, sizeof *p.count);
     a->o.no_starts = a->count;
@@ -134,6 +135,7 @@ static bool cmd_search(Args *a, int argc, char **argv) {
     }
     free(p.count);
     genome_close(&g);
+    trace("closed");
     return ok;
 }
 
@@ -188,6 +190,7 @@ static bool cmd_extract(Args *a, int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
+    trace("start");
     static const struct {
         const char *name;
         bool (*run)(Args *, int, char **);

@@ -53,8 +53,11 @@ bool search(const Genome *g, const Patterns *ps, const SearchOptions *o, HitFn f
         for (int64_t i = from; i < min64(from + BATCH, ps->count); i++)
             for (int s = 0; s < strands; s++) query_make(&q[n++], &ps->p[i], i, s);
         memset(windows, 0, (size_t)n * sizeof *windows);
+        trace("%lld queries", (long long)n);
         find(g, q, n, o, windows);
+        trace("windows found");
         verify(g, q, n, windows, o, fn, ctx);
+        trace("windows verified");
         for (int64_t i = 0; i < n; i++) {
             query_free(&q[i]);
             free(windows[i].w);
