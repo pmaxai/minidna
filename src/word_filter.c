@@ -3,6 +3,7 @@
  * steps 1 and 2 shift them to get the words between the bytes. */
 #include "word_filter.h"
 #include "util.h"
+#include <math.h>
 #include <string.h>
 
 static int64_t filter_plain(const WordFilter *f, int64_t from, int64_t count, uint32_t *out) {
@@ -101,7 +102,42 @@ __attribute__((target("avx512f,avx512bw,avx512dq,avx512vl"))) static int64_t fil
     }
     return n;
 }
+
+enum { GATHERS = 100 };
+static const uint32_t some_table[256] = {1};
+
+__attribute__((target("avx2"))) static double gather_time_avx2(void) {
+    __m256i at = _mm256_setr_epi32(1, 30, 60, 90, 120, 150, 180, 210), sum = at;
+    double begin = now_ms();
+    for (int i = 0; i < GATHERS; i++, at = _mm256_add_epi32(at, _mm256_set1_epi32(37)))
+        sum = _mm256_xor_si256(sum, _mm256_i32gather_epi32((const int *)some_table, _mm256_and_si256(at, _mm256_set1_epi32(255)), 4));
+    __asm__ volatile("" : : "x"(sum)); /* so that the compiler can't leave it out */
+    return (now_ms() - begin) * 1e6 / GATHERS;
+}
+
+__attribute__((target("avx512f"))) static double gather_time_avx512(void) {
+    __m512i at = _mm512_setr_epi32(1, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180, 195, 210, 225), sum = at;
+    double begin = now_ms();
+    for (int i = 0; i < GATHERS; i++, at = _mm512_add_epi32(at, _mm512_set1_epi32(37)))
+        sum = _mm512_xor_si512(sum, _mm512_i32gather_epi32(_mm512_and_si512(at, _mm512_set1_epi32(255)), some_table, 4));
+    __asm__ volatile("" : : "v"(sum));
+    return (now_ms() - begin) * 1e6 / GATHERS;
+}
 #endif
+
+double word_filter_delay(int cpu_level) {
+#if defined(__x86_64__)
+    if (cpu_level < 2) return 0;
+    /* nanoseconds for one gather on a Xeon that is not affected, and the numbers it loads */
+    const double usual = cpu_level == 2 ? 1.35 : 2.45, each = cpu_level == 2 ? 8 : 16;
+    double least = INFINITY;
+    for (int i = 0; i < 4; i++) least = fmin(least, cpu_level == 2 ? gather_time_avx2() : gather_time_avx512());
+    return fmax(0, least - usual) / each;
+#else
+    (void)cpu_level;
+    return 0;
+#endif
+}
 
 WordFilterFn word_filter(int cpu_level) {
 #if defined(__x86_64__)

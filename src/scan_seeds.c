@@ -24,11 +24,11 @@ static const double PER_WORD = 80;
 static const double FIXED = 30000; /* choosing, and the tables: a short genome is done before that */
 static const double PER_CANDIDATE[CPU_LEVELS] = {90, 90, 60, 45, 38};
 static const double SECOND_CACHE = 130000; /* with more words the table and the seeds don't fit in there */
-static double per_position(int step, double words, int cpu) {
-    static const double base[CPU_LEVELS] = {1.75, 1.75, 1.3, .72, .35}, more[CPU_LEVELS] = {.025, .025, .025, .025, .008};
+static double per_position(int step, double words, int cpu) { /* see also word_filter_delay */
+    static const double base[CPU_LEVELS] = {1.75, 1.75, .47, .37, .36}, more[CPU_LEVELS] = {.025, .025, .012, .011, .008};
     double size = words > 5000 ? .12 * log2(words / 5000) : 0; /* the table leaves the first cache */
     if (words > SECOND_CACHE) size += log2(words / SECOND_CACHE);
-    if (cpu >= 4 && step > 16) size += .5; /* letters loaded one by one */
+    if (cpu >= 2 && step > 16) size += .35; /* letters loaded one by one */
     return base[cpu] + size + more[cpu] * step;
 }
 
@@ -80,8 +80,9 @@ static Shape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k,
     *expected = best_time / share;
     if (*expected < FIXED) return best;
     best_time = fmin(best_time, limit * share) - FIXED * share;
+    double delay = word_filter_delay(cpu);
     for (size_t s = 0; s < sizeof steps / sizeof *steps; s++) {
-        double positions = (double)g->letters / steps[s], least = positions * per_position(steps[s], 0, cpu) * share;
+        double positions = (double)g->letters / steps[s], least = positions * (delay + per_position(steps[s], 0, cpu)) * share;
         SeedCosts c = {PER_WORD, PER_CANDIDATE[cpu], positions};
         for (int letters = MIN_LETTERS; letters <= most_letters(steps[s]) && least < best_time; letters++) {
             double time = least, cost = 0, words = 0;
@@ -92,7 +93,7 @@ static Shape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k,
                 if (cut.parts) time += cost, words += cut.words;
                 else time += other[i];
             }
-            time += positions * per_position(steps[s], words / share, cpu) * share - least;
+            time += positions * (delay + per_position(steps[s], words / share, cpu)) * share - least;
             /* the seed of a candidate then has to be loaded first */
             if (words / share > SECOND_CACHE) time += positions * words / word_count(letters) * 5 * log2(words / share / SECOND_CACHE);
             if (time < best_time) best_time = time, best = (Shape){letters, steps[s], false};

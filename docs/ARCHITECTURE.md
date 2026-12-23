@@ -16,7 +16,7 @@ A search has two steps:
 | `seeds.c` | cuts patterns into parts and lists the words that must stand near a hit |
 | `scan_seeds.c`, `word_filter.c` | scan method `seeds`: looks up all words of all patterns in one pass |
 | `scan_few.c`, `triple_filter.c`, `nibble_filter.c`, `word_groups.c` | scan methods `triples` and `nibbles`: seeds of few patterns, found up to 64 bytes at a time; sharing words out among groups |
-| `scan_myers.c`, `lanes_template.h` | scan method `lanes`: Myers' algorithm on 8 or 16 parts of the genome at once |
+| `scan_myers.c`, `lanes_layouts.h`, `lanes_template.h` | scan method `lanes`: Myers' algorithm on 8 or 16 parts of the genome at once |
 | `index.c`, `find_index.c` | building the index; finding windows with it |
 | `check.c`, `rows.c` | collects places where a word was found; compares 8 or 16 of them at a time |
 | `verify.c`, `costs.c`, `starts.c`, `align.c` | step 2; costs in several windows at once; the starts of neighbouring hits; alignments |
@@ -40,7 +40,7 @@ For tests and measurements: `MINIDNA_CPU=plain`, `sse`, `avx2` or `avx512` (with
 
 - **One form of the genome.** FASTA is packed while reading, so the search only knows packed letters. Letters other than ACGT are stored as A plus a list of runs. The fast steps ignore the list: an N taken for an A can only add windows, and `verify.c` looks at the list.
 - **Seeds instead of comparing everything.** If k errors are shared out over parts, one part has few. For 23 letters and 3 errors, one half has at most 1 error; that leaves about 150 of the 4 million words of 11 letters, so nearly the whole genome is skipped after one table lookup. If the parts are longer than the words, only every 2nd to 64th position has to be read.
-- **A cost model picks the word length, step and parts** (`choose_shape`), with nanoseconds measured by `tools/words.sh`. Mistakes there cost time, not hits.
+- **A cost model picks the word length, step and parts** (`choose_shape`), with nanoseconds measured by `tools/words.sh`. How fast the processor gathers differs too much for a fixed number, so that is measured in a microsecond. Mistakes there cost time, not hits.
 - **Long queries are checked by a section.** Where a query matches with k errors, any 64 letters of it match with at most k errors. So for longer ones only the 64 letters around the seed are compared before `verify.c` does the exact work.
 - **All patterns in one pass.** The table holds the words of up to 1024 patterns, so many patterns cost little more than one.
 - **Bad cases stay bounded.** When a pattern has so many candidates in a piece of the genome that comparing everything would be faster, the whole piece becomes a window.

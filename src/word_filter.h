@@ -23,6 +23,12 @@ typedef struct {
 typedef int64_t (*WordFilterFn)(const WordFilter *f, int64_t from, int64_t count, uint32_t *out);
 WordFilterFn word_filter(int cpu_level);
 
+/* How many nanoseconds longer than on a fast processor this one takes per
+ * position. The filter loads the table's entries with "gather" instructions,
+ * and those are up to 5 times slower on Intel processors that need the fix
+ * for the "Downfall" bug. So this is measured, in about a microsecond. */
+double word_filter_delay(int cpu_level);
+
 /* The two bits of a word (perhaps the same one). */
 static inline uint32_t word_bits(uint32_t word, int shift) {
     uint32_t product = word * WORD_HASH;
