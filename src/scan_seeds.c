@@ -53,7 +53,7 @@ static int most_letters(int step) { return step == 1 ? 13 : step == 2 ? 14 : 16;
 
 /* For tests and measurements: MINIDNA_WORDS=LETTERS,STEP */
 static bool shape_given(Shape *shape) {
-    const char *given = getenv("MINIDNA_WORDS");
+    const char *given = setting("MINIDNA_WORDS");
     Shape s = {0};
     if (!given || sscanf(given, "%d,%d", &s.letters, &s.step) != 2) return false;
     if (s.letters < 1 || (s.step != 1 && s.step != 2 && (s.step < 4 || s.step > 64 || s.step % 4)) || s.letters > most_letters(s.step))

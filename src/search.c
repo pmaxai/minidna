@@ -20,8 +20,17 @@ static void find_all(const Genome *g, const Query *q, int64_t n, const SearchOpt
     for (int64_t i = 0; i < n; i++) windows_add(&windows[i], 0, g->letters);
 }
 
+/* Nanoseconds: before that the other methods are not even ready to begin. */
+static const double SHORT = 25000;
+
 /* The scan that should be fastest for these queries, and its time. */
 static FindFn fastest(const Genome *g, const Query *q, int64_t n, int64_t k, double *time) {
+    double least = 0;
+    for (int64_t i = 0; i < n && least < SHORT; i++) least += scan_lanes_time(g, &q[i], k);
+    if (least < SHORT) {
+        *time = least;
+        return scan_lanes;
+    }
     FindFn best = scan_seeds;
     *time = scan_seeds_time(g, q, n, k);
     double bytes = scan_bytes_time(g, q, n, k), nibbles = scan_nibbles_time(g, q, n, k);
@@ -51,7 +60,7 @@ static const Method indexes[] = {{"words", NULL}, {"none", NULL}, {NULL, NULL}};
 
 /* The method that the environment variable names, else the first one. */
 static const Method *choose(const char *variable, const Method *m) {
-    const char *want = getenv(variable);
+    const char *want = setting(variable);
     if (!want || !*want) return m;
     char names[256] = "";
     for (; m->name; m++) {

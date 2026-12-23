@@ -62,9 +62,10 @@ static const uint8_t *add_plain(Parser *p, const uint8_t *s, const uint8_t *end)
 #include <immintrin.h>
 /* 32 letters at once, and on to the next line by itself. */
 __attribute__((target("avx2,bmi"))) static const uint8_t *add_fast(Parser *p, const uint8_t *s, const uint8_t *end) {
-    /* the only right letter for each value of the lowest 4 bits */
-    const __m256i right = _mm256_setr_epi8(0, 'A', 0, 'C', 'T', 'U', 0, 'G', 0, 0, 0, 0, 0, 0, 0, 0,
-                                           0, 'A', 0, 'C', 'T', 'U', 0, 'G', 0, 0, 0, 0, 0, 0, 0, 0);
+    /* The only right letter for each value of the lowest 4 bits. Zero fits to
+     * none, but for the first value it would: to a space and to a zero byte. */
+    const __m256i right = _mm256_setr_epi8(1, 'A', 0, 'C', 'T', 'U', 0, 'G', 0, 0, 0, 0, 0, 0, 0, 0,
+                                           1, 'A', 0, 'C', 'T', 'U', 0, 'G', 0, 0, 0, 0, 0, 0, 0, 0);
     const __m256i low_bytes = _mm256_set1_epi32(0x0c080400);
     int64_t letters = p->g->letters;
     while (end - s >= 33) {
@@ -130,7 +131,11 @@ static void start(Parser *p, Genome *g, int64_t size) {
 static const uint8_t *add_some(Parser *p, const uint8_t *s, const uint8_t *end) {
     const uint8_t *before = s;
 #if defined(__x86_64__)
-    s = p->fast ? add_fast(p, s, end) : add_plain(p, s, end);
+    if (p->fast && end - s < 33 && end - s >= 8) { /* the zeros behind the last letters stop it */
+        uint8_t last[33 + 32] = {0};
+        memcpy(last, s, (size_t)(end - s));
+        s += add_fast(p, last, last + sizeof last) - last;
+    } else s = p->fast ? add_fast(p, s, end) : add_plain(p, s, end);
 #else
     s = add_plain(p, s, end);
 #endif
@@ -156,14 +161,21 @@ bool fasta_parse(Genome *g, const char *data, int64_t size, const char *path) {
     return true;
 }
 
-bool letters_parse(Genome *g, const char *letters, int64_t size) {
+bool texts_parse(Genome *g, const char *const *texts, const size_t *sizes, int64_t count) {
+    int64_t size = 0;
+    for (int64_t i = 0; i < count; i++) {
+        size_t n = sizes ? sizes[i] : strlen(texts[i]);
+        if (n > (size_t)(INT64_MAX / 2 - size)) return fail("the texts are too long");
+        size += (int64_t)n;
+    }
     Parser p;
     start(&p, g, size);
-    const uint8_t *s = (const uint8_t *)letters, *end = s + size;
-    g->rec = xcalloc(1, sizeof *g->rec);
-    g->rec[0].name = xcalloc(1, 1);
-    g->records = 1;
-    while (s < end) s = add_some(&p, s, end);
-    g->rec[0].len = g->letters;
+    g->rec = xcalloc((size_t)count, sizeof *g->rec);
+    for (; g->records < count; g->records++) {
+        const uint8_t *s = (const uint8_t *)texts[g->records], *end = s + (sizes ? sizes[g->records] : strlen(texts[g->records]));
+        int64_t before = g->letters;
+        while (s < end) s = add_some(&p, s, end);
+        g->rec[g->records] = (Record){NULL, before, g->letters - before};
+    }
     return true;
 }

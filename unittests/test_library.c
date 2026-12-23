@@ -131,8 +131,50 @@ static void test_nested(void) {
     minidna_close(g);
 }
 
+/* many texts at once give the same hits as one after the other */
+static void test_texts(void) {
+    enum { TEXTS = 300 };
+    const char *text[TEXTS];
+    size_t size[TEXTS], at = 200;
+    for (int i = 0; i < TEXTS; i++) {
+        size[i] = i % 7 ? (size_t)(i * 37 % 90) : 0;
+        text[i] = fasta + at;
+        at += size[i] % 60; /* they overlap, so there are repeats */
+    }
+    minidna_options o = {.errors = 2};
+    char pattern[] = "ACGTACGTACG";
+    memcpy(pattern, fasta + 700, 11);
+    List all = {.most = -1};
+    minidna *g = minidna_open_texts(text, size, TEXTS, error, sizeof error);
+    CHECK(g && minidna_records(g) == TEXTS && !*minidna_record_name(g, 5) && minidna_record_length(g, 6) == (int64_t)size[6]);
+    CHECK(minidna_search(g, pattern, -1, &o, take, &all, error, sizeof error) == MINIDNA_OK && all.n >= 1 && all.n < 64);
+    minidna_close(g);
+    int n = 0;
+    for (int i = 0; i < TEXTS; i++) {
+        List one = {.most = -1};
+        g = minidna_open_letters(text[i], size[i], error, sizeof error);
+        CHECK(minidna_search(g, pattern, -1, &o, take, &one, error, sizeof error) == MINIDNA_OK);
+        minidna_close(g);
+        for (int j = 0; j < one.n; j++, n++) {
+            one.hit[j].record = i;
+            CHECK(n < all.n && one.hit[j].record == all.hit[n].record && one.hit[j].start == all.hit[n].start &&
+                  one.hit[j].end == all.hit[n].end && one.hit[j].errors == all.hit[n].errors && one.hit[j].strand == all.hit[n].strand);
+        }
+    }
+    CHECK(n == all.n);
+    const char *const zero_ended[] = {"ACGT", "", "TTACG"};
+    g = minidna_open_texts(zero_ended, NULL, 3, error, sizeof error);
+    CHECK(g && minidna_record_length(g, 2) == 5 && !minidna_record_length(g, 1));
+    minidna_close(g);
+    g = minidna_open_texts(NULL, NULL, 0, error, sizeof error);
+    all = (List){.most = -1};
+    CHECK(g && !minidna_records(g) && minidna_search(g, "ACGT", -1, NULL, take, &all, error, sizeof error) == MINIDNA_OK && !all.n);
+    minidna_close(g);
+}
+
 int main(void) {
     make_genome();
+    test_texts();
     test_simple();
     test_memory();
     test_threads();

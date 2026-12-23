@@ -57,6 +57,11 @@ void run_tasks(int threads, int64_t tasks, TaskFn fn, void *ctx);
  * lowers it, for tests and comparisons. */
 int cpu_level(void);
 
+/* The value of one of the MINIDNA_... variables, NULL if it is not set. The
+ * library does not look at the environment: that takes longer than a search in
+ * a short text, and is none of its business. */
+const char *setting(const char *name);
+
 double now_ms(void);
 /* With MINIDNA_TRACE=1: a line on stderr with the time since the last one. */
 void trace(const char *format, ...) PRINTF_LIKE(1, 2);

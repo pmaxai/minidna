@@ -256,20 +256,36 @@ void run_tasks(int threads, int64_t tasks, TaskFn fn, void *ctx) {
 }
 
 /* --- processor ------------------------------------------------------------ */
-int cpu_level(void) {
-    int level = 0;
+const char *setting(const char *name) {
+#ifdef MINIDNA_LIBRARY
+    (void)name;
+    return NULL;
+#else
+    return getenv(name);
+#endif
+}
+
+static int find_cpu_level(void) {
 #if defined(__x86_64__)
     __builtin_cpu_init();
-    if (__builtin_cpu_supports("ssse3") && __builtin_cpu_supports("popcnt")) level = 1;
-    if (level == 1 && __builtin_cpu_supports("avx2") && __builtin_cpu_supports("bmi2")) level = 2;
-    if (level == 2 && __builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512bw") &&
-        __builtin_cpu_supports("avx512dq") && __builtin_cpu_supports("avx512vl"))
-        level = 3;
+    if (!__builtin_cpu_supports("ssse3") || !__builtin_cpu_supports("popcnt")) return 0;
+    if (!__builtin_cpu_supports("avx2") || !__builtin_cpu_supports("bmi2")) return 1;
+    if (!__builtin_cpu_supports("avx512f") || !__builtin_cpu_supports("avx512bw") || !__builtin_cpu_supports("avx512dq") ||
+        !__builtin_cpu_supports("avx512vl"))
+        return 2;
+    return 3;
+#else
+    return 0;
 #endif
-    const char *limit = getenv("MINIDNA_CPU");
-    if (limit && !strcmp(limit, "plain")) level = 0;
-    if (limit && !strcmp(limit, "sse") && level > 1) level = 1;
-    if (limit && !strcmp(limit, "avx2") && level > 2) level = 2;
+}
+
+int cpu_level(void) {
+    int level = find_cpu_level();
+    const char *limit = setting("MINIDNA_CPU");
+    if (!limit) return level;
+    if (!strcmp(limit, "plain")) return 0;
+    if (!strcmp(limit, "sse") && level > 1) return 1;
+    if (!strcmp(limit, "avx2") && level > 2) return 2;
     return level;
 }
 
@@ -286,7 +302,7 @@ void trace(const char *format, ...) {
     static double last;
     static int on = -1;
     if (on < 0) {
-        on = getenv("MINIDNA_TRACE") != NULL;
+        on = setting("MINIDNA_TRACE") != NULL;
         last = now_ms();
     }
     if (!on) return;

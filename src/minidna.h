@@ -35,6 +35,11 @@ minidna *minidna_open_memory(const void *data, size_t size, char *error, size_t 
  * spaces and line ends are left out. */
 minidna *minidna_open_letters(const char *letters, size_t size, char *error, size_t error_size);
 
+/* The same for many sequences: text number i becomes record number i. Searching
+ * all of them at once is many times faster than one after the other. `sizes`
+ * may be NULL if every text ends with a zero. */
+minidna *minidna_open_texts(const char *const *texts, const size_t *sizes, int64_t count, char *error, size_t error_size);
+
 void minidna_close(minidna *g); /* NULL is fine */
 
 /* Records are the sequences of the genome, numbered from 0. */

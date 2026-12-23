@@ -17,7 +17,7 @@
 #define PACKED_PAD 128
 
 typedef struct {
-    char *name;
+    char *name; /* NULL: it has none */
     int64_t start, len; /* in letters, from the start of the genome */
 } Record;
 
@@ -71,8 +71,8 @@ static inline uint32_t genome_word_first_high(uint32_t w, int letters) {
 
 /* fasta.c: reads FASTA from memory. */
 bool fasta_parse(Genome *g, const char *data, int64_t size, const char *path);
-/* Plain letters as one record without a name. */
-bool letters_parse(Genome *g, const char *letters, int64_t size);
+/* Plain letters, one record without a name per text; sizes may be NULL if the texts end with a zero. */
+bool texts_parse(Genome *g, const char *const *texts, const size_t *sizes, int64_t count);
 
 /* mdna.c: the packed file. */
 bool mdna_is(const void *data, int64_t size);

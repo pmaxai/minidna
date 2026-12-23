@@ -20,12 +20,14 @@ typedef struct {
     const char *path;
     const void *data; /* if there is no path */
     int64_t size;
-    bool letters; /* data is plain letters */
+    const char *const *texts; /* or these */
+    const size_t *sizes;
+    int64_t count;
     minidna *result;
 } Opening;
 
 static bool open_data(Genome *g, const Opening *o) {
-    if (o->letters) return letters_parse(g, o->data, o->size);
+    if (o->texts) return texts_parse(g, o->texts, o->sizes, o->count);
     if (!mdna_is(o->data, o->size)) return fasta_parse(g, o->data, o->size, "the memory");
     const void *data = o->data;
     if ((uintptr_t)data % 8) {
@@ -67,7 +69,12 @@ PUBLIC minidna *minidna_open_memory(const void *data, size_t size, char *error, 
 }
 
 PUBLIC minidna *minidna_open_letters(const char *letters, size_t size, char *error, size_t error_size) {
-    return open_any((Opening){.data = letters, .size = (int64_t)size, .letters = true}, error, error_size);
+    return open_any((Opening){.texts = &letters, .sizes = &size, .count = 1}, error, error_size);
+}
+
+PUBLIC minidna *minidna_open_texts(const char *const *texts, const size_t *sizes, int64_t count, char *error, size_t error_size) {
+    static const char *const none = "";
+    return open_any((Opening){.texts = texts ? texts : &none, .sizes = sizes, .count = texts ? max64(count, 0) : 0}, error, error_size);
 }
 
 PUBLIC void minidna_close(minidna *m) {
@@ -80,7 +87,10 @@ PUBLIC void minidna_close(minidna *m) {
 static bool has(const minidna *m, int64_t record) { return record >= 0 && record < m->g.records; }
 
 PUBLIC int64_t minidna_records(const minidna *m) { return m->g.records; }
-PUBLIC const char *minidna_record_name(const minidna *m, int64_t record) { return has(m, record) ? m->g.rec[record].name : NULL; }
+PUBLIC const char *minidna_record_name(const minidna *m, int64_t record) {
+    if (!has(m, record)) return NULL;
+    return m->g.rec[record].name ? m->g.rec[record].name : "";
+}
 PUBLIC int64_t minidna_record_length(const minidna *m, int64_t record) { return has(m, record) ? m->g.rec[record].len : -1; }
 
 PUBLIC bool minidna_letters(const minidna *m, int64_t record, int64_t start, int64_t end, char *letters) {

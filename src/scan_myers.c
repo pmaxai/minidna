@@ -114,7 +114,7 @@ double scan_lanes_time(const Genome *g, const Query *q, int64_t k) {
 
 /* Then query.c, one letter at a time, is faster. */
 static bool too_short(const Genome *g, const Query *q, int64_t k) {
-    return 4 * (double)min64(q->words, 1 + (2 * k + 40) / 64) * (double)g->letters < scan_lanes_time(g, q, k) + 500;
+    return 4 * (double)min64(q->words, 1 + (2 * k + 40) / 64) * (double)g->letters < scan_lanes_time(g, q, k) + 250;
 }
 
 void scan_lanes(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows) {
