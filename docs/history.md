@@ -35,3 +35,11 @@
 - **Design:** simpler than before where it matters: one look-up for all scans, one limit per group instead of special rules for long queries.
 - **Would teach most next:** other processors (slow gathers, AMD, ARM).
 - **Plan:** (1) sweep on whatever processor comes next, (2) short texts with long patterns, (3) `costs.c`.
+
+2026-12-23, run 5, after 5 commits. Deep checks clean: all tests in both builds, 10 random seeds in both, 10 minutes of fuzzing (30,000 runs, 17,700 compared), and 6 kinds of pattern with many errors in 100 million letters against the program of run 4 with three kinds of instructions.
+- **Helped most:** asking what limits a loop: how many steps there are, or that each waits for the one before. A small test program for one loop showed the possible gain before anything was rewritten. And reading the assembly: gcc's slow code for long vectors had been there since run 1, on the most common processors.
+- **Wasted time:** little. The first try with short vectors in `rows_template.h` gave nothing and was dropped too early: gprof showed later that half of the time was spent there, and the vectors only had to take their steps in turns. Measure the share of a loop first, then decide.
+- **Failures that came back:** cost models again. A faster `lanes` moved two choices to the wrong side; a hit that only one method was charged for made another one worse. `tools/sweep.py`: 0 of 82 cases behind, and 7 in a second run after a last change of the numbers; timed again in turns with the best method, all 7 were within 7% of it. The sweep times one method after the other, so on this noisy machine it needs such a second look.
+- **Design:** still fits. Short texts have a proper way of their own now: no windows, everything exact at once.
+- **Would teach most next:** other processors (AMD, slow gathers, ARM).
+- **Plan:** (1) sweep on whatever processor comes next, (2) `buckets_look_up` with AVX2, (3) 100 letters with 25 errors, (4) starts of long queries with many errors.

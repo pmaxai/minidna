@@ -27,7 +27,7 @@ A synthetic genome as large as the human one (3.1 billion letters) works on a co
 
 Guides with their NGG (`--iupac --exact-end 3`), 61 at once on both strands in 3.1 billion synthetic letters, one thread: 1.3 seconds with 3 errors, 2.5 with 4, 10 with 5.
 
-Many errors are fast, too: in 100 million letters, both strands, one pattern of 1000 letters with up to 200 errors takes 0.07 seconds, with 270 errors 0.4, one of 100 letters with 25 errors 0.06. `python3 tools/compare.py` compares minidna with Sassy, Edlib and Python on your own computer, for ten kinds of search in three genomes, with every tool holding the genome in memory. On this machine minidna without an index is the fastest in all 30, from 1.3 times (1000 letters with 200 errors in a text of 10,000, against Edlib, which only finds the best places) to 170 times (100 guides at once in 100 million letters, against Sassy).
+Many errors are fast, too: in 100 million letters, both strands, one pattern of 1000 letters with up to 200 errors takes 0.07 seconds, with 270 errors 0.4, one of 100 letters with 25 errors 0.06. `python3 tools/compare.py` compares minidna with Sassy, Edlib and Python on your own computer, for ten kinds of search in three genomes, with every tool holding the genome in memory. On this machine minidna without an index is the fastest in 28 of the 30, up to 190 times (100 guides at once in 100 million letters, against Sassy). In a text of only 10,000 letters it is level with Sassy for 100 letters with 4 errors, and 1.2 times slower than Edlib for 1000 letters with 200 errors, where Edlib only finds the best places.
 
 ## Quick start
 

@@ -4,7 +4,7 @@ Updated: 2026-12-23 (run 6)
 ## Session
 Focus: speed and ideas | since: 2026-12-23
 Proposals: none waiting
-Last run: unfinished: run 6 is working on "Next"; everything pushed is complete
+Last run: finished (run 6)
 
 ## Status
 stage1 155/155 | stage2 123/123 | stage3 105/105 | stage4 104/104 | stage5 104/104 | stage6 100/100 | stage7 100/100 | stage8 20/20 | stage9 201/201 | stage10 189/189
@@ -28,9 +28,12 @@ None. Pick from "Next".
 - `costs.c` with vectors of the processor's own size: verifying with AVX2 40 -> 33 ms.
 
 ## Next (at most 10)
+- `--exact-end` with an index: words next to exact letters are not used there, only the usual cut (`find_index.c`). For 2 and 3 errors in 3.1 billion letters this could beat the scan.
+- `--exact-end` with 5 errors is 1.7 times as fast as without, the goal is 2 (EXPERIMENTS.md, "Goal S7").
+- `minidna_search_letters` with exact letters takes the slow way (`text.c`).
+- 1000 patterns with 4 errors take 4 passes; if both strands of a pattern were cut the same way, one table of words that are the smaller of themselves and their reverse complement would halve that (only an idea, perhaps 15-20%).
 - On a processor with slow gathers (`gather_data_sampling` says "Mitigation"): does the measurement in `word_filter_delay` lead to the right choices? `tools/sweep.py` with the portable build and avx2,avx512.
-- 100 letters with 25 errors is the case with the smallest lead over Sassy (2 times). `seeds` and `lanes` take about the same time there.
-- 1000 letters 200 errors in 10,000: two thirds of the time are the starts of 278 hits (`starts.c`).
+- 1000 letters 200 errors in 10,000: two thirds of the time are the starts of 278 hits (`starts.c`); Edlib is 1.2 times faster there on some machines.
 - `guide-23-k3` with the index on 3.1 billion letters: 37 ms per pattern, limited by 4 KB pages (EXPERIMENTS.md, "Pages limit the index").
 - ARM: never tested; `nibbles` could use `vqtbl1q_u8` there, `triples` `vqtbl4q_u8`.
 
@@ -40,10 +43,11 @@ None. Pick from "Next".
 None. `tests/bench.py --human` needs more memory than this machine has (EXPERIMENTS.md, "Goal S6").
 
 ## Reflection (latest only; older ones in docs/history.md)
-2026-12-23, run 5, after 5 commits. Deep checks clean: all tests in both builds, 10 random seeds in both, 10 minutes of fuzzing (30,000 runs, 17,700 compared), and 6 kinds of pattern with many errors in 100 million letters against the program of run 4 with three kinds of instructions.
-- **Helped most:** asking what limits a loop: how many steps there are, or that each waits for the one before. A small test program for one loop showed the possible gain before anything was rewritten. And reading the assembly: gcc's slow code for long vectors had been there since run 1, on the most common processors.
-- **Wasted time:** little. The first try with short vectors in `rows_template.h` gave nothing and was dropped too early: gprof showed later that half of the time was spent there, and the vectors only had to take their steps in turns. Measure the share of a loop first, then decide.
-- **Failures that came back:** cost models again. A faster `lanes` moved two choices to the wrong side; a hit that only one method was charged for made another one worse. `tools/sweep.py`: 0 of 82 cases behind, and 7 in a second run after a last change of the numbers; timed again in turns with the best method, all 7 were within 7% of it. The sweep times one method after the other, so on this noisy machine it needs such a second look.
-- **Design:** still fits. Short texts have a proper way of their own now: no windows, everything exact at once.
-- **Would teach most next:** other processors (AMD, slow gathers, ARM).
-- **Plan:** (1) sweep on whatever processor comes next, (2) `buckets_look_up` with AVX2, (3) 100 letters with 25 errors, (4) starts of long queries with many errors.
+2026-12-23, run 6, after 11 commits. Deep checks clean: all tests in both builds, 20 random seeds in both, 16 minutes of fuzzing (59,000 runs, 35,000 compared), about 9,000 comparisons with the program of run 5 on 90 million hits, no data races.
+- **Helped most:** looking at the trace of a large search instead of the usual benchmarks: a whole second pass for 313 words had been there since run 4. And asking what is already known but not used: a word tells how many errors its part has, an exact letter where a hit can be. Both gave more than any faster loop.
+- **Wasted time:** two versions of the rank lookup with gathers (slower: 8 loads wait for the slowest one, and nothing is fetched ahead), and smaller seeds for speed (they only save memory). Each time the caches were blamed before the loops had been measured. A sweep over 90 shapes with 5 errors ran into the time limit.
+- **Failures that came back:** cost models. A cheaper step makes old estimates wrong elsewhere (the quick estimate for many parts, the index in genomes larger than the caches). Comparing expected and real time for 16 kinds of search after each change found all of them.
+- **Design:** `seeds.c` (473 lines) and `scan_seeds.c` (327) hold most of the ideas; the next larger one should first move the cutting out of `seeds.c`.
+- `main` got commits from another session during this run (tools/human.py; stage 10 in SPEC.md and tests/). Fetch before every push, and read SPEC.md again when it changed.
+- **Would teach most next:** `tools/human.py` on a real genome (not from here: it downloads), and a processor without AVX-512.
+- **Plan:** (1) exact letters in the index and in short texts, (2) 5 errors with the rule, (3) one pass for both strands of a batch, (4) starts of long queries with many errors.
