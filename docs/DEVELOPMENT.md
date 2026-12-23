@@ -29,6 +29,7 @@ python3 tests/bench.py              # benchmarks (--quick, --only NAME, --no-riv
 - `tools/repeats.c` writes a genome with repeats like those of a mammal (`gcc -O2 -o /tmp/repeats tools/repeats.c && /tmp/repeats 1 100000000 24 > g.fa`). In random genomes nearly nothing has to be verified; here it is up to half of the time.
 - `perf` is missing on the usual machine, and valgrind does not know AVX-512. `gcc -pg` works: compile `src/*.c` with `-O2 -march=native -pg` and run `gprof`.
 - In the native build even `MINIDNA_CPU=plain` contains AVX-512, because the compiler uses it everywhere. For honest numbers use `./build.sh portable`.
+- The usual machines differ: some have AVX-512 VBMI (`triples`), some don't. `MINIDNA_CPU=avx512` shows what the others would do. A machine with VBMI was the first to show that the processor stops fetching ahead at the end of each page; look at memory before counting instructions.
 - The machine is noisy: compare old and new alternately, several times, and take the best or middle values. Never run the fuzzer at the same time.
 
 ## Add a method

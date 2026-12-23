@@ -8,14 +8,13 @@ void scan_lanes(const Genome *g, const Query *q, int64_t n, const SearchOptions 
 /* Its time for one query, in nanoseconds on one thread. */
 double scan_lanes_time(const Genome *g, const Query *q, int64_t k);
 
-/* About how long scan_seeds will take, in nanoseconds on one thread. */
-double scan_seeds_time(const Genome *g, const Query *q, int64_t n, int64_t k);
+/* About how long scan_seeds will take, in nanoseconds on one thread; some
+ * larger number if that is more than `limit`. */
+double scan_seeds_time(const Genome *g, const Query *q, int64_t n, int64_t k, double limit);
 
-/* For few queries, on processors with AVX-512 VBMI (else their time is infinite). */
+/* For few queries, on processors with AVX-512 VBMI (else its time is infinite). */
 void scan_triples(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows);
 double scan_triples_time(const Genome *g, const Query *q, int64_t n, int64_t k);
-void scan_bytes(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows);
-double scan_bytes_time(const Genome *g, const Query *q, int64_t n, int64_t k);
 /* For few queries, on every processor. */
 void scan_nibbles(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows);
 double scan_nibbles_time(const Genome *g, const Query *q, int64_t n, int64_t k);

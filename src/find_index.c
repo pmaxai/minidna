@@ -93,7 +93,7 @@ static double list_words(const Genome *g, const Query *q, uint32_t number, int64
     /* Open words have at least 4 letters inside their part and at most 2 errors, so
      * they are never made only of N, which the index leaves out. */
     Shape shape = {x->letters, x->step, true};
-    Cut cut = seeds_cut(q, k, shape, &(SeedCosts){PER_WORD, PER_CANDIDATE, (double)x->count}, estimate);
+    Cut cut = seeds_cut(q, k, shape, &(SeedCosts){PER_WORD, PER_CANDIDATE, (double)x->count}, INFINITY, estimate);
     if (!cut.parts || cut.words * PER_WORD > limit || *estimate > limit * SURELY) return INFINITY;
     seeds_list(seeds, q, number, k, cut, shape);
     /* where an exact part has further letters, hardly any place needs the real check */

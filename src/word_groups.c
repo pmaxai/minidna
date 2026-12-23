@@ -55,14 +55,16 @@ ALWAYS_INLINE double share_out(const Values *v, int64_t n, Values *group, int gr
     return all < 1 ? all : 1;
 }
 
-ALWAYS_INLINE int choose_rounds(Values *best, const Seed *s, int64_t n, Fields f, double round, double passed, double *passes) {
+ALWAYS_INLINE int choose_rounds(Values *best, const Seed *s, int64_t n, Fields f, LookCosts c, double *passes) {
+    static const double PER_SHARE = 6; /* for comparing a word with a group */
     Values *v = xmalloc((size_t)n * sizeof *v), group[MOST_GROUPS];
     double time = 0;
     int chosen = 0;
     n = join_words(v, s, n, f);
     for (int rounds = 1; rounds <= MOST_ROUNDS; rounds *= 2) {
-        if (chosen && rounds * round > time) break;
-        double p = share_out(v, n, group, GROUPS_PER_ROUND * rounds, f), t = rounds * round + p * passed;
+        double sharing = PER_SHARE * (double)n * GROUPS_PER_ROUND * rounds;
+        if (chosen && (time - rounds * c.round) * c.positions < sharing) break;
+        double p = share_out(v, n, group, GROUPS_PER_ROUND * rounds, f), t = rounds * c.round + p * c.passed;
         if (chosen && t >= time) continue;
         time = t, *passes = p, chosen = rounds;
         memcpy(best, group, sizeof *group * GROUPS_PER_ROUND * (size_t)rounds);
@@ -71,8 +73,8 @@ ALWAYS_INLINE int choose_rounds(Values *best, const Seed *s, int64_t n, Fields f
     return chosen;
 }
 
-int words_share_out(Values group[MOST_GROUPS], const Seed *s, int64_t n, Fields f, double round, double passed, double *passes) {
+int words_share_out(Values group[MOST_GROUPS], const Seed *s, int64_t n, Fields f, LookCosts c, double *passes) {
     /* with the number of fields known, the compiler makes much faster loops */
-    if (f.fields == 4) return choose_rounds(group, s, n, (Fields){4, 3}, round, passed, passes);
-    return choose_rounds(group, s, n, (Fields){6, 2}, round, passed, passes);
+    if (f.fields == 4) return choose_rounds(group, s, n, (Fields){4, 3}, c, passes);
+    return choose_rounds(group, s, n, (Fields){6, 2}, c, passes);
 }

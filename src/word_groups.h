@@ -17,9 +17,13 @@ typedef struct {
     int fields, letters; /* 12 letters together */
 } Fields;
 
+/* What looking costs, in nanoseconds. */
+typedef struct {
+    double positions, round, passed; /* how many are looked at; per position: a round, and passing */
+} LookCosts;
+
 /* Shares s[0..n) out among 8 groups per round; takes 1, 2, 4 or 8 rounds,
- * whatever costs least if a round takes `round` and a place that passes
- * `passed` nanoseconds. Returns the number of rounds; *passes gets the share
+ * whatever costs least, sharing out included. Returns the number of rounds; *passes gets the share
  * of positions that pass by chance. */
-int words_share_out(Values group[MOST_GROUPS], const Seed *s, int64_t n, Fields f, double round, double passed, double *passes);
+int words_share_out(Values group[MOST_GROUPS], const Seed *s, int64_t n, Fields f, LookCosts c, double *passes);
 #endif

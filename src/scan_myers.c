@@ -50,11 +50,13 @@ COMPILE_FOR(plain, )
 #if defined(__x86_64__)
 COMPILE_FOR(avx2, __attribute__((target("avx2,bmi2"))))
 COMPILE_FOR(avx512, __attribute__((target("avx512f,avx512bw,avx512dq,avx512vl,bmi2"))))
-static const LanesFn compare[4][2] = {{lanes16_plain, lanes8_plain}, {lanes16_plain, lanes8_plain},
-                                      {lanes16_avx2, lanes8_avx2}, {lanes16_avx512, lanes8_avx512}};
+static const LanesFn compare[CPU_LEVELS][2] = {{lanes16_plain, lanes8_plain}, {lanes16_plain, lanes8_plain},
+                                               {lanes16_avx2, lanes8_avx2}, {lanes16_avx512, lanes8_avx512},
+                                               {lanes16_avx512, lanes8_avx512}};
 #else
-static const LanesFn compare[4][2] = {{lanes16_plain, lanes8_plain}, {lanes16_plain, lanes8_plain},
-                                      {lanes16_plain, lanes8_plain}, {lanes16_plain, lanes8_plain}};
+static const LanesFn compare[CPU_LEVELS][2] = {{lanes16_plain, lanes8_plain}, {lanes16_plain, lanes8_plain},
+                                               {lanes16_plain, lanes8_plain}, {lanes16_plain, lanes8_plain},
+                                               {lanes16_plain, lanes8_plain}};
 #endif
 
 typedef struct {
@@ -106,7 +108,7 @@ static void do_part(void *ctx, int64_t task, int worker) {
 }
 
 double scan_lanes_time(const Genome *g, const Query *q, int64_t k) {
-    static const double narrow[4] = {1.3, 1.3, .6, .42}, wide[4] = {2.6, 2.6, 1.2, .7}; /* ns per letter, by cpu_level() */
+    static const double narrow[CPU_LEVELS] = {1.3, 1.3, .6, .42, .42}, wide[CPU_LEVELS] = {2.6, 2.6, 1.2, .7, .7}; /* ns per letter, by cpu_level() */
     Layout y = layout(g, q, k, 0);
     double words = (double)min64(q->words, 1 + (2 * k + 40) / 64);
     return (q->m <= 32 ? narrow : wide)[cpu_level()] * words * (double)((y.lane + y.before) * y.lanes * y.tasks);

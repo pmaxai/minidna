@@ -177,11 +177,11 @@ static int below(int n) { return (int)((seed = seed * 1103515245u + 12345u) >> 1
 
 /* a prepared pattern gives the same hits as opening and searching every text */
 static void test_prepared(void) {
-    static const char *const cpus[] = {"plain", "sse", "avx2", "best"};
+    static const char *const cpus[] = {"plain", "sse", "avx2", "avx512", "best"};
     static const char strange[] = "NnRacgtu \n\t-*";
     int64_t hits = 0;
     for (int round = 0; round < 4000 && !bad; round++) {
-        setenv("MINIDNA_CPU", cpus[round % 4], 1);
+        setenv("MINIDNA_CPU", cpus[round % 5], 1);
         int m = 1 + below(round % 9 ? 64 : 200), n = below(round % 11 ? 300 : 2100), letters = 1 + below(4);
         char pattern[201] = "", *text = malloc((size_t)n + 1); /* exactly, so that reading further is noticed */
         for (int i = 0; i < m; i++) pattern[i] = "GATC"[below(letters)];

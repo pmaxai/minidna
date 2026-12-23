@@ -15,7 +15,7 @@ A search has two steps:
 | `search.c` | picks the methods, runs both steps for batches of 1024 patterns |
 | `seeds.c` | cuts patterns into parts and lists the words that must stand near a hit |
 | `scan_seeds.c`, `word_filter.c` | scan method `seeds`: looks up all words of all patterns in one pass |
-| `scan_bytes.c`, `nibble_filter.c`, `byte_filter.c` | scan methods `nibbles` and `bytes`: seeds of few patterns, found up to 64 bytes at a time |
+| `scan_few.c`, `triple_filter.c`, `nibble_filter.c`, `word_groups.c` | scan methods `triples` and `nibbles`: seeds of few patterns, found up to 64 bytes at a time; sharing words out among groups |
 | `scan_myers.c`, `lanes_template.h` | scan method `lanes`: Myers' algorithm on 8 or 16 parts of the genome at once |
 | `index.c`, `find_index.c` | building the index; finding windows with it |
 | `check.c` | compares places where a word was found, 8 or 16 at a time |
@@ -31,10 +31,10 @@ A search has two steps:
 
 | Area | Methods |
 |---|---|
-| `SCAN` | `auto` (`nibbles`, `bytes` or `seeds`, whichever should be fastest), `seeds`, `nibbles`, `bytes` (all three use `lanes` for patterns that seeds don't help), `lanes`, `myers64` (everything is a window) |
+| `SCAN` | `auto` (`triples`, `nibbles` or `seeds`, whichever should be fastest), `seeds`, `triples` (fast with AVX-512 VBMI), `nibbles` (all three use `lanes` for patterns that seeds don't help), `lanes`, `myers64` (everything is a window) |
 | `INDEX` | `words`, `none` (always scan) |
 
-For tests and measurements: `MINIDNA_CPU=plain`, `sse` or `avx2` limits the instructions used, `MINIDNA_WORDS=LETTERS,STEP` fixes the words of the seed scan, `MINIDNA_TRACE=1` prints the time of every step to stderr.
+For tests and measurements: `MINIDNA_CPU=plain`, `sse`, `avx2` or `avx512` (without VBMI) limits the instructions used, `MINIDNA_WORDS=LETTERS,STEP` fixes the words of the seed scan, `MINIDNA_TRACE=1` prints the time of every step to stderr.
 
 ## Decisions
 
@@ -47,7 +47,7 @@ For tests and measurements: `MINIDNA_CPU=plain`, `sse` or `avx2` limits the inst
 - **The index is a sorted list of positions** (every 4th) with a table of the first letters. Words that begin alike lie together, so one index serves all shorter words. It knows how many places a pattern leads to, and the scan is used if that is faster.
 - **Slices and rounds in `verify.c`** keep memory limited however many hits there are, and split a long window over several threads.
 
-- **Rounds instead of exact filters.** `nibbles` looks at two letters at a time, which every processor can do 16 to 64 times at once. That says little about many words, so they are shared out among 8 to 64 groups, looked at 8 per round, and the number of rounds is picked by calculating how many places would pass.
+- **Rounds instead of exact filters.** `nibbles` looks at two letters at a time, which every processor can do 16 to 64 times at once. That says little about many words, so they are shared out among 8 to 64 groups, looked at 8 per round, and the number of rounds is picked by calculating how many places would pass. `triples` does the same with three letters at a time.
 - **Many short texts are one genome.** The library packs them one after another, a record for each, so that searching a column of a database runs at the speed of a genome.
 - **The library does not look at the environment.** `setting` (`util.c`) returns nothing there: the switches are for tests, and `getenv` took a third of a search in a short text.
 - **The library never ends the program.** `run_guarded` (`util.c`) keeps a list of all memory blocks of a call. When memory runs out, or the caller's callback wants to stop, it frees them and returns (`setjmp`/`longjmp`, one frame per thread). So the search code needs no error paths for memory. An open file is not in that list: if memory runs out in the moment of opening, its descriptor stays open. All names except those in `minidna.h` are hidden in `libminidna.a`.

@@ -60,10 +60,11 @@ static inline int64_t max64(int64_t a, int64_t b) { return a > b ? a : b; }
 typedef void (*TaskFn)(void *ctx, int64_t task, int worker);
 void run_tasks(int threads, int64_t tasks, TaskFn fn, void *ctx);
 
-/* 0: plain C, 1: SSSE3, 2: AVX2, 3: AVX-512 (F, BW, DQ, VL). MINIDNA_CPU=plain|sse|avx2
+/* 0: plain C, 1: SSSE3, 2: AVX2, 3: AVX-512 (F, BW, DQ, VL), 4: also VBMI and
+ * VBMI2 (shuffles of single bytes across 64). MINIDNA_CPU=plain|sse|avx2|avx512
  * lowers it, for tests and comparisons. */
+enum { CPU_LEVELS = 5 };
 int cpu_level(void);
-bool cpu_byte_tables(void); /* level 3 with AVX-512 VBMI and VBMI2: shuffles of 64 bytes with tables of 64 or more entries */
 
 /* The value of one of the MINIDNA_... variables, NULL if it is not set. The
  * library does not look at the environment: that takes longer than a search in

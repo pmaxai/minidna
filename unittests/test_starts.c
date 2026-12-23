@@ -14,7 +14,7 @@ static int below(int n) {
 }
 
 int main(void) {
-    static const char *const cpus[] = {"plain", "sse", "avx2", "best"};
+    static const char *const cpus[] = {"plain", "sse", "avx2", "avx512", "best"};
     enum { TEXT = 1500 };
     int64_t runs = 0;
     for (int round = 0; round < 6000; round++) {
@@ -38,7 +38,7 @@ int main(void) {
         int k = below(round % 2 ? m : m / 5 + 1);
         int32_t *cost = malloc((size_t)n * sizeof *cost), *len = malloc((size_t)n * 2 * sizeof *len);
         query_costs(&q, text, n, k, cost);
-        setenv("MINIDNA_CPU", cpus[round % 4], 1);
+        setenv("MINIDNA_CPU", cpus[round % 5], 1);
         Starts s;
         starts_init(&s);
         for (int j = 0; j < n; j++) {
@@ -50,7 +50,7 @@ int main(void) {
             for (int i = first; i < j; i++) {
                 int64_t want = query_length(&q, text, i + 1, cost[i]);
                 if (len[2 * (i - first)] == want) continue;
-                printf("round %d, %s: %d letters, %d errors, end %d of %d..%d: %d instead of %lld\n", round, cpus[round % 4], m, k, i, first, j,
+                printf("round %d, %s: %d letters, %d errors, end %d of %d..%d: %d instead of %lld\n", round, cpus[round % 5], m, k, i, first, j,
                        len[2 * (i - first)], (long long)want);
                 return 1;
             }

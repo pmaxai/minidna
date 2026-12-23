@@ -4,12 +4,12 @@
 #include <math.h>
 #include <string.h>
 
-const double TRIPLE_ROUND = .022, TRIPLE_PASSED = 3;
+const double TRIPLE_FIXED = .04, TRIPLE_ROUND = .022, TRIPLE_PASSED = 1.2;
 
-double triple_filter_make(TripleFilter *f, const Seed *s, int64_t n) {
+double triple_filter_make(TripleFilter *f, const Seed *s, int64_t n, int64_t positions) {
     Values group[MOST_GROUPS];
     double passes;
-    f->rounds = words_share_out(group, s, n, (Fields){TRIPLES, 3}, TRIPLE_ROUND, TRIPLE_PASSED, &passes);
+    f->rounds = words_share_out(group, s, n, (Fields){TRIPLES, 3}, (LookCosts){(double)positions, TRIPLE_ROUND, TRIPLE_PASSED}, &passes);
     memset(f->table, 0, sizeof f->table);
     for (int g = 0; g < 8 * f->rounds; g++)
         for (int i = 0; i < TRIPLES; i++)
@@ -88,9 +88,10 @@ static int64_t look_plain(const TripleFilter *f, const uint8_t *packed, int64_t 
     return n;
 }
 
-TripleFilterFn triple_filter(void) {
+TripleFilterFn triple_filter(int cpu_level) {
 #if defined(__x86_64__)
-    if (cpu_byte_tables()) return look_vbmi;
+    if (cpu_level >= 4) return look_vbmi;
 #endif
+    (void)cpu_level;
     return look_plain;
 }

@@ -1,6 +1,6 @@
 /* Looks for words of up to 12 letters that begin at a byte of the packed
  * genome (every 4th letter), 64 bytes at a time, like nibble_filter.h but with
- * three letters per look-up: AVX-512 VBMI has a shuffle with tables of 64
+ * three letters per look-up: AVX-512 VBMI (level 4) has a shuffle with tables of 64
  * entries. So a round takes 4 look-ups instead of 6, and each says more: many
  * more words, also of several queries, fit into one pass. */
 #ifndef TRIPLE_FILTER_H
@@ -14,12 +14,14 @@ typedef struct {
     int rounds;
 } TripleFilter;
 
-/* Nanoseconds per byte, for the cost model: for a round, and for a place that passes. */
-extern const double TRIPLE_ROUND, TRIPLE_PASSED;
+/* Nanoseconds per byte, for the cost model: whatever the number of rounds, for
+ * a round, and for a place that passes. */
+extern const double TRIPLE_FIXED, TRIPLE_ROUND, TRIPLE_PASSED;
 
-/* For the words s[0..n); picks the best number of rounds. Returns the expected
+/* For the words s[0..n); picks the best number of rounds for
+ * looking at so many positions. Returns the expected
  * share of positions that pass by chance. */
-double triple_filter_make(TripleFilter *f, const Seed *s, int64_t n);
+double triple_filter_make(TripleFilter *f, const Seed *s, int64_t n, int64_t positions);
 
 /* About that share, before the words are known: for `words` words of queries
  * cut into `parts` parts together. `chance`: that one of the words really
@@ -30,5 +32,5 @@ double triple_filter_guess(double words, double chance, int64_t parts, bool exac
  * readable) and writes the numbers of those where a word may begin; `out`
  * needs room for count + 64. Returns how many. */
 typedef int64_t (*TripleFilterFn)(const TripleFilter *f, const uint8_t *packed, int64_t count, uint16_t *out);
-TripleFilterFn triple_filter(void); /* fast only with cpu_byte_tables() */
+TripleFilterFn triple_filter(int cpu_level); /* fast only from level 4 on */
 #endif

@@ -58,9 +58,9 @@ COMPILE_FOR(plain, )
 #if defined(__x86_64__)
 COMPILE_FOR(avx2, __attribute__((target("avx2,bmi2"))))
 COMPILE_FOR(avx512, __attribute__((target("avx512f,avx512bw,avx512dq,avx512vl,bmi2"))))
-static const CompareFn (*const compare[4])[2] = {compare_plain, compare_plain, compare_avx2, compare_avx512};
+static const CompareFn (*const compare[CPU_LEVELS])[2] = {compare_plain, compare_plain, compare_avx2, compare_avx512, compare_avx512};
 #else
-static const CompareFn (*const compare[4])[2] = {compare_plain, compare_plain, compare_plain, compare_plain};
+static const CompareFn (*const compare[CPU_LEVELS])[2] = {compare_plain, compare_plain, compare_plain, compare_plain, compare_plain};
 #endif
 
 uint32_t rows_compare(const Rows *const *rows, const int64_t *at, int lanes, int64_t n, int64_t k, const uint8_t *packed, int level) {

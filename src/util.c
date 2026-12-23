@@ -273,7 +273,8 @@ static int find_cpu_level(void) {
     if (!__builtin_cpu_supports("avx512f") || !__builtin_cpu_supports("avx512bw") || !__builtin_cpu_supports("avx512dq") ||
         !__builtin_cpu_supports("avx512vl"))
         return 2;
-    return 3;
+    if (!__builtin_cpu_supports("avx512vbmi") || !__builtin_cpu_supports("avx512vbmi2")) return 3;
+    return 4;
 #else
     return 0;
 #endif
@@ -286,15 +287,8 @@ int cpu_level(void) {
     if (!strcmp(limit, "plain")) return 0;
     if (!strcmp(limit, "sse") && level > 1) return 1;
     if (!strcmp(limit, "avx2") && level > 2) return 2;
+    if (!strcmp(limit, "avx512") && level > 3) return 3;
     return level;
-}
-
-bool cpu_byte_tables(void) {
-#if defined(__x86_64__)
-    return cpu_level() >= 3 && __builtin_cpu_supports("avx512vbmi") && __builtin_cpu_supports("avx512vbmi2");
-#else
-    return false;
-#endif
 }
 
 double now_ms(void) {

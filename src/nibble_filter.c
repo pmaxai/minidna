@@ -7,11 +7,11 @@
 
 enum { NIBBLES = 6 };
 
-double nibble_filter_make(NibbleFilter *f, const Seed *s, int64_t n, int cpu_level) {
+double nibble_filter_make(NibbleFilter *f, const Seed *s, int64_t n, int cpu_level, int64_t positions) {
     NibbleCosts costs = nibble_filter_costs(cpu_level);
     Values best[MOST_GROUPS];
     double passes;
-    f->rounds = words_share_out(best, s, n, (Fields){NIBBLES, 2}, costs.round, costs.passed, &passes);
+    f->rounds = words_share_out(best, s, n, (Fields){NIBBLES, 2}, (LookCosts){(double)positions, costs.round, costs.passed}, &passes);
     memset(f->half, 0, sizeof f->half);
     for (int g = 0; g < 8 * f->rounds; g++)
         for (int b = 0; b < NIBBLES; b++)
@@ -39,7 +39,7 @@ double nibble_filter_guess(double words, double chance, int parts, bool exact, i
 /* --- looking -------------------------------------------------------------- */
 NibbleCosts nibble_filter_costs(int cpu_level) {
     /* plain C looks at all rounds at once */
-    static const NibbleCosts costs[4] = {{.85, .001, 3}, {.02, .08, 3}, {0, .042, 3}, {0, .032, 3}};
+    static const NibbleCosts costs[CPU_LEVELS] = {{.85, .001, 3}, {.02, .08, 3}, {0, .042, 3}, {0, .032, 3}, {0, .032, 3}};
     return costs[cpu_level];
 }
 

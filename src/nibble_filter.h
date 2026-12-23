@@ -26,9 +26,10 @@ typedef struct {
 } NibbleCosts;
 NibbleCosts nibble_filter_costs(int cpu_level);
 
-/* For the words s[0..n); picks the best number of rounds. Returns the expected
+/* For the words s[0..n); picks the best number of rounds for
+ * looking at so many positions. Returns the expected
  * share of positions that pass by chance. */
-double nibble_filter_make(NibbleFilter *f, const Seed *s, int64_t n, int cpu_level);
+double nibble_filter_make(NibbleFilter *f, const Seed *s, int64_t n, int cpu_level, int64_t positions);
 
 /* About that share, before the words are known. `chance`: that one of them
  * really stands somewhere. `exact`: they come from parts without errors, so
