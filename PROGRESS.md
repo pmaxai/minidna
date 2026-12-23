@@ -16,6 +16,7 @@ Benchmarks: README.md, perf/results.csv; `tools/compare.py` for a wider comparis
 None. Pick from "Next".
 
 ## Done (latest 10, newest first)
+- Patterns with N and the like are cut better: 61 guides with NGG, 4 errors 302 -> 189 ms.
 - **Parts with up to 3 errors**: searches with 27-30% errors 2-3 times as fast (1000 letters 270 errors 887 -> 364 ms, 100 letters 28 errors 240 -> 95).
 - **A word's own errors are taken off the limit of the letters next to it** (`Seed.errors`): searches with many errors up to twice as fast (300 patterns of 100 letters 20 errors 4.3 -> 2.2 s).
 - `ranks.c`: words looked up by rank instead of a hash: 1000 guides 285 -> 254 ms, with 4 errors 5.1 -> 3.1 s.
@@ -25,7 +26,6 @@ None. Pick from "Next".
 - **`lanes` with two vectors side by side**, letters transposed: 23 letters 6 errors 33 -> 25 ms, AVX2 80 -> 38.
 - Choosing a method for long queries takes a third of the time.
 - **`wave.c`: neighbouring blocks of one long query in a vector**: 10,000 letters, 1000 letters 40 errors 167 -> 84 us. Edlib is no longer faster anywhere in `tools/compare.py`.
-- An exact table of pairs of words for the seed scan: one load for two positions, 200 guides 95 -> 75 ms.
 
 ## Next (at most 10)
 - On a processor with slow gathers (`gather_data_sampling` says "Mitigation"): does the measurement in `word_filter_delay` lead to the right choices? `tools/sweep.py` with the portable build and avx2,avx512.

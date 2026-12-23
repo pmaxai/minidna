@@ -109,10 +109,9 @@ static Shape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k,
         for (int letters = MIN_LETTERS; letters <= most_letters(steps[s]); letters++) {
             double least = positions * per_position(letters, steps[s], 0, cpu, delay) * share, time = least, cost = 0, words = 0;
             if (least + fewest >= best_time) continue;
-            Cut cut = {0};
+            Cuts cuts = {0};
             for (int64_t i = 0; i < sample && time < best_time; i++) {
-                if (!i || !seeds_alike(use[i], use[i - 1]))
-                    cut = seeds_cut(use[i], k, (Shape){letters, steps[s], false}, &c, fmin(other[i], best_time - time), &cost);
+                Cut cut = seeds_cut_again(&cuts, use[i], k, (Shape){letters, steps[s], false}, &c, fmin(other[i], best_time - time), &cost);
                 if (cut.parts) time += cost, words += cut.words;
                 else time += other[i];
             }
@@ -227,12 +226,12 @@ void scan_seeds(const Genome *g, const Query *q, int64_t n, const SearchOptions 
     SeedCosts costs = {PER_WORD, PER_PLACE[cpu], PER_COMPARE[cpu], (double)g->letters / (double)max64(shape.step, 1), false};
     trace("words of %d letters at every %d. position", shape.letters, shape.step);
     Cut *cut = xcalloc((size_t)n, sizeof *cut);
+    Cuts cuts = {0};
     int64_t rest = 0; /* queries that are faster without seeds */
     double words = 0;
     for (int64_t i = 0; i < n; i++) {
         double cost;
-        if (i && seeds_alike(&q[i], &q[i - 1])) cut[i] = cut[i - 1];
-        else if (shape.step) cut[i] = seeds_cut(&q[i], o->k, shape, &costs, given ? INFINITY : scan_lanes_time(g, &q[i], o->k), &cost);
+        if (shape.step) cut[i] = seeds_cut_again(&cuts, &q[i], o->k, shape, &costs, given ? INFINITY : scan_lanes_time(g, &q[i], o->k), &cost);
         words += cut[i].words;
         if (!cut[i].parts) scan_lanes(g, &q[i], 1, o, &windows[i]), rest++;
     }

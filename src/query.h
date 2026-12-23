@@ -19,6 +19,7 @@ typedef struct {
     int64_t m;       /* letters */
     uint8_t *set;    /* per letter, see pattern.h */
     bool plain;      /* only A, C, G, T: every set has one letter */
+    uint64_t choices; /* a hash of how many letters each set has; 0 if plain */
     int64_t words;   /* (m + 63) / 64 */
     uint64_t *eq;    /* eq[code * words + w], code 0-4; bit i: letter i matches */
     Rows rows;       /* up to 64 letters */

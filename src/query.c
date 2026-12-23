@@ -34,6 +34,7 @@ void query_make(Query *q, const Pattern *p, int64_t number, int strand) {
     for (int64_t i = 0; i < m; i++) q->set[i] = strand ? complement_set(p->set[m - 1 - i]) : p->set[i];
     for (int64_t i = 0; i < m; i++)
         if (q->set[i] & (q->set[i] - 1)) q->plain = false;
+    for (int64_t i = 0; i < m && !q->plain; i++) q->choices = (q->choices + (uint64_t)__builtin_popcount(q->set[i])) * 0x9e3779b97f4a7c15u;
     for (int64_t i = 0; i < m; i += 8) {
         int64_t left = m - i;
         uint64_t x = load8(q->set + i, left), y = load8(q->set + max64(left - 8, 0), left);

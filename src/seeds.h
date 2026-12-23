@@ -60,11 +60,14 @@ typedef struct {
 
 typedef struct {
     int32_t start, len, errors;
+    int32_t skip; /* its words begin so many letters behind its start, or up to `step` - 1 more */
+    bool plain;   /* only A, C, G, T */
 } Part;
 
 /* How to cut one query. parts = 0: seeds don't help this query. */
 typedef struct {
     int parts;
+    bool back;     /* parts with more errors than others are the last ones, not the first */
     double words;  /* how many words that makes, about */
     double chance; /* that one of them stands at a random position, about */
     double check;  /* the time for checking a place where one of them stands, on average */
@@ -92,8 +95,18 @@ typedef struct {
  * are of no interest: if there is no better one, there are no parts and *cost
  * is infinite. */
 Cut seeds_cut(const Query *q, int64_t k, Shape s, const SeedCosts *c, double limit, double *cost);
-/* Whether two queries have the same cut. */
-static inline bool seeds_alike(const Query *a, const Query *b) { return a->m == b->m && a->plain && b->plain; }
+/* Whether two queries have the same cut (should the hashes of different ones be equal, it costs only time). */
+static inline bool seeds_alike(const Query *a, const Query *b) { return a->m == b->m && a->plain == b->plain && a->choices == b->choices; }
+
+/* The last two cuts for one shape: with letters like N the strands differ, and they take turns. {0} at first. */
+typedef struct {
+    const Query *q[2];
+    Cut cut[2];
+    double cost[2];
+    int next;
+} Cuts;
+/* The same as seeds_cut, but does nothing if a query like this one was among the last two. */
+Cut seeds_cut_again(Cuts *last, const Query *q, int64_t k, Shape s, const SeedCosts *c, double limit, double *cost);
 
 /* Appends the words of a query and what belongs to them. */
 void seeds_list(Seeds *out, const Query *q, uint32_t index, int64_t k, Cut cut, Shape s);
