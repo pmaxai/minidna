@@ -86,10 +86,15 @@ static void do_group(void *ctx, int64_t task, int worker) {
 
 /* Listing words only to see that there are too many takes long, too. So a query
  * is given up when the estimate is this much above the limit. */
-static const double SURELY = 1.5;
+static const double SURELY = 1.2;
 
-/* Lists the words of a query if looking them up takes less than `limit` ns.
- * *estimate gets the time expected before listing them. */
+/* Lists the words of a query if looking them up takes less than `limit` ns, and
+ * returns that time. *estimate gets the time expected before listing them.
+ *
+ * The limit is the time of a scan, which is estimated as if the genome were
+ * random. In a real one, repeats make more places, and the index knows them
+ * all; but a scan would have to check them, too, though faster, because it
+ * meets them in order. So half of what goes beyond the estimate counts. */
 static double list_words(const Genome *g, const Query *q, uint32_t number, int64_t k, double limit, Seeds *seeds, double *estimate,
                          bool *damaged) {
     const Index *x = &g->index;
@@ -107,6 +112,7 @@ static double list_words(const Genome *g, const Query *q, uint32_t number, int64
         if (!find_word(x, seeds->s[i].word, seeds->s[i].letters, &a, &b)) *damaged = true;
         else time += PER_WORD + (double)(b - a) * (seeds->s[i].len ? exact : check);
     }
+    if (time > *estimate) time = (time + *estimate) / 2;
     if (time > limit) seeds->count = before;
     return time > limit ? INFINITY : time;
 }
@@ -136,6 +142,21 @@ static double list_queries(const Genome *g, const Query *q, int64_t n, int64_t k
     return total;
 }
 
+static bool all_alike(const Query *q, int64_t n) {
+    for (int64_t i = 1; i < n; i++)
+        if (!seeds_alike(&q[i], &q[0])) return false;
+    return true;
+}
+
+/* How many places the words lead to. */
+static double count_places(const Index *x, const Seeds *s) {
+    double n = 0;
+    uint32_t a, b;
+    for (int64_t i = 0; i < s->count; i++)
+        if (find_word(x, s->s[i].word, s->s[i].letters, &a, &b)) n += b - a;
+    return n;
+}
+
 /* The expected time of a scan for the queries that are not found. */
 static double rest_time(const Genome *g, const Query *q, int64_t n, int64_t k, const bool *found, TimeFn scan_time) {
     Query *rest = xmalloc((size_t)n * sizeof *rest);
@@ -154,9 +175,9 @@ bool find_with_index(const Genome *g, const Query *q, int64_t n, const SearchOpt
     int64_t left_out;
     double scan = scan_time(g, q, n, o->k);
     double total = list_queries(g, q, n, o->k, scan, true, &seeds, found, &left_out, &damaged);
-    if (left_out == n) seeds.count = 0;
+    if (left_out == n || (total == INFINITY && all_alike(q, n))) seeds.count = 0;
     else if (total == INFINITY && !damaged) {
-        /* Perhaps only some are slow. But a scan for these takes nearly as long as
+        /* Perhaps only some are slow, long ones or short ones. But a scan for these takes nearly as long as
          * one for all, unless there are very many. */
         total = list_queries(g, q, n, o->k, scan / (double)n, false, &seeds, found, &left_out, &damaged);
         if (left_out && seeds.count && total + rest_time(g, q, n, o->k, found, scan_time) > scan) seeds.count = 0;
@@ -172,7 +193,7 @@ bool find_with_index(const Genome *g, const Query *q, int64_t n, const SearchOpt
             l.check[i].doubt = true;
         }
         /* Reading ahead (128 KB at a time) only pays off when most of the file gets touched. */
-        genome_expect(g, g->map && total / per_candidate() < (double)(g->map->size >> 17));
+        genome_expect(g, g->map && count_places(&g->index, &seeds) < (double)(g->map->size >> 17));
         run_tasks(o->threads, (seeds.count + GROUP - 1) / GROUP, do_group, &l);
         genome_expect(g, false);
         damaged = atomic_load(&l.damaged);
