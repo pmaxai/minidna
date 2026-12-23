@@ -12,14 +12,14 @@ Milliseconds per pattern, one thread, forward strand, all hits (2 cores, Intel X
 
 | Genome | Pattern | minidna, FASTA | packed | index | Edlib | Sassy |
 |---|---|---|---|---|---|---|
-| *E. coli*, 4.9 million letters | 23 letters, 3 errors | 0.40 | 0.27 | 0.23 | 33 | 3.94 |
-| | 100 letters, 4 errors | 0.36 | 0.17 | 0.14 | 33 | 3.91 |
-| | 1000 letters, 40 errors | 1.08 | 0.50 | 0.51 | 47 | 13.6 |
-| | 200 patterns of 23 letters, 3 errors | 0.07 | 0.05 | 0.04 | | 3.87 |
-| synthetic, 100 million letters | 23 letters, 3 errors | 4.74 | 2.35 | 0.81 | 641 | 164 |
-| | 100 letters, 4 errors | 2.87 | 0.48 | 0.15 | 659 | 220 |
-| | 1000 letters, 40 errors | 7.23 | 1.67 | 0.52 | 1007 | 250 |
-| | 200 patterns of 23 letters, 3 errors | 0.44 | 0.35 | 0.35 | | |
+| *E. coli*, 4.9 million letters | 23 letters, 3 errors | 0.52 | 0.30 | 0.28 | 32 | 3.91 |
+| | 100 letters, 4 errors | 0.31 | 0.17 | 0.15 | 33 | 3.91 |
+| | 1000 letters, 40 errors | 0.82 | 0.46 | 0.59 | 48 | 13.6 |
+| | 200 patterns of 23 letters, 3 errors | 0.05 | 0.04 | 0.04 | | 3.89 |
+| synthetic, 100 million letters | 23 letters, 3 errors | 4.67 | 2.45 | 0.80 | 929 | 168 |
+| | 100 letters, 4 errors | 3.10 | 0.52 | 0.24 | 693 | 227 |
+| | 1000 letters, 40 errors | 9.09 | 1.86 | 0.54 | 1032 | 318 |
+| | 200 patterns of 23 letters, 3 errors | 0.41 | 0.29 | 0.31 | | |
 
 The rows without a number of patterns use 10 patterns (4 for 1000 letters), and minidna answers them all in one pass while the others take one after the other. With a single pattern in the packed 100 million letters, minidna needs 5.3 ms for 23 letters and 3.8 ms for 100 letters (1.6 and 1.0 ms with the index, from start to exit), Sassy 164 and 220 ms. Without VBMI a single pattern takes up to twice as long, with only AVX2 up to three times.
 

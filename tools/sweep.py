@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Does the cost model pick the fastest scan method? Times each one and `auto`
-(both strands, best of 5) for many kinds of pattern, and marks where `auto` is
+(both strands, best of 5, fewer if it takes long) for many kinds of pattern, and marks where `auto` is
 more than 15% behind the best, or once took far longer than usual.
   tools/sweep.py BINARY GENOME.mdna GENOME.fa [avx2,sse,...]
 For anything but the best instructions, use a binary of `./build.sh portable`."""
@@ -24,6 +24,7 @@ def measure(method, k, level, patterns):
         start = time.perf_counter()
         subprocess.run([binary, "search", "--count", "--all", "-k", str(k), "-f", patterns, genome], stdout=subprocess.DEVNULL, env=env, check=True)
         all_ms.append((time.perf_counter() - start) * 1e3)
+        if sum(all_ms) > 2000: break
     if method == "auto" and max(all_ms) > 3 * min(all_ms) + 5: print(f"auto took {min(all_ms):.1f} to {max(all_ms):.1f} ms: does it always choose the same?")
     return min(all_ms)
 

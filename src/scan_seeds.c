@@ -28,18 +28,28 @@ static const double SECOND_CACHE = 130000; /* with more words the table and the 
 /* More words are looked for in several passes: otherwise memory is too slow for them. */
 static const double MOST_WORDS = 1500000;
 static double passes_for(double words) { return ceil(fmax(words, 1) / MOST_WORDS); }
-static double per_position(int step, double words, int cpu) { /* see also word_filter_delay */
+/* Larger tables of pairs don't fit into the second cache. */
+static bool use_pairs(int letters, int step) { return step <= 2 && letters >= step && pair_table_size(letters, step) <= 1 << 20; }
+
+/* For looking at one position; `delay`: see word_filter_delay. */
+static double per_position(int letters, int step, double words, int cpu, double delay) {
+    if (use_pairs(letters, step)) { /* one load for two positions */
+        static const double base[CPU_LEVELS] = {1.1, 1.1, .24, .2, .2}, more[CPU_LEVELS] = {.05, .05, .025, .045, .045};
+        double larger = fmax(0, log2((double)pair_table_size(letters, step) / 65536)), share = words / (double)(1ull << 2 * letters);
+        return base[cpu] + more[cpu] * larger + (cpu == 2 ? fmin(.2, 30 * share) : 0) + delay / 2;
+    }
     static const double base[CPU_LEVELS] = {1.75, 1.75, .47, .37, .36}, more[CPU_LEVELS] = {.025, .025, .012, .011, .008};
     double size = words > 5000 ? .12 * log2(words / 5000) : 0; /* the table leaves the first cache */
     if (words > SECOND_CACHE) size += log2(words / SECOND_CACHE);
     if (cpu >= 2 && step > 16) size += .35; /* letters loaded one by one */
-    return base[cpu] + size + more[cpu] * step;
+    return base[cpu] + size + more[cpu] * step + delay;
 }
 
 /* The words of all seeds. */
 typedef struct {
     Buckets buckets;
-    uint32_t *bits;
+    uint32_t *bits; /* one of these two, the other is NULL */
+    void *pairs;
     int shift;  /* as in WordFilter */
     bool often; /* the same */
 } Table;
@@ -85,10 +95,10 @@ static Shape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k,
     best_time = fmin(best_time, limit * share) - FIXED * share;
     double delay = word_filter_delay(cpu);
     for (size_t s = 0; s < sizeof steps / sizeof *steps; s++) {
-        double positions = (double)g->letters / steps[s], least = positions * (delay + per_position(steps[s], 0, cpu)) * share;
+        double positions = (double)g->letters / steps[s];
         SeedCosts c = {PER_WORD, PER_PLACE[cpu], PER_COMPARE[cpu], positions, true};
-        for (int letters = MIN_LETTERS; letters <= most_letters(steps[s]) && least < best_time; letters++) {
-            double time = least, cost = 0, words = 0;
+        for (int letters = MIN_LETTERS; letters <= most_letters(steps[s]); letters++) {
+            double least = positions * per_position(letters, steps[s], 0, cpu, delay) * share, time = least, cost = 0, words = 0;
             Cut cut = {0};
             for (int64_t i = 0; i < sample && time < best_time; i++) {
                 if (!i || !seeds_alike(use[i], use[i - 1]))
@@ -97,7 +107,8 @@ static Shape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k,
                 else time += other[i];
             }
             double passes = passes_for(words / share), each = words / share / passes;
-            time += positions * (delay + per_position(steps[s], each, cpu)) * passes * share - least;
+            time += positions * per_position(letters, steps[s], each, cpu, delay) * passes * share - least;
+            if (use_pairs(letters, steps[s])) time += .1 * (double)pair_table_size(letters, steps[s]) * passes * share; /* emptying the table */
             /* the seed of a candidate then has to be loaded first */
             if (each > SECOND_CACHE) time += positions * words / word_count(letters) * 5 * log2(each / SECOND_CACHE);
             if (time < best_time) best_time = time, best = (Shape){letters, steps[s], false};
@@ -114,12 +125,19 @@ double scan_seeds_time(const Genome *g, const Query *q, int64_t n, int64_t k, do
 }
 
 /* --- the table ------------------------------------------------------------ */
-static Table make_table(const Seeds *s, int letters) {
+static Table make_table(const Seeds *s, int letters, int step) {
     int bits = MIN_BITS; /* 32 per word, but only 16 where the table is larger than half of the second cache */
     while (bits < MAX_BITS && s->count << (bits < LARGE_BITS ? 5 : 4) > 1ll << bits) bits++;
-    Table t = {buckets_make(s->s, s->count, bits > 12 + 4 ? bits - 4 : 12), xcalloc((size_t)1 << (bits - 5), 4), 32 - bits, false};
+    Table t = {buckets_make(s->s, s->count, bits > 12 + 4 ? bits - 4 : 12), NULL, NULL, 32 - bits, false};
     double count = (double)s->count, marked = 1 - exp(-2 * count / (double)(1ll << bits)); /* share of the bits */
     t.often = marked * marked + count / word_count(letters) > .01;
+    if (use_pairs(letters, step)) {
+        t.pairs = xcalloc(1, pair_table_size(letters, step) + 4);
+        t.often = count / word_count(letters) > .01;
+        for (int64_t i = 0; i < s->count; i++) pair_mark(t.pairs, s->s[i].word, letters, step);
+        return t;
+    }
+    t.bits = xcalloc((size_t)1 << (bits - 5), 4);
     for (int64_t i = 0; i < s->count; i++) t.bits[(s->s[i].word * WORD_HASH >> t.shift) / 32] |= word_bits(s->s[i].word, t.shift);
     return t;
 }
@@ -132,7 +150,7 @@ static void do_chunk(void *ctx, int64_t task, int worker) {
     int step = c->shape.step;
     uint32_t found[BLOCK + 16];
     int64_t from = task * c->chunk * step, end = min64(from + c->chunk * step, c->g->letters);
-    WordFilter f = {packed, c->shape.letters, step, c->table.bits, c->table.shift, c->table.often};
+    WordFilter f = {packed, c->shape.letters, step, c->table.bits, c->table.shift, c->table.pairs, c->table.often};
     checker_begin(check, from, end);
     while (from < end) {
         int64_t count = min64((end - from) / step / 64 * 64, BLOCK);
@@ -152,7 +170,8 @@ static void do_chunk(void *ctx, int64_t task, int worker) {
 /* One pass over the genome for all seeds. */
 static void look_for(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Shape shape, Seeds *seeds,
                      Windows *windows) {
-    Scan c = {.g = g, .shape = shape, .table = make_table(seeds, shape.letters), .filter = word_filter(cpu_level())};
+    Scan c = {.g = g, .shape = shape, .table = make_table(seeds, shape.letters, shape.step)};
+    c.filter = word_filter(cpu_level(), c.table.pairs);
     int64_t chunk = o->piece ? o->piece : CHUNK;
     c.chunk = (chunk / shape.step / 64 + 1) * 64;
     c.check = xmalloc((size_t)o->threads * sizeof *c.check);
@@ -163,7 +182,7 @@ static void look_for(const Genome *g, const Query *q, int64_t n, const SearchOpt
     trace("scanned");
     checkers_finish(c.check, o->threads, windows);
     xfree(c.check);
-    xfree(c.table.bits);
+    xfree(c.table.bits), xfree(c.table.pairs);
     buckets_free(&c.table.buckets);
 }
 

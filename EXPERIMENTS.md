@@ -35,6 +35,7 @@
 | scan | lanes: 32 lanes of 16 bits for up to 16 letters, text for 4 blocks loaded at once; lanes not a power of 2 apart (4%); `-mtune=generic` instead of the order of instructions for this Xeon (5-15%) | default | 100m letters, 14 letters 3 errors 80 -> 60 ms (AVX2 144 -> 93, SSE 269 -> 174) | see git log |
 | check | cost model: a place costs a part that every place needs and one for comparing, each measured | default | expected and real time within 25% for nearly all of 41 kinds of pattern, with and without index | see git log |
 | scan | choosing: for more than 8 parts, costs of a cut from averages instead of making the parts | default | 1000 letters 200 errors: 0.4 -> 0.12 ms; ecoli, 300 letters 60 errors 7.2 -> 5.0 ms in all | see git log |
+| scan | seeds, steps 1 and 2, words up to 11 letters: an exact table of pairs of neighbouring words, one load for two positions, no false hits (`word_filter.h`) | default where the table has at most 1 MB; else the Bloom filter | per position 0.59 -> 0.37 ns; 100m letters, 200 guides 95 -> 75 ms, 50 guides 46 -> 36, 1000 letters 200 errors 102 -> 84. With tables of 4 MB (12 letters, step 1) slower: 84 -> 106 ms | see git log |
 
 Status is one of: default, kept, dropped, returned, in progress.
 

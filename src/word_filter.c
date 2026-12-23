@@ -23,8 +23,110 @@ static int64_t filter_plain(const WordFilter *f, int64_t from, int64_t count, ui
     return n;
 }
 
+void pair_mark(void *table, uint32_t word, int letters, int step) {
+    const uint32_t middle = word_mask(letters - step);
+    if (step == 1) {
+        uint8_t *t = table;
+        t[word >> 2] |= (uint8_t)(1 << (word & 3));
+        t[word & middle] |= (uint8_t)(16 << (word >> 2 * (letters - 1)));
+    } else {
+        uint32_t *t = table;
+        t[word >> 4] |= 1u << (word & 15);
+        t[word & middle] |= 1u << (16 + (word >> 2 * (letters - 2)));
+    }
+}
+
+static int64_t pairs_plain(const WordFilter *f, int64_t from, int64_t count, uint32_t *out) {
+    int64_t n = 0;
+    const uint8_t *p = f->packed + from / 4;
+    const int step = f->step, end = 2 * f->letters;
+    const uint32_t middle = word_mask(f->letters - step), side = step == 1 ? 3 : 15, second = step == 1 ? 4 : 16;
+    for (int64_t i = 0; i < count * step / 4; i++) {
+        uint32_t v, at = (uint32_t)i * 4;
+        memcpy(&v, p + i, 4);
+        for (int r = 0; r < 4; r += 2 * step, v >>= 4) {
+            uint32_t entry = step == 1 ? ((const uint8_t *)f->pairs)[v >> 2 & middle] : ((const uint32_t *)f->pairs)[v >> 4 & middle];
+            out[n] = at + (uint32_t)r;
+            n += entry >> (v & side) & 1;
+            out[n] = at + (uint32_t)(r + step);
+            n += entry >> ((v >> end & side) + second) & 1;
+        }
+    }
+    return n;
+}
+
 #if defined(__x86_64__)
 #include <immintrin.h>
+
+__attribute__((target("avx512f,avx512bw,avx512dq,avx512vl"))) static int64_t pairs_avx512(const WordFilter *f, int64_t from,
+                                                                                           int64_t count, uint32_t *out) {
+    int64_t n = 0;
+    const uint8_t *p = f->packed + from / 4;
+    const int step = f->step;
+    const __m512i middle = _mm512_set1_epi32((int)word_mask(f->letters - step)), side = _mm512_set1_epi32(step == 1 ? 3 : 15);
+    const __m512i first = _mm512_set1_epi32(1), second = _mm512_set1_epi32(step == 1 ? 16 : 1 << 16);
+    const __m128i skip = _mm_cvtsi32_si128(2 * step), end = _mm_cvtsi32_si128(2 * f->letters);
+    const __m512i lane = _mm512_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+    const __m512i dwords = _mm512_add_epi32(_mm512_and_si512(lane, _mm512_set1_epi32(3)), _mm512_srli_epi32(lane, 2));
+    const __m512i shuffle = _mm512_add_epi32(_mm512_mullo_epi32(_mm512_and_si512(lane, _mm512_set1_epi32(3)), _mm512_set1_epi32(0x01010101)),
+                                             _mm512_set1_epi32(0x03020100));
+    __m512i at = _mm512_slli_epi32(lane, 2);
+    for (int64_t i = 0; i < count * step / 4; i += 16, p += 16, at = _mm512_add_epi32(at, _mm512_set1_epi32(64))) {
+        fetch_ahead(p, 16);
+        __m512i v = _mm512_shuffle_epi8(_mm512_permutexvar_epi32(dwords, _mm512_loadu_si512(p)), shuffle), pos = at;
+        for (int r = 0; r < 4; r += 2 * step, v = _mm512_srli_epi32(v, 4), pos = _mm512_add_epi32(pos, _mm512_set1_epi32(2))) {
+            __m512i m = _mm512_and_si512(_mm512_srl_epi32(v, skip), middle);
+            __m512i entry = step == 1 ? _mm512_i32gather_epi32(m, f->pairs, 1) : _mm512_i32gather_epi32(m, f->pairs, 4);
+            __mmask16 a = _mm512_test_epi32_mask(entry, _mm512_sllv_epi32(first, _mm512_and_si512(v, side)));
+            __mmask16 b = _mm512_test_epi32_mask(entry, _mm512_sllv_epi32(second, _mm512_and_si512(_mm512_srl_epi32(v, end), side)));
+            _mm512_storeu_si512(out + n, _mm512_maskz_compress_epi32(a, pos));
+            n += __builtin_popcount(a);
+            _mm512_storeu_si512(out + n, _mm512_maskz_compress_epi32(b, _mm512_add_epi32(pos, _mm512_set1_epi32(step))));
+            n += __builtin_popcount(b);
+        }
+    }
+    return n;
+}
+
+/* Writes those of the 8 positions whose bits are set in `hit`, without a
+ * branch: how many there are can't be guessed. Room for 8 is needed. */
+__attribute__((target("avx2,bmi2,popcnt"), always_inline)) static inline int64_t write_hits(uint32_t *out, __m256i pos, unsigned hit) {
+    uint64_t lanes = _pext_u64(0x0706050403020100u, _pdep_u64(hit, 0x0101010101010101u) * 255);
+    _mm256_storeu_si256((__m256i *)(void *)out, _mm256_permutevar8x32_epi32(pos, _mm256_cvtepu8_epi32(_mm_cvtsi64_si128((int64_t)lanes))));
+    return _mm_popcnt_u32(hit);
+}
+
+__attribute__((target("avx2,bmi2,popcnt"), always_inline)) static inline int64_t look_pairs_avx2(const WordFilter *f, int64_t from,
+                                                                                                int64_t count, uint32_t *out, const bool often) {
+    int64_t n = 0;
+    const uint8_t *p = f->packed + from / 4;
+    const int step = f->step;
+    const __m256i middle = _mm256_set1_epi32((int)word_mask(f->letters - step)), side = _mm256_set1_epi32(step == 1 ? 3 : 15);
+    /* the wanted bit to the top */
+    const __m256i first = _mm256_set1_epi32(31), second = _mm256_set1_epi32(step == 1 ? 27 : 15);
+    const __m128i skip = _mm_cvtsi32_si128(2 * step), end = _mm_cvtsi32_si128(2 * f->letters);
+    const __m256i dwords = _mm256_setr_epi32(0, 1, 2, 3, 1, 2, 3, 4);
+    const __m256i shuffle = _mm256_setr_epi32(0x03020100, 0x04030201, 0x05040302, 0x06050403, 0x03020100, 0x04030201, 0x05040302, 0x06050403);
+    __m256i at = _mm256_setr_epi32(0, 4, 8, 12, 16, 20, 24, 28);
+    for (int64_t i = 0; i < count * step / 4; i += 8, p += 8, at = _mm256_add_epi32(at, _mm256_set1_epi32(32))) {
+        fetch_ahead(p, 8);
+        __m256i v = _mm256_shuffle_epi8(_mm256_permutevar8x32_epi32(_mm256_loadu_si256((const __m256i *)(const void *)p), dwords), shuffle), pos = at;
+        for (int r = 0; r < 4; r += 2 * step, v = _mm256_srli_epi32(v, 4), pos = _mm256_add_epi32(pos, _mm256_set1_epi32(2))) {
+            __m256i m = _mm256_and_si256(_mm256_srl_epi32(v, skip), middle);
+            __m256i entry = step == 1 ? _mm256_i32gather_epi32(f->pairs, m, 1) : _mm256_i32gather_epi32(f->pairs, m, 4);
+            __m256i a = _mm256_sllv_epi32(entry, _mm256_sub_epi32(first, _mm256_and_si256(v, side)));
+            __m256i b = _mm256_sllv_epi32(entry, _mm256_sub_epi32(second, _mm256_and_si256(_mm256_srl_epi32(v, end), side)));
+            if (!often && _mm256_testz_si256(_mm256_or_si256(a, b), _mm256_set1_epi32(INT32_MIN))) continue;
+            n += write_hits(out + n, pos, (unsigned)_mm256_movemask_ps(_mm256_castsi256_ps(a)));
+            n += write_hits(out + n, _mm256_add_epi32(pos, _mm256_set1_epi32(step)), (unsigned)_mm256_movemask_ps(_mm256_castsi256_ps(b)));
+        }
+    }
+    return n;
+}
+
+__attribute__((target("avx2,bmi2,popcnt"))) static int64_t pairs_avx2(const WordFilter *f, int64_t from, int64_t count, uint32_t *out) {
+    return f->often ? look_pairs_avx2(f, from, count, out, true) : look_pairs_avx2(f, from, count, out, false);
+}
 
 static inline int at4(const uint8_t *p) {
     int v;
@@ -148,11 +250,11 @@ double word_filter_delay(int cpu_level) {
 #endif
 }
 
-WordFilterFn word_filter(int cpu_level) {
+WordFilterFn word_filter(int cpu_level, bool pairs) {
 #if defined(__x86_64__)
-    if (cpu_level >= 3) return filter_avx512;
-    if (cpu_level >= 2) return filter_avx2;
+    if (cpu_level >= 3) return pairs ? pairs_avx512 : filter_avx512;
+    if (cpu_level >= 2) return pairs ? pairs_avx2 : filter_avx2;
 #endif
     (void)cpu_level;
-    return filter_plain;
+    return pairs ? pairs_plain : filter_plain;
 }

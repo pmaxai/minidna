@@ -16,6 +16,7 @@ Benchmarks: README.md, perf/results.csv; `tools/compare.py` for a wider comparis
 None. Pick from "Next".
 
 ## Done (latest 10, newest first)
+- An exact table of pairs of words for the seed scan: one load for two positions, 200 guides 95 -> 75 ms.
 - Choosing the parts of long queries with many errors takes a third of the time.
 - `lanes`: 32 at once for up to 16 letters; costs of places measured again, expected and real time now agree within about 25%.
 - Several passes when there are very many words (1000 patterns with 4 errors: 6.1 -> 3.2 s).
@@ -25,7 +26,6 @@ None. Pick from "Next".
 - A section of 64 letters next to the part instead of around it.
 - `buckets.c`: words looked up without branches; `sections.c`: 8 to 16 letters next to the word first, 32 places at a time. 200 guides 126 -> 100 ms.
 - `nibbles`: 30% faster by leaving out one `if`.
-- Checker: exact parts with one load, query masks 8 letters at a time.
 
 ## Next (at most 10)
 - Short texts with long patterns (10,000 letters, 1000 letters 40 errors): Edlib is a little faster. `scan_lanes_time` leaves out that a real hit makes all lanes compute all rows; `verify.c` then does the same again, one letter at a time.

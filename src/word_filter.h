@@ -2,10 +2,18 @@
  * whose hash is marked in a bit table? In plain C, AVX2 and AVX-512.
  *
  * Every word marks two bits of the same entry (a "blocked" Bloom filter, Putze,
- * Sanders & Singler 2007): one load tells both. */
+ * Sanders & Singler 2007): one load tells both.
+ *
+ * Or, for steps 1 and 2 and words that are not too long, without false hits and
+ * with half as many loads ("pairs"): the words at two neighbouring positions
+ * share all letters but `step` at each end. So one entry for the letters in the
+ * middle tells which words exist with other letters before them (first
+ * position) and behind them (second position): 4 + 4 bits for step 1, 16 + 16
+ * for step 2. */
 #ifndef WORD_FILTER_H
 #define WORD_FILTER_H
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 typedef struct {
@@ -14,6 +22,7 @@ typedef struct {
     int step;              /* 1, 2 or a multiple of 4: distance of the positions */
     const uint32_t *bits;  /* the table: word_bits() of bits[hash / 32] */
     int shift;             /* 32 - log2(size of the table in bits); 5 to 27 */
+    const void *pairs;     /* the other kind of table (pair_mark), 4 more bytes readable, or NULL */
     bool often;            /* whether more than about one of 100 positions is found: changes only the speed */
 } WordFilter;
 
@@ -23,7 +32,11 @@ typedef struct {
  * 4, count of 64). Writes the positions, minus `from`, in roughly rising
  * order; `out` needs room for count + 16. Returns how many. */
 typedef int64_t (*WordFilterFn)(const WordFilter *f, int64_t from, int64_t count, uint32_t *out);
-WordFilterFn word_filter(int cpu_level);
+WordFilterFn word_filter(int cpu_level, bool pairs);
+
+/* The size of the table of pairs, and how to mark a word in it. */
+static inline size_t pair_table_size(int letters, int step) { return step == 1 ? (size_t)1 << 2 * (letters - 1) : (size_t)4 << 2 * (letters - 2); }
+void pair_mark(void *table, uint32_t word, int letters, int step);
 
 /* How many nanoseconds longer than on a fast processor this one takes per
  * position. The filter loads the table's entries with "gather" instructions,
