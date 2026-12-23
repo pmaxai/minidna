@@ -1,6 +1,7 @@
 /* The command line. See SPEC.md "Command line". */
 #include "genome.h"
 #include "pattern.h"
+#include "output.h"
 #include "print.h"
 #include "search.h"
 #include "shell.h"
@@ -105,7 +106,7 @@ static bool cmd_search(Args *a, int argc, char **argv) {
         out_int(count[i]);
         out_char('\n');
     }
-    free(count);
+    xfree(count);
     printer_free(&p);
     genome_close(&g);
     trace("closed");

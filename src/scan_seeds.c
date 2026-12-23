@@ -21,6 +21,7 @@ enum {
 /* Nanoseconds, measured on one processor with tools/words.sh; only their
  * proportions matter. The arrays go by cpu_level(). */
 static const double PER_WORD = 60;
+static const double FIXED = 30000; /* choosing, and the tables: a short genome is done before that */
 static const double PER_CANDIDATE[4] = {90, 90, 60, 45};
 static double per_position(int step, double words, int cpu) {
     static const double base[4] = {1.7, 1.7, 1, .62};
@@ -72,6 +73,9 @@ static Shape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k,
     double best_time = 0;
     int64_t sample = min64(n, SAMPLE);
     for (int64_t i = 0; i < sample; i++) best_time += scan_lanes_time(g, &q[i * n / sample], k);
+    *expected = best_time * (double)n / (double)sample;
+    if (*expected < FIXED) return best;
+    best_time -= FIXED * (double)sample / (double)n;
     for (size_t s = 0; s < sizeof steps / sizeof *steps; s++) {
         double positions = (double)g->letters / steps[s];
         SeedCosts c = {PER_WORD, PER_CANDIDATE[cpu], positions};
@@ -93,7 +97,7 @@ static Shape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k,
             if (time < best_time) best_time = time, best = (Shape){letters, steps[s]};
         }
     }
-    *expected = best_time * (double)n / (double)sample;
+    if (best.step) *expected = best_time * (double)n / (double)sample + FIXED;
     return best;
 }
 
@@ -173,8 +177,8 @@ static void look_for(const Genome *g, const Query *q, int64_t n, const SearchOpt
     run_tasks(o->threads, (g->letters + each - 1) / each, do_chunk, &c);
     trace("scanned");
     checkers_finish(c.check, o->threads, windows);
-    free(c.check);
-    free(c.table.bits), free(c.table.first), free(c.table.seed);
+    xfree(c.check);
+    xfree(c.table.bits), xfree(c.table.first), xfree(c.table.seed);
 }
 
 void scan_seeds(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows) {
@@ -199,5 +203,5 @@ void scan_seeds(const Genome *g, const Query *q, int64_t n, const SearchOptions 
     }
     trace("%lld seeds, %lld queries scanned without", (long long)seeds.count, (long long)rest);
     if (seeds.count) look_for(g, q, n, o, shape, &seeds, windows);
-    free(seeds.s);
+    xfree(seeds.s);
 }

@@ -1,6 +1,7 @@
 minidna
 minidna-check
 minidna-threads
+libminidna.a
 build/
 *.o
 /data/

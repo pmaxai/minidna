@@ -44,6 +44,8 @@ $ ./minidna search -k 3 -p ACGTTGCATTGCAGGATCCATGG genome.mdna
 $ ./minidna shell genome.mdna
 ```
 
+For C programs there is a library: `./build.sh lib` makes `libminidna.a`, and [src/minidna.h](src/minidna.h) describes its few functions.
+
 The columns: pattern, record, start, end, strand, number of errors. Positions count from 0, and the end is not included. `gcc` or `clang` is enough to build it.
 
 ## Files

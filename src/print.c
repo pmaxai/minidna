@@ -1,12 +1,13 @@
 /* See print.h. */
 #include "print.h"
+#include "output.h"
 #include "util.h"
 #include <stdlib.h>
 
 void printer_free(Printer *p) {
-    free(p->cigar.text);
-    free(p->set);
-    free(p->code);
+    xfree(p->cigar.text);
+    xfree(p->set);
+    xfree(p->code);
 }
 
 static const char *cigar_of(Printer *p, const Pattern *q, const Hit *h) {

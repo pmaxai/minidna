@@ -22,8 +22,8 @@ void query_make(Query *q, const Pattern *p, int64_t number, int strand) {
 }
 
 void query_free(Query *q) {
-    free(q->set);
-    free(q->eq);
+    xfree(q->set);
+    xfree(q->eq);
     *q = (Query){0};
 }
 
@@ -93,13 +93,18 @@ static inline void next_column(Column *c, const Query *q, const uint64_t *eq, in
 }
 
 void query_costs(const Query *q, const uint8_t *text, int64_t n, int64_t k, int32_t *cost) {
-    if (q->words == 1) {
-        int top = (int)(q->m - 1);
+    if (q->words == 1) { /* the same as step(), without anything above; the last row has the top bit */
+        uint64_t pv = ~0ull << (64 - q->m), mv = 0, eq[5] = {q->high[0], q->high[1], q->high[2], q->high[3], 0};
         int32_t now = (int32_t)q->m;
-        Block b = {~0ull, 0};
+        eq[4] = ~pv; /* the unused rows below always match, so they stay 0 */
         for (int64_t j = 0; j < n; j++) {
-            unsigned carry = 0;
-            now += step(&b, q->eq[text[j]], top, &carry);
+            uint64_t e = eq[text[j]], xv = e | mv;
+            uint64_t xh = (((e & pv) + pv) ^ pv) | e;
+            uint64_t ph = mv | ~(xh | pv), mh = pv & xh;
+            now += (int32_t)(ph >> 63) - (int32_t)(mh >> 63);
+            ph <<= 1;
+            pv = mh << 1 | ~(xv | ph);
+            mv = ph & xv;
             cost[j] = now;
         }
         return;
@@ -111,7 +116,7 @@ void query_costs(const Query *q, const uint8_t *text, int64_t n, int64_t k, int3
         next_column(&c, q, q->eq + text[j] * q->words, k, 0);
         cost[j] = c.last == q->words - 1 ? (int32_t)c.low[c.last] : INT32_MAX;
     }
-    if (c.b != few) free(c.b);
+    if (c.b != few) xfree(c.b);
 }
 
 int64_t query_length(const Query *q, const uint8_t *text, int64_t n, int64_t cost) {
@@ -125,6 +130,6 @@ int64_t query_length(const Query *q, const uint8_t *text, int64_t n, int64_t cos
         if (c.last == q->words - 1 && c.low[c.last] == cost) break;
         while (c.first < c.last && c.low[c.first] >= cost + 64) c.first++;
     }
-    if (c.b != few) free(c.b);
+    if (c.b != few) xfree(c.b);
     return len;
 }

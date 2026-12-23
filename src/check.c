@@ -164,21 +164,21 @@ void survivors_collect(Survivors *s, int threads, Windows *windows) {
     for (int i = 0; i < threads; i++) {
         if (s[i].count) memcpy(all + n, s[i].s, (size_t)s[i].count * sizeof *all);
         n += s[i].count;
-        free(s[i].s);
+        xfree(s[i].s);
         s[i] = (Survivors){0};
     }
     qsort(all, (size_t)n, sizeof *all, by_place);
     for (int64_t i = 0; i < n; i++) windows_add(&windows[all[i].query], all[i].w.lo, all[i].w.hi);
-    free(all);
+    xfree(all);
 }
 
 void checkers_finish(Checker *c, int threads, Windows *windows) {
     Survivors *s = xmalloc((size_t)threads * sizeof *s);
     for (int i = 0; i < threads; i++) {
         s[i] = c[i].found;
-        free(c[i].last);
-        free(c[i].spent);
+        xfree(c[i].last);
+        xfree(c[i].spent);
     }
     survivors_collect(s, threads, windows);
-    free(s);
+    xfree(s);
 }

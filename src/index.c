@@ -73,7 +73,7 @@ static void do_bucket(void *ctx, int64_t bucket, int worker) {
         first[w] = (uint32_t)b->begin[bucket] + count[w];
     }
     for (int64_t i = 0; i < n; i++) pos[count[word[i]]++] = copy[i];
-    free(count);
+    xfree(count);
 }
 
 bool index_build(Genome *g, int threads) {
@@ -109,8 +109,8 @@ bool index_build(Genome *g, int threads) {
     b.spare = xmalloc((size_t)threads * sizeof *b.spare);
     for (int i = 0; i < threads; i++) b.spare[i] = xmalloc((size_t)largest * 2 * sizeof **b.spare);
     run_tasks(threads, b.buckets, do_bucket, &b);
-    for (int i = 0; i < threads; i++) free(b.spare[i]);
-    free(b.spare), free(b.next), free(b.begin);
+    for (int i = 0; i < threads; i++) xfree(b.spare[i]);
+    xfree(b.spare), xfree(b.next), xfree(b.begin);
     g->index = (Index){b.letters, b.step, count, b.first, b.pos, false};
     return true;
 }

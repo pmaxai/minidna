@@ -59,7 +59,7 @@ static void find_windows(const Genome *g, const Query *q, int64_t n, const Searc
     left = 0;
     for (int64_t i = 0; i < n; i++)
         if (!found[i]) windows[i] = more[left++];
-    free(found), free(rest), free(more);
+    xfree(found), xfree(rest), xfree(more);
 }
 
 bool search(const Genome *g, const Patterns *ps, const SearchOptions *o, HitFn fn, void *ctx) {
@@ -67,8 +67,9 @@ bool search(const Genome *g, const Patterns *ps, const SearchOptions *o, HitFn f
     const Method *scan = choose("MINIDNA_SCAN", scans), *index = choose("MINIDNA_INDEX", indexes);
     if (!scan || !index) return false;
     int strands = o->forward_only ? 1 : 2;
-    Query *q = xmalloc(BATCH * 2 * sizeof *q);
-    Windows *windows = xmalloc(BATCH * 2 * sizeof *windows);
+    int64_t most = min64(BATCH, ps->count) * 2;
+    Query *q = xmalloc((size_t)most * sizeof *q);
+    Windows *windows = xmalloc((size_t)most * sizeof *windows);
     for (int64_t from = 0; from < ps->count; from += BATCH) {
         int64_t n = 0;
         for (int64_t i = from; i < min64(from + BATCH, ps->count); i++)
@@ -81,10 +82,10 @@ bool search(const Genome *g, const Patterns *ps, const SearchOptions *o, HitFn f
         trace("windows verified");
         for (int64_t i = 0; i < n; i++) {
             query_free(&q[i]);
-            free(windows[i].w);
+            xfree(windows[i].w);
         }
     }
-    free(q);
-    free(windows);
+    xfree(q);
+    xfree(windows);
     return true;
 }

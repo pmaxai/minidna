@@ -13,6 +13,12 @@
 
 enum { LANE = 1 << 13 }; /* letters per lane and task, more for long queries */
 
+typedef struct {
+    const uint8_t *packed;
+    int64_t letters, blocks; /* of the genome; per lane */
+    int64_t at[16];          /* where each lane begins, perhaps outside of the genome */
+} Lanes;
+
 #define ALWAYS_INLINE static inline __attribute__((always_inline))
 
 #define WORD uint32_t
@@ -30,18 +36,15 @@ enum { LANE = 1 << 13 }; /* letters per lane and task, more for long queries */
 #define NAME(x) wide_##x
 #include "lanes_template.h"
 
-typedef void (*LanesFn)(const Query *q, const int64_t *at, int64_t blocks, int64_t k, const uint8_t *packed, void *state,
-                        uint32_t *hit);
+typedef void (*LanesFn)(const Query *q, const Lanes *l, int64_t k, void *state, uint32_t *hit);
 #define COMPILE_FOR(SUFFIX, TARGET)                                                                                    \
-    TARGET static void lanes16_##SUFFIX(const Query *q, const int64_t *at, int64_t blocks, int64_t k,                  \
-                                        const uint8_t *packed, void *state, uint32_t *hit) {                           \
+    TARGET static void lanes16_##SUFFIX(const Query *q, const Lanes *l, int64_t k, void *state, uint32_t *hit) {       \
         (void)state;                                                                                                   \
-        narrow_short(q, at, blocks, k, packed, hit);                                                                   \
+        narrow_short(q, l, k, hit);                                                                                    \
     }                                                                                                                  \
-    TARGET static void lanes8_##SUFFIX(const Query *q, const int64_t *at, int64_t blocks, int64_t k,                   \
-                                       const uint8_t *packed, void *state, uint32_t *hit) {                            \
-        if (q->words == 1) wide_short(q, at, blocks, k, packed, hit);                                                  \
-        else wide_long(q, at, blocks, k, packed, state, hit);                                                          \
+    TARGET static void lanes8_##SUFFIX(const Query *q, const Lanes *l, int64_t k, void *state, uint32_t *hit) {        \
+        if (q->words == 1) wide_short(q, l, k, hit);                                                                   \
+        else wide_long(q, l, k, state, hit);                                                                           \
     }
 COMPILE_FOR(plain, )
 #if defined(__x86_64__)
@@ -65,14 +68,19 @@ typedef struct {
 
 /* How the genome is cut for a query. */
 typedef struct {
-    int lanes, block; /* letters per block */
-    int64_t lane;     /* letters per lane, without those before it; a multiple of block */
+    int lanes, block;     /* letters per block */
+    int64_t lane, before; /* letters per lane, and those before it; multiples of block */
+    int64_t each, tasks;  /* letters per task */
 } Layout;
 
-static Layout layout(const Query *q, int64_t k, int64_t piece) {
-    Layout y = {q->m <= 32 ? 16 : 8, q->m <= 32 ? 16 : 32, 0};
-    int64_t lane = piece ? piece : max64(LANE, 16 * (q->m + k));
+static Layout layout(const Genome *g, const Query *q, int64_t k, int64_t piece) {
+    Layout y = {.lanes = q->m <= 32 ? 16 : 8, .block = q->m <= 32 ? 16 : 32};
+    /* a short genome gets shorter lanes, so that all are used */
+    int64_t lane = piece ? piece : min64(max64(LANE, 16 * (q->m + k)), g->letters / y.lanes + 1);
     y.lane = (lane + y.block - 1) / y.block * y.block;
+    y.before = (q->m + k + y.block - 1) / y.block * y.block;
+    y.each = y.lanes * y.lane;
+    y.tasks = (g->letters + y.each - 1) / y.each;
     return y;
 }
 
@@ -81,50 +89,32 @@ static void do_part(void *ctx, int64_t task, int worker) {
     int64_t i = 0;
     while (c->first[i + 1] <= task) i++;
     const Query *q = &c->q[i];
-    Layout y = layout(q, c->k, c->piece);
-    int64_t before = (q->m + c->k + y.block - 1) / y.block * y.block, blocks = (y.lane + before) / y.block;
-    int64_t from = (task - c->first[i]) * y.lanes * y.lane, at[16], start[16];
-    for (int l = 0; l < y.lanes; l++) {
-        /* lanes that would begin outside the genome read something harmless instead */
-        start[l] = from + l * y.lane - before;
-        at[l] = start[l] >= 0 && start[l] + before + y.lane <= c->g->letters ? start[l] : -1;
-    }
-    uint32_t *hit = xmalloc((size_t)blocks * sizeof *hit), usable = 0;
-    for (int l = 0; l < y.lanes; l++) {
-        if (at[l] >= 0) usable |= 1u << l;
-        else at[l] = 0;
-    }
-    if (usable) {
-        size_t size = (size_t)q->words * 2 * 64;
-        void *state = aligned_alloc(64, size);
-        if (!state) state = xmalloc(SIZE_MAX); /* reports it */
-        compare[c->level][q->m > 32](q, at, blocks, c->k, c->g->packed, state, hit);
-        free(state);
-    }
-    for (int l = 0; l < y.lanes; l++) {
-        int64_t a = from + l * y.lane, b = min64(a + y.lane, c->g->letters);
-        if (a >= c->g->letters) break;
-        if (!(usable >> l & 1)) { /* at the ends of the genome: verify.c does it all */
-            survivors_add(&c->found[worker], (uint32_t)i, max64(a - q->m - c->k, 0), b);
-            continue;
+    Layout y = layout(c->g, q, c->k, c->piece);
+    Lanes l = {.packed = c->g->packed, .letters = c->g->letters, .blocks = (y.lane + y.before) / y.block};
+    for (int n = 0; n < y.lanes; n++) l.at[n] = (task - c->first[i]) * y.each + n * y.lane - y.before;
+    uint32_t *hit = xmalloc((size_t)l.blocks * sizeof *hit);
+    char *memory = q->words > 1 ? xmalloc((size_t)q->words * 2 * 64 + 63) : NULL;
+    compare[c->level][q->m > 32](q, &l, c->k, memory + (64 - (uintptr_t)memory % 64) % 64, hit);
+    xfree(memory);
+    for (int n = 0; n < y.lanes; n++)
+        for (int64_t b = y.before / y.block; b < l.blocks; b++) {
+            int64_t from = l.at[n] + b * y.block; /* the hit ends in the block that begins here */
+            if (hit[b] >> n & 1 && from < c->g->letters)
+                survivors_add(&c->found[worker], (uint32_t)i, max64(from - q->m - c->k, 0), min64(from + y.block, c->g->letters));
         }
-        for (int64_t n = before / y.block; n < blocks; n++)
-            if (hit[n] >> l & 1) {
-                int64_t end = start[l] + (n + 1) * y.block;
-                survivors_add(&c->found[worker], (uint32_t)i, max64(end - y.block - q->m - c->k, 0), end);
-            }
-    }
-    free(hit);
+    xfree(hit);
 }
-
-/* Too short for all lanes to be used: then query.c is as fast. */
-static bool too_short(const Genome *g, const Query *q, int64_t k) { return g->letters < 64 * (q->m + k); }
 
 double scan_lanes_time(const Genome *g, const Query *q, int64_t k) {
     static const double narrow[4] = {1.3, 1.3, .6, .42}, wide[4] = {2.6, 2.6, 1.2, .7}; /* ns per letter, by cpu_level() */
-    if (too_short(g, q, k)) return 2.2 * (double)q->words * (double)g->letters;
+    Layout y = layout(g, q, k, 0);
     double words = (double)min64(q->words, 1 + (2 * k + 40) / 64);
-    return (q->m <= 32 ? narrow : wide)[cpu_level()] * words * (double)g->letters;
+    return (q->m <= 32 ? narrow : wide)[cpu_level()] * words * (double)((y.lane + y.before) * y.lanes * y.tasks);
+}
+
+/* Then query.c, one letter at a time, is faster. */
+static bool too_short(const Genome *g, const Query *q, int64_t k) {
+    return 4 * (double)min64(q->words, 1 + (2 * k + 40) / 64) * (double)g->letters < scan_lanes_time(g, q, k) + 500;
 }
 
 void scan_lanes(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows) {
@@ -132,14 +122,12 @@ void scan_lanes(const Genome *g, const Query *q, int64_t n, const SearchOptions 
     c.first = xcalloc((size_t)n + 1, sizeof *c.first);
     c.found = xcalloc((size_t)o->threads, sizeof *c.found);
     for (int64_t i = 0; i < n; i++) {
-        Layout y = layout(&q[i], o->k, o->piece);
-        int64_t each = y.lanes * y.lane;
         bool all = !o->piece && too_short(g, &q[i], o->k);
         if (all) windows_add(&windows[i], 0, g->letters);
-        c.first[i + 1] = c.first[i] + (all ? 0 : (g->letters + each - 1) / each);
+        c.first[i + 1] = c.first[i] + (all ? 0 : layout(g, &q[i], o->k, o->piece).tasks);
     }
     run_tasks(o->threads, c.first[n], do_part, &c);
     survivors_collect(c.found, o->threads, windows);
-    free(c.found);
-    free(c.first);
+    xfree(c.found);
+    xfree(c.first);
 }

@@ -10,9 +10,10 @@ typedef SIGNED NAME(s) __attribute__((vector_size(64)));
 enum { NAME(BITS) = 512 / LANES, NAME(BLOCK) = NAME(BITS) / 2 };
 
 /* Vectors go through pointers: passing them by value depends on the processor. */
-ALWAYS_INLINE void NAME(read)(NAME(u) *v, const uint8_t *packed, const int64_t *at, int64_t skip) {
+ALWAYS_INLINE void NAME(read)(NAME(u) *v, const Lanes *l, int64_t skip) {
     WORD text[LANES];
-    for (int i = 0; i < LANES; i++) text[i] = (WORD)genome_letters32(packed, at[i] + skip);
+    /* outside of the genome any letters do: they can only add hits that are none */
+    for (int i = 0; i < LANES; i++) text[i] = (WORD)genome_letters32(l->packed, min64(max64(l->at[i] + skip, 0), l->letters));
     memcpy(v, text, sizeof *v);
 }
 
@@ -26,7 +27,7 @@ ALWAYS_INLINE uint32_t NAME(mask)(const NAME(s) *v) {
 }
 
 /* Queries that fit into one word. The rows are moved up so that the last one has the top bit. */
-ALWAYS_INLINE void NAME(short)(const Query *q, const int64_t *at, int64_t blocks, int64_t k, const uint8_t *packed, uint32_t *hit) {
+ALWAYS_INLINE void NAME(short)(const Query *q, const Lanes *l, int64_t k, uint32_t *hit) {
     const int bits = NAME(BITS), move = 64 - bits;
     const NAME(u) zero = {0};
     WORD a = (WORD)(q->high[0] >> move), c = (WORD)(q->high[1] >> move), g = (WORD)(q->high[2] >> move), t = (WORD)(q->high[3] >> move);
@@ -34,9 +35,9 @@ ALWAYS_INLINE void NAME(short)(const Query *q, const int64_t *at, int64_t blocks
     NAME(u) pv = zero + (WORD)((WORD)~(WORD)0 << (bits - q->m)), mv = zero;
     /* cost - k - 1: the top bit is set when it is a hit */
     NAME(u) cost = zero + (WORD)(q->m - k - 1);
-    for (int64_t b = 0; b < blocks; b++) {
+    for (int64_t b = 0; b < l->blocks; b++) {
         NAME(u) text, found = zero;
-        NAME(read)(&text, packed, at, b * NAME(BLOCK));
+        NAME(read)(&text, l, b * NAME(BLOCK));
         for (int s = 0; s < NAME(BLOCK); s++, text >>= 2) {
             NAME(u) one = -(text & 1), two = -(text >> 1 & 1);
             NAME(u) e = base ^ (for_one & one) ^ (for_two & two) ^ (for_both & one & two), xv = e | mv;
@@ -56,7 +57,7 @@ ALWAYS_INLINE void NAME(short)(const Query *q, const int64_t *at, int64_t blocks
 /* Longer queries: `state` has room for 2 vectors per word. Words whose rows
  * cannot hold a value up to k in any lane are left out, as in query.c, but
  * this is only looked at every CHECK letters, so with that much to spare. */
-ALWAYS_INLINE void NAME(long)(const Query *q, const int64_t *at, int64_t blocks, int64_t k, const uint8_t *packed, void *state, uint32_t *hit) {
+ALWAYS_INLINE void NAME(long)(const Query *q, const Lanes *l, int64_t k, void *state, uint32_t *hit) {
     enum { CHECK = 8 };
     const int bits = NAME(BITS);
     const NAME(u) zero = {0};
@@ -65,9 +66,9 @@ ALWAYS_INLINE void NAME(long)(const Query *q, const int64_t *at, int64_t blocks,
     NAME(u) *pv = state, *mv = pv + n;
     NAME(s) low = (NAME(s))(zero + (WORD)(last == end ? q->m : (last + 1) * bits)); /* the value in the last row looked at */
     for (int64_t w = 0; w <= last; w++) pv[w] = ~zero, mv[w] = zero;
-    for (int64_t b = 0; b < blocks; b++) {
+    for (int64_t b = 0; b < l->blocks; b++) {
         NAME(u) text;
-        NAME(read)(&text, packed, at, b * NAME(BLOCK));
+        NAME(read)(&text, l, b * NAME(BLOCK));
         NAME(s) found = {0};
         for (int s = 0; s < NAME(BLOCK); s++, text >>= 2) {
             NAME(u) one = -(text & 1), two = -(text >> 1 & 1), both = one & two, up = zero, down = zero;

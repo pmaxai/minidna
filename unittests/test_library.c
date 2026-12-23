@@ -1,0 +1,142 @@
+/* The public functions of minidna.h, also when memory runs out at every
+ * possible place (the address sanitizer then reports what is not freed), when
+ * the caller stops, and from several threads at once. */
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../src/minidna.h"
+#include "../src/util.h"
+
+static int bad;
+#define CHECK(x) ((x) ? (void)0 : (void)(bad = 1, printf("line %d: %s\n", __LINE__, #x)))
+
+typedef struct {
+    minidna_hit hit[64];
+    int64_t pattern[64];
+    int n, most;
+} List;
+
+static bool take_many(void *ctx, int64_t pattern, const minidna_hit *h) {
+    List *l = ctx;
+    if (l->n < 64) l->hit[l->n] = *h, l->pattern[l->n] = pattern;
+    return ++l->n != l->most;
+}
+static bool take(void *ctx, const minidna_hit *h) { return take_many(ctx, 0, h); }
+
+static char error[200];
+
+static void test_simple(void) {
+    const char *text = "TTACGTACG\nTTTGACCA";
+    minidna *g = minidna_open_letters(text, strlen(text), error, sizeof error);
+    CHECK(g && minidna_records(g) == 1 && minidna_record_length(g, 0) == 17 && !*minidna_record_name(g, 0));
+    char piece[5] = "";
+    CHECK(minidna_letters(g, 0, 7, 11, piece) && !strcmp(piece, "CGTT"));
+    CHECK(!minidna_letters(g, 0, 7, 18, piece) && !minidna_letters(g, 1, 0, 0, piece) && !minidna_record_name(g, -1));
+    List l = {.most = -1};
+    minidna_options o = {.errors = 1};
+    CHECK(minidna_search(g, "ACGTACC", -1, &o, take, &l, error, sizeof error) == MINIDNA_OK && l.n == 2);
+    CHECK(l.hit[0].start == 2 && l.hit[0].end == 8 && l.hit[0].errors == 1 && l.hit[0].strand == '+' && l.hit[1].strand == '-');
+    l = (List){.most = -1};
+    CHECK(minidna_search(g, "TGGTCxx", 5, NULL, take, &l, NULL, 0) == MINIDNA_OK && l.n == 1 && l.hit[0].end == 17);
+    l = (List){.most = 1};
+    CHECK(minidna_search(g, "ACGTACC", -1, &o, take, &l, error, sizeof error) == MINIDNA_STOPPED && l.n == 1);
+    CHECK(minidna_search(g, "ACXT", -1, &o, take, &l, error, sizeof error) == MINIDNA_ERROR && strstr(error, "'X'"));
+    CHECK(minidna_search(g, "A", -1, &o, take, &l, error, 9) == MINIDNA_ERROR && strlen(error) == 8);
+    minidna_close(g);
+    CHECK(!minidna_open("/nonexistent", error, sizeof error) && strstr(error, "cannot open"));
+    CHECK(!minidna_open_memory("ACGT", 4, NULL, 0));
+}
+
+/* a genome large enough for the threads and all steps of a search */
+enum { LETTERS = 60000 };
+static char *fasta;
+static size_t fasta_size;
+static const char *patterns[3];
+static const minidna_options options = {.errors = 3, .threads = 3};
+
+static void make_genome(void) {
+    static char p[3][101];
+    uint32_t x = 5;
+    fasta = malloc(LETTERS + 100);
+    fasta_size = (size_t)sprintf(fasta, ">one\n");
+    char *s = fasta + fasta_size;
+    for (int i = 0; i < LETTERS; i++) s[i] = "ACGT"[(x = x * 1103515245u + 12345u) >> 20 & 3];
+    s[LETTERS / 2] = '\n', s[100] = 'N';
+    fasta_size += LETTERS;
+    for (int i = 0; i < 3; i++) memcpy(p[i], s + 7000 * i + 500, (size_t[]){23, 100, 60}[i]), patterns[i] = p[i];
+    p[1][50] = p[1][50] == 'A' ? 'C' : 'A';
+}
+
+/* opens and searches; true if everything worked */
+static bool whole_run(List *l) {
+    minidna *g = minidna_open_memory(fasta, fasta_size, error, sizeof error);
+    if (!g) return false;
+    minidna_result r = minidna_search_many(g, patterns, 3, &options, take_many, l, error, sizeof error);
+    minidna_close(g);
+    return r == MINIDNA_OK;
+}
+
+static void test_memory(void) {
+    List want = {.most = -1};
+    CHECK(whole_run(&want) && want.n >= 3);
+    long blocks = 0;
+    for (;; blocks++) {
+        List got = {.most = -1};
+        limit_memory(blocks);
+        bool ok = whole_run(&got);
+        limit_memory(-1);
+        if (ok) {
+            CHECK(got.n == want.n && !memcmp(got.pattern, want.pattern, sizeof got.pattern));
+            break;
+        }
+        CHECK(!strcmp(error, "out of memory"));
+    }
+    CHECK(blocks > 20);
+}
+
+static minidna *shared;
+static void *search_shared(void *ctx) {
+    char mine[100];
+    for (int i = 0; i < 20; i++) {
+        List *l = ctx;
+        l->n = 0;
+        if (minidna_search_many(shared, patterns, 3, &options, take_many, l, mine, sizeof mine) != MINIDNA_OK) l->n = -1;
+    }
+    return NULL;
+}
+
+static void test_threads(void) {
+    shared = minidna_open_memory(fasta, fasta_size, error, sizeof error);
+    List l[4] = {{.most = -1}, {.most = -1}, {.most = -1}, {.most = -1}};
+    pthread_t id[4];
+    for (int i = 0; i < 4; i++) pthread_create(&id[i], NULL, search_shared, &l[i]);
+    for (int i = 0; i < 4; i++) pthread_join(id[i], NULL);
+    for (int i = 0; i < 4; i++) CHECK(l[i].n == l[0].n && l[i].n >= 3);
+    minidna_close(shared);
+}
+
+/* a search inside a search */
+static bool search_again(void *ctx, const minidna_hit *h) {
+    (void)h;
+    List l = {.most = 1};
+    CHECK(minidna_search(ctx, "ACGTACC", -1, NULL, take, &l, error, sizeof error) == MINIDNA_OK);
+    return true;
+}
+
+static void test_nested(void) {
+    minidna *g = minidna_open_letters("TTACGTACGTTT", 12, error, sizeof error);
+    minidna_options o = {.errors = 1};
+    CHECK(minidna_search(g, "ACGTACC", -1, &o, search_again, g, error, sizeof error) == MINIDNA_OK);
+    minidna_close(g);
+}
+
+int main(void) {
+    make_genome();
+    test_simple();
+    test_memory();
+    test_threads();
+    test_nested();
+    free(fasta);
+    return bad;
+}

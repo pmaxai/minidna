@@ -71,7 +71,7 @@ static void trace_back(Cigar *out, const Pair *p, int64_t c, const char *steps) 
         j -= how != 'I';
     }
     while (count) add(out, back[--count], 1);
-    free(back);
+    xfree(back);
 }
 
 static void solve(Cigar *out, const uint8_t *set, int64_t m, const uint8_t *code, int64_t n, int64_t c) {
@@ -87,8 +87,8 @@ static void solve(Cigar *out, const uint8_t *set, int64_t m, const uint8_t *code
         char *steps = xmalloc((size_t)((m + 1) * width));
         band(&p, c, m, d, steps);
         trace_back(out, &p, c, steps);
-        free(steps);
-        free(d);
+        xfree(steps);
+        xfree(d);
         return;
     }
     int64_t half = m / 2, x = 0;
@@ -104,8 +104,8 @@ static void solve(Cigar *out, const uint8_t *set, int64_t m, const uint8_t *code
         if (j >= 0 && j <= n && y >= 0 && y < width && d[x] + e[y] == c) break;
     }
     int64_t first = d[x];
-    free(d);
-    free(e);
+    xfree(d);
+    xfree(e);
     solve(out, set, half, code, j, first);
     solve(out, set + half, m - half, code + j, n - j, c - first);
 }

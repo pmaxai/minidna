@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "index.h"
+#include "util.h"
 
 /* Readable bytes behind the last packed one, so that reading 8 bytes (or one
  * vector) at any letter is always allowed. */
@@ -32,8 +33,8 @@ typedef struct Genome {
     int64_t records;
     Run *run; /* sorted, not overlapping */
     int64_t runs;
-    void *map; /* the mapped .mdna file, else NULL and `packed` is allocated */
-    int64_t map_size;
+    void *owner;  /* what to free for `packed`: its memory, the mapped file, or NULL if it is someone else's */
+    Mapping *map; /* the mapped file, if `packed` is part of it */
     Index index;
 } Genome;
 
@@ -70,17 +71,20 @@ static inline uint32_t genome_word_first_high(uint32_t w, int letters) {
 
 /* fasta.c: reads FASTA from memory. */
 bool fasta_parse(Genome *g, const char *data, int64_t size, const char *path);
+/* Plain letters as one record without a name. */
+bool letters_parse(Genome *g, const char *letters, int64_t size);
 
 /* mdna.c: the packed file. */
 bool mdna_is(const void *data, int64_t size);
-bool mdna_open(Genome *g, void *map, int64_t size, const char *path); /* takes over the mapping if it succeeds */
+/* The genome then points into `data`, which must begin at a multiple of 8. */
+bool mdna_open(Genome *g, const void *data, int64_t size, const char *path);
 bool mdna_write(const Genome *g, const char *path);
 
 /* A whole file in memory: mapped if possible, else read. */
 typedef struct {
     void *data;
     int64_t size;
-    bool mapped;
+    Mapping *map; /* else data is allocated */
 } FileData;
 bool file_load(FileData *f, const char *path);
 void file_free(FileData *f);

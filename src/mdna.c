@@ -119,7 +119,7 @@ static bool write_parts(const Genome *g, FILE *f) {
     if (x->step)
         ok = ok && fwrite(zero, 1, gap, f) == gap && fwrite(x->first, 4, words, f) == words &&
              fwrite(x->pos, 4, h.index_count, f) == h.index_count;
-    free(list.p);
+    xfree(list.p);
     return ok;
 }
 
@@ -137,7 +137,7 @@ bool mdna_write(const Genome *g, const char *path) {
         fail("cannot write %s: %s", path, strerror(why));
         if (f) unlink(part);
     }
-    free(part);
+    xfree(part);
     return ok;
 }
 
@@ -188,9 +188,9 @@ bool mdna_is(const void *data, int64_t size) {
     return size >= (int64_t)sizeof magic && !memcmp(data, magic, sizeof magic - 1);
 }
 
-bool mdna_open(Genome *g, void *map, int64_t size, const char *path) {
+bool mdna_open(Genome *g, const void *data_start, int64_t size, const char *path) {
     FileHeader h;
-    const uint8_t *data = map;
+    const uint8_t *data = data_start;
     if (size < HEAD) return fail("%s is damaged (too short); pack the genome again", path);
     memcpy(&h, data, sizeof h);
     if (h.magic[7] != magic[7]) return fail("%s was written by another version of minidna; pack the genome again", path);
@@ -214,7 +214,5 @@ bool mdna_open(Genome *g, void *map, int64_t size, const char *path) {
     }
     g->packed = data + HEAD;
     g->letters = (int64_t)h.letters;
-    g->map = map;
-    g->map_size = size;
     return true;
 }

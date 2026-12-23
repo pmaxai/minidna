@@ -5,6 +5,8 @@
 #   ./build.sh portable  runs on every processor of its architecture
 #                      (x86-64-v2, ARMv8.0); AVX2/AVX-512 code is
 #                      chosen at run time -> ./minidna
+#   ./build.sh lib     -> ./libminidna.a, for every processor of its
+#                      architecture; the header is src/minidna.h
 #   ./build.sh unit    build and run the unit tests in unittests/
 #   ./build.sh threads  reports data races between threads -> ./minidna-threads
 set -e
@@ -14,7 +16,7 @@ if [ -n "$CC" ]; then :; elif command -v gcc >/dev/null 2>&1; then CC=gcc; else 
 
 COMMON="-std=c17 -D_GNU_SOURCE -Wall -Wextra -Werror -Isrc"
 LIBS="-lm -lpthread"
-SANITIZE="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+SANITIZE="-DMINIDNA_CHECK -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
 # A static program starts about 0.3 ms faster; not every system has the libraries for it.
 STATIC=""
 if echo 'int main(void){return 0;}' | $CC -static -x c -o /dev/null - $LIBS 2>/dev/null; then STATIC=-static; fi
@@ -75,8 +77,22 @@ portable)
     # shellcheck disable=SC2086
     $CC $STATIC -o minidna build/portable/*.o $LIBS
     ;;
+lib)
+    case "$(uname -m)" in
+    x86_64 | amd64) ARCH="-march=x86-64-v2" ;;
+    aarch64 | arm64) ARCH="-march=armv8-a" ;;
+    *) ARCH="" ;;
+    esac
+    compile build/lib "$COMMON -O2 $ARCH -fPIC -fvisibility=hidden -DMINIDNA_LIBRARY"
+    # Only the functions of minidna.h stay visible, so that names like "search"
+    # cannot collide with those of the program that uses the library.
+    ld -r -o build/minidna-all.o $(ls build/lib/*.o | grep -v -E '/(main|shell|print|output|align)\.o$')
+    objcopy --localize-hidden build/minidna-all.o
+    rm -f libminidna.a
+    ar rcs libminidna.a build/minidna-all.o
+    ;;
 *)
-    echo "usage: ./build.sh [check|unit|portable|threads]" >&2
+    echo "usage: ./build.sh [check|unit|portable|threads|lib]" >&2
     exit 2
     ;;
 esac

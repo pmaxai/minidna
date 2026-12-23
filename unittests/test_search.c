@@ -66,6 +66,7 @@ enum { SCANS = sizeof scans / sizeof *scans };
 
 int main(void) {
     int bad = 0;
+    if (getenv("SEED")) seed = strtoull(getenv("SEED"), NULL, 10) * 2 + 1; /* other cases */
     for (int round = 0; round < 300 && !bad; round++) {
         int64_t n = 200 + below(3000);
         char *text = xcalloc((size_t)n + 200, 1), *fa = make_fasta(n, text);
@@ -99,9 +100,9 @@ int main(void) {
                        (long long)o.k, o.all, (long long)p.piece, (long long)got.n, (long long)want.n);
                 bad = 1;
             }
-            free(got.h), free(got.pattern);
+            xfree(got.h), xfree(got.pattern);
         }
-        free(want.h), free(want.pattern), free(text), free(fa);
+        xfree(want.h), xfree(want.pattern), xfree(text), xfree(fa);
         patterns_free(&ps);
         genome_close(&g);
     }

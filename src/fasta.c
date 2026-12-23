@@ -118,29 +118,52 @@ static const uint8_t *add_record(Parser *p, const uint8_t *s, const uint8_t *end
     return e < end ? e + 1 : end;
 }
 
-bool fasta_parse(Genome *g, const char *data, int64_t size, const char *path) {
-    Parser p = {.g = g, .fast = cpu_level() >= 2};
-    fill_codes(p.code);
+static void start(Parser *p, Genome *g, int64_t size) {
+    *p = (Parser){.g = g, .fast = cpu_level() >= 2};
+    fill_codes(p->code);
     /* every letter takes at least a byte in the file; untouched pages cost nothing */
-    p.packed = xcalloc(1, (size_t)(size / 4 + 1 + PACKED_PAD));
-    g->packed = p.packed;
-    const uint8_t *start = (const uint8_t *)data, *s = start, *end = s + size;
+    p->packed = xcalloc(1, (size_t)(size / 4 + 1 + PACKED_PAD));
+    g->packed = g->owner = p->packed;
+}
+
+/* The next letters; at least one byte. */
+static const uint8_t *add_some(Parser *p, const uint8_t *s, const uint8_t *end) {
+    const uint8_t *before = s;
+#if defined(__x86_64__)
+    s = p->fast ? add_fast(p, s, end) : add_plain(p, s, end);
+#else
+    s = add_plain(p, s, end);
+#endif
+    if (s == before) /* something special: often many in a row */
+        do add_letter(p, *s++);
+        while (s < end && *s == s[-1] && *s != '>');
+    return s;
+}
+
+bool fasta_parse(Genome *g, const char *data, int64_t size, const char *path) {
+    Parser p;
+    start(&p, g, size);
+    const uint8_t *begin = (const uint8_t *)data, *s = begin, *end = s + size;
     while (s < end) {
-        if (*s == '>' && (s == start || s[-1] == '\n')) {
+        if (*s == '>' && (s == begin || s[-1] == '\n')) {
             s = add_record(&p, s + 1, end);
             continue;
         }
         if (!g->records && p.code[*s] != SPACE) return fail("%s is not a FASTA file (it must start with '>')", path);
-        const uint8_t *before = s;
-#if defined(__x86_64__)
-        s = p.fast ? add_fast(&p, s, end) : add_plain(&p, s, end);
-#else
-        s = add_plain(&p, s, end);
-#endif
-        if (s == before) /* something special: often many in a row */
-            do add_letter(&p, *s++);
-            while (s < end && *s == s[-1] && *s != '>');
+        s = add_some(&p, s, end);
     }
     for (int64_t i = 0; i < g->records; i++) g->rec[i].len = (i + 1 < g->records ? g->rec[i + 1].start : g->letters) - g->rec[i].start;
+    return true;
+}
+
+bool letters_parse(Genome *g, const char *letters, int64_t size) {
+    Parser p;
+    start(&p, g, size);
+    const uint8_t *s = (const uint8_t *)letters, *end = s + size;
+    g->rec = xcalloc(1, sizeof *g->rec);
+    g->rec[0].name = xcalloc(1, 1);
+    g->records = 1;
+    while (s < end) s = add_some(&p, s, end);
+    g->rec[0].len = g->letters;
     return true;
 }

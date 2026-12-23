@@ -11,7 +11,6 @@
 
 static bool read_all(FileData *f, int fd) {
     int64_t cap = 0;
-    f->mapped = false;
     for (;;) {
         f->data = grow(f->data, &cap, f->size + (1 << 16), 1);
         ssize_t n = read(fd, (char *)f->data + f->size, (size_t)(cap - f->size));
@@ -32,10 +31,10 @@ bool file_load(FileData *f, const char *path) {
     }
     bool ok = true;
     if (S_ISREG(st.st_mode) && st.st_size > 0) {
-        void *map = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
-        if (map != MAP_FAILED) *f = (FileData){map, st.st_size, true};
+        f->map = map_file(fd, st.st_size);
+        if (f->map) f->data = f->map->data, f->size = f->map->size;
     }
-    if (!f->mapped) ok = read_all(f, fd);
+    if (!f->map) ok = read_all(f, fd);
     if (!ok) {
         fail("cannot read %s: %s", path, strerror(errno));
         file_free(f);
@@ -45,8 +44,7 @@ bool file_load(FileData *f, const char *path) {
 }
 
 void file_free(FileData *f) {
-    if (f->mapped) munmap(f->data, (size_t)f->size);
-    else free(f->data);
+    xfree(f->map ? (void *)f->map : f->data);
     *f = (FileData){0};
 }
 
@@ -58,32 +56,32 @@ bool genome_open(Genome *g, const char *path) {
     if (!mdna_is(f.data, f.size)) {
         ok = fasta_parse(g, f.data, f.size, path);
         file_free(&f);
-    } else if (!f.mapped) {
+    } else if (!f.map) {
         ok = fail("%s is a packed genome and must be a regular file, not a pipe", path);
         file_free(&f);
     } else {
         ok = mdna_open(g, f.data, f.size, path);
-        if (!ok) file_free(&f);
+        if (ok) g->owner = g->map = f.map;
+        else file_free(&f);
     }
     if (!ok) genome_close(g);
     return ok;
 }
 
 void genome_close(Genome *g) {
-    for (int64_t i = 0; i < g->records; i++) free(g->rec[i].name);
-    free(g->rec);
-    free(g->run);
+    for (int64_t i = 0; i < g->records; i++) xfree(g->rec[i].name);
+    xfree(g->rec);
+    xfree(g->run);
     if (!g->index.mapped) {
-        free((void *)(uintptr_t)g->index.first);
-        free((void *)(uintptr_t)g->index.pos);
+        xfree((void *)(uintptr_t)g->index.first);
+        xfree((void *)(uintptr_t)g->index.pos);
     }
-    if (g->map) munmap(g->map, (size_t)g->map_size);
-    else free((void *)(uintptr_t)g->packed);
+    xfree(g->owner);
     *g = (Genome){0};
 }
 
 void genome_expect(const Genome *g, bool scattered) {
-    if (g->map) madvise(g->map, (size_t)g->map_size, scattered ? MADV_RANDOM : MADV_NORMAL);
+    if (g->map) madvise(g->map->data, (size_t)g->map->size, scattered ? MADV_RANDOM : MADV_NORMAL);
 }
 
 int64_t genome_record_at(const Genome *g, int64_t pos) {

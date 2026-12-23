@@ -23,7 +23,7 @@ static int64_t distance(const uint8_t *set, int64_t m, const uint8_t *code, int6
         }
     }
     int64_t result = d[n];
-    free(d);
+    xfree(d);
     return result;
 }
 
@@ -62,7 +62,7 @@ int main(void) {
         Cigar out = {0};
         align(&out, set, m, code, n, cost);
         if (!right(out.text, set, m, code, n, cost)) bad = 1, printf("round %d: m %lld wrong\n", round, (long long)m);
-        free(out.text), free(set), free(code);
+        xfree(out.text), xfree(set), xfree(code);
     }
     return bad;
 }

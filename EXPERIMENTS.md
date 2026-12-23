@@ -2,9 +2,9 @@
 
 | Area | Method | Status | Key numbers | Branch or commit |
 |---|---|---|---|---|
-| scan | myers64 (one letter at a time, any length) | kept | ecoli/guide-23-k3 26 ms, 100m letters: 2.2 ns per letter and 64 rows | first commit |
+| scan | myers64 (one letter at a time, any length) | kept | 100m letters: about 5 ns per letter for up to 64 letters | first commit |
 | scan | seeds (words within 0-2 errors of a part, one pass for all patterns) | default | ecoli/guide-23-k3 26 -> 0.41 ms, synth100m/read-100-k4 960 -> 1.2 ms | fade534 |
-| scan | lanes (Myers on 8 or 16 parts of the text) | kept; `seeds` uses it for many errors | 100m letters, 20 letters 5 errors: 220 -> 42 ms; 1000 letters 200 errors: 5300 -> 550 ms | 0a8c89e |
+| scan | lanes (Myers on 8 or 16 parts of the text) | kept; `seeds` uses it for many errors | 100m letters, 20 letters 5 errors: 520 -> 60 ms; 1000 letters 200 errors: 4400 -> 670 ms (the message of 0a8c89e says 220 -> 47 ms; the 220 was never measured) | 0a8c89e |
 | index | words (sorted positions of every 4th word, table of the first 4-14 letters) | default | synth100m/read-100-k4 0.25 ms, guide-23-k3 1.9 ms; 1.2 bytes per letter | see git log |
 | index | building: one counting sort -> two steps with 1024 buckets | default | 100m letters 1.3 -> 0.26 s, 3100m letters 94 -> 21 s | see git log |
 | packing | 2 bits per letter, list of runs for other letters | default (the only one) | 0.25 bytes per letter | stage 4 |
@@ -23,6 +23,7 @@ Starting points, not a plan.
 - **unusual:** generating machine code for one pattern; an automaton for all patterns together; letting the index answer how many candidates a pattern has and choosing index or scan from that.
 
 - **check:** begin at the known word instead of at the start of the window (about 15 instead of 27 steps); a filter with popcount before Myers.
+- **library:** a search in one short text (200-800 letters) takes 8 µs, half of it for memory blocks; a prepared pattern and a text that is not packed first would help minidb's `dna_match` on many rows.
 - **shell:** build an index in memory when the genome is FASTA (0.26 s for 100 million letters).
 - **index:** a check of the positions while using them, so that damage is noticed; delta-coded positions (about 3 instead of 4 bytes).
 - **both strands:** the minus strand doubles the seeds; canonical words could halve them again.

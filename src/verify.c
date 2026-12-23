@@ -237,14 +237,14 @@ void verify(const Genome *g, const Query *q, int64_t n, const Windows *windows, 
         emit(&e, same ? next.a : INT64_MAX);
     }
     for (int i = 0; i < o->threads; i++) {
-        free(r.ws[i].f);
-        free(r.ws[i].code);
-        free(r.ws[i].cost);
+        xfree(r.ws[i].f);
+        xfree(r.ws[i].code);
+        xfree(r.ws[i].cost);
     }
-    free(r.ws);
-    free(r.slice);
-    free(r.group);
-    free(e.side[0].f);
-    free(e.side[1].f);
-    free(e.hits);
+    xfree(r.ws);
+    xfree(r.slice);
+    xfree(r.group);
+    xfree(e.side[0].f);
+    xfree(e.side[1].f);
+    xfree(e.hits);
 }

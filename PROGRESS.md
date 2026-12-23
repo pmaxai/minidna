@@ -11,9 +11,10 @@ stage1 155/155 | stage2 123/123 | stage3 105/105 | stage4 104/104 | stage5 104/1
 Goals: S1, S2, S3, S4, S6 reached. S5 reached on synth100m; impossible on ecoli (starting a process takes as long, see EXPERIMENTS.md).
 
 ## Current task
-The library (SPEC "Afterwards"): `./build.sh lib`, `src/minidna.h`; needs memory and error handling without exit and printing.
+Speed step on the check of candidates.
 
 ## Done (latest 10, newest first)
+- Library `libminidna.a` with `src/minidna.h`; short genomes use `lanes`, too.
 - FASTA with AVX2; index built in two steps; human-sized genome tested (search 1 ms per read, pack 31 s, 4 GB).
 - Fuzzer `tools/fuzz.sh`, 45,000 runs without a finding after one fix.
 - Stages 7, 8, 9: alignments, shell, damaged files.
@@ -24,7 +25,7 @@ The library (SPEC "Afterwards"): `./build.sh lib`, `src/minidna.h`; needs memory
 - Setup: specification, tests with oracle, benchmark, first scan (Myers, one letter at a time).
 
 ## Next (at most 10)
-- The library.
+- Library: a fast way for many short texts (minidb rows).
 - Ideas in EXPERIMENTS.md: `check` from the known word on, index for FASTA in the shell.
 
 ## Parked (tried 3 times)

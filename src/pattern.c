@@ -40,7 +40,7 @@ bool patterns_add(Patterns *ps, const char *name, const char *letters, int64_t n
         if (isspace(c)) continue;
         set[len] = set_of(c, iupac);
         if (!set[len]) {
-            free(set);
+            xfree(set);
             const char *hint = !iupac && set_of(c, true) ? " (use --iupac for letters like N and R)" : "";
             const char *may = iupac ? "A, C, G, T, U and the IUPAC letters" : "A, C, G, T and U";
             if (isprint(c)) return fail("pattern %s holds '%c'; it may only hold %s%s", name, c, may, hint);
@@ -49,7 +49,7 @@ bool patterns_add(Patterns *ps, const char *name, const char *letters, int64_t n
         len++;
     }
     if (!len) {
-        free(set);
+        xfree(set);
         return fail("pattern %s is empty", name);
     }
     ps->p = grow(ps->p, &ps->cap, ps->count + 1, sizeof *ps->p);
@@ -70,7 +70,7 @@ bool patterns_load(Patterns *ps, const char *path, bool iupac) {
         char *text = xmalloc((size_t)g.rec[i].len);
         genome_text(&g, g.rec[i].start, g.rec[i].len, text);
         ok = patterns_add(ps, g.rec[i].name, text, g.rec[i].len, iupac);
-        free(text);
+        xfree(text);
     }
     genome_close(&g);
     file_free(&f);
@@ -79,9 +79,9 @@ bool patterns_load(Patterns *ps, const char *path, bool iupac) {
 
 void patterns_free(Patterns *ps) {
     for (int64_t i = 0; i < ps->count; i++) {
-        free(ps->p[i].name);
-        free(ps->p[i].set);
+        xfree(ps->p[i].name);
+        xfree(ps->p[i].set);
     }
-    free(ps->p);
+    xfree(ps->p);
     *ps = (Patterns){0};
 }
