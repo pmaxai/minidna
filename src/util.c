@@ -260,13 +260,15 @@ int cpu_level(void) {
     int level = 0;
 #if defined(__x86_64__)
     __builtin_cpu_init();
-    if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("bmi2")) level = 2;
+    if (__builtin_cpu_supports("ssse3") && __builtin_cpu_supports("popcnt")) level = 1;
+    if (level == 1 && __builtin_cpu_supports("avx2") && __builtin_cpu_supports("bmi2")) level = 2;
     if (level == 2 && __builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512bw") &&
         __builtin_cpu_supports("avx512dq") && __builtin_cpu_supports("avx512vl"))
         level = 3;
 #endif
     const char *limit = getenv("MINIDNA_CPU");
     if (limit && !strcmp(limit, "plain")) level = 0;
+    if (limit && !strcmp(limit, "sse") && level > 1) level = 1;
     if (limit && !strcmp(limit, "avx2") && level > 2) level = 2;
     return level;
 }

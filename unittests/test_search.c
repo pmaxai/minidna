@@ -61,7 +61,7 @@ static char *make_fasta(int64_t n, char *text) {
     return fa;
 }
 
-static const char *const scans[] = {"seeds", "bytes", "auto", "lanes", "myers64"}, *const cpus[] = {"plain", "avx2", "best"};
+static const char *const scans[] = {"seeds", "bytes", "nibbles", "auto", "lanes", "myers64"}, *const cpus[] = {"plain", "sse", "avx2", "best"};
 enum { SCANS = sizeof scans / sizeof *scans };
 
 int main(void) {
@@ -87,7 +87,7 @@ int main(void) {
         for (int t = 0; t < 4; t++) {
             List got = {0};
             SearchOptions p = o;
-            const char *scan = scans[below(SCANS)], *cpu = cpus[below(3)];
+            const char *scan = scans[below(SCANS)], *cpu = cpus[below(4)];
             setenv("MINIDNA_SCAN", scan, 1), setenv("MINIDNA_CPU", cpu, 1);
             char words[32]; /* mostly a shape that is taken, else ignored */
             snprintf(words, sizeof words, "%d,%d", (int)below(14) + 1, below(2) ? 1 << below(7) : 4 * (int)below(17));
