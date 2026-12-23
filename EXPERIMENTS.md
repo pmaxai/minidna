@@ -25,7 +25,7 @@ Starting points, not a plan.
 - **unusual:** generating machine code for one pattern; an automaton for all patterns together; letting the index answer how many candidates a pattern has and choosing index or scan from that.
 
 - **check:** begin at the known word instead of at the start of the window (about 15 instead of 27 steps); a filter with popcount before Myers.
-- **library:** a search in one short text (200-800 letters) takes 8 µs, half of it for memory blocks; a prepared pattern and a text that is not packed first would help minidb's `dna_match` on many rows.
+- **library:** a search in one short text (200-800 letters) takes 8 µs; a prepared pattern and a text that is not packed first would help minidb's `dna_match` on many rows.
 - **shell:** build an index in memory when the genome is FASTA (0.26 s for 100 million letters).
 - **index:** delta-coded positions (about 3 instead of 4 bytes).
 - **both strands:** the minus strand doubles the seeds; canonical words could halve them again.
