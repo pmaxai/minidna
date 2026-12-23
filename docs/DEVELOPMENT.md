@@ -16,6 +16,7 @@ python3 tests/bench.py              # benchmarks (--quick, --only NAME, --no-riv
 - `unittests/test_search.c` compares all scan methods, processors, word shapes and thread counts on small pieces, so that every border between pieces gets tested. A new method goes into its list.
 - `unittests/test_fasta.c` reads every possible byte at every place of a line with and without AVX2. `unittests/test_damage.c` damages the index and wants the same hits.
 - `tools/fuzz.sh` also runs every search on an undamaged file a second time with other instructions and another method, and compares the answers.
+- `unittests/test_starts.c` compares `starts.c` with the slow way, one end at a time.
 - `unittests/test_align.c` tests alignments that need the divide-and-conquer path.
 - `unittests/test_library.c` tests `minidna.h`, also with memory running out at every possible block (`limit_memory`, only in the checking build).
 - gcc 13 aligns arrays wrongly for AVX-512 in the checking build (GCC bug 110027). Code with AVX-512 intrinsics therefore builds its constants without arrays on the stack.
@@ -25,6 +26,7 @@ python3 tests/bench.py              # benchmarks (--quick, --only NAME, --no-riv
 - `MINIDNA_TRACE=1 ./minidna search …` prints the time of every step and what the cost model expected.
 - `tools/words.sh "-k 3 --forward-only -f p.fa" g.mdna 11,1 11,2 10,4` measures the seed scan for given word lengths and steps. The numbers at the top of `scan_seeds.c` come from it.
 - `tools/sweep.py ./minidna g.mdna g.fa` times every scan method for 32 kinds of pattern and says where `auto` picked a slow one. Run it after changing a method or a number of the cost model.
+- `tools/repeats.c` writes a genome with repeats like those of a mammal (`gcc -O2 -o /tmp/repeats tools/repeats.c && /tmp/repeats 1 100000000 24 > g.fa`). In random genomes nearly nothing has to be verified; here it is up to half of the time.
 - `perf` is missing on the usual machine, and valgrind does not know AVX-512. `gcc -pg` works: compile `src/*.c` with `-O2 -march=native -pg` and run `gprof`.
 - In the native build even `MINIDNA_CPU=plain` contains AVX-512, because the compiler uses it everywhere. For honest numbers use `./build.sh portable`.
 - The machine is noisy: compare old and new alternately, several times, and take the best or middle values. Never run the fuzzer at the same time.

@@ -5,6 +5,7 @@
  * are worked on in rounds, several threads at once, and handed on in order
  * after each round; so memory stays limited however many hits there are. */
 #include "search.h"
+#include "starts.h"
 #include "util.h"
 #include <stdlib.h>
 #include <string.h>
@@ -37,6 +38,7 @@ typedef struct {
     uint8_t *code;
     int32_t *cost;
     int64_t code_cap, cost_cap;
+    Starts starts;
 } Workspace;
 
 typedef struct {
@@ -48,17 +50,20 @@ typedef struct {
     Workspace *ws;
 } Round;
 
-static void add_found(Workspace *w, const Round *r, const Query *q, int64_t from, int64_t j, int32_t cost) {
-    w->f = grow(w->f, &w->cap, w->count + 1, sizeof *w->f);
-    int64_t len = r->o->no_starts ? 0 : query_length(q, w->code, j + 1, cost);
-    w->f[w->count++] = (Found){from + j + 1, (int32_t)len, cost};
+/* Adds the ends right behind the letters [j, j + n) of the workspace. */
+static void add_found(Workspace *w, const Round *r, const Query *q, int64_t from, int64_t j, int64_t n) {
+    w->f = grow(w->f, &w->cap, w->count + n, sizeof *w->f);
+    Found *f = w->f + w->count;
+    for (int64_t i = 0; i < n; i++) f[i] = (Found){from + j + i + 1, 0, w->cost[j + i]};
+    if (!r->o->no_starts) starts_find(&w->starts, q, w->code, j, n, w->cost + j, &f->len, sizeof *f / sizeof f->len);
+    w->count += n;
 }
 
 static void do_slice(Round *r, Slice *s, int worker) {
     Workspace *w = &r->ws[worker];
     const Query *q = &r->q[s->query];
     int64_t n = s->b - s->from, skip = s->a - s->from, k = r->o->k;
-    w->code = grow(w->code, &w->code_cap, n, 1);
+    w->code = grow(w->code, &w->code_cap, n + STARTS_PAD, 1);
     w->cost = grow(w->cost, &w->cost_cap, n, sizeof *w->cost);
     genome_codes(r->g, s->from, n, w->code);
     query_costs(q, w->code, n, k, w->cost);
@@ -68,14 +73,11 @@ static void do_slice(Round *r, Slice *s, int worker) {
     s->open_right = n > skip && w->cost[n - 1] <= k;
     for (int64_t j = skip; j < n; j++) {
         if (w->cost[j] > k) continue;
-        if (r->o->all) {
-            add_found(w, r, q, s->from, j, w->cost[j]);
-            continue;
-        }
-        int64_t best = j;
+        int64_t first = j, best = j;
         for (; j < n && w->cost[j] <= k; j++)
             if (w->cost[j] < w->cost[best]) best = j;
-        add_found(w, r, q, s->from, best, w->cost[best]);
+        if (r->o->all) add_found(w, r, q, s->from, first, j - first);
+        else add_found(w, r, q, s->from, best, 1);
     }
     s->count = w->count - s->first;
 }
@@ -209,6 +211,7 @@ void verify(const Genome *g, const Query *q, int64_t n, const Windows *windows, 
             void *ctx) {
     Cutter cut = {.g = g, .q = q, .windows = windows, .n = n, .k = o->k, .piece = o->piece};
     Round r = {.g = g, .q = q, .o = o, .ws = xcalloc((size_t)o->threads, sizeof *r.ws)};
+    for (int i = 0; i < o->threads; i++) starts_init(&r.ws[i].starts);
     Emitter e = {.r = &r, .fn = fn, .ctx = ctx, .pattern = -1};
     int64_t slice_cap = 0, group_cap = 0;
     Slice next;
@@ -240,6 +243,7 @@ void verify(const Genome *g, const Query *q, int64_t n, const Windows *windows, 
         xfree(r.ws[i].f);
         xfree(r.ws[i].code);
         xfree(r.ws[i].cost);
+        starts_free(&r.ws[i].starts);
     }
     xfree(r.ws);
     xfree(r.slice);
