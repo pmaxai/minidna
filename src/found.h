@@ -2,7 +2,7 @@
 #ifndef FOUND_H
 #define FOUND_H
 
-/* Writes the numbers of the bits set in `hit`. Nearly always there are few, so
+/* Writes the numbers of the bits set in `hit`, which may be 0. Nearly always there are few, so
  * the first ones are written without looking how many there are: guessing that
  * wrongly would cost more than all the rest. */
 #define WRITE_FOUND(few, count_trailing_zeros)                                                                         \

@@ -5,6 +5,7 @@
  * Sanders & Singler 2007): one load tells both. */
 #ifndef WORD_FILTER_H
 #define WORD_FILTER_H
+#include <stdbool.h>
 #include <stdint.h>
 
 typedef struct {
@@ -13,6 +14,7 @@ typedef struct {
     int step;              /* 1, 2 or a multiple of 4: distance of the positions */
     const uint32_t *bits;  /* the table: word_bits() of bits[hash / 32] */
     int shift;             /* 32 - log2(size of the table in bits); 5 to 27 */
+    bool often;            /* whether more than about one of 100 positions is found: changes only the speed */
 } WordFilter;
 
 #define WORD_HASH 0x9e3779b1u /* odd: word * WORD_HASH >> shift is the hash */

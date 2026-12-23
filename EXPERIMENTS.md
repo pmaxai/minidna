@@ -36,6 +36,9 @@
 | scan | seeds: every word marks two bits of one entry of the table (blocked Bloom filter) | default | 100m letters, 200 guides 168 -> 132 ms, 1000 guides 816 -> 646, ecoli/200 guides 16.4 -> 14.0; SSSE3 and plain C about the same as before. Smaller tables (16 or 8 bits per word) and larger ones (64) no better | exp/scan-seeds-two-bits |
 | scan | seeds: cost model refitted from 60 measurements (table up to 130,000 words nearly free, then dear) | default | 1000 guides 554 -> 324 ms, 20 patterns of 100 letters with 10 errors 59 -> 29 | exp/scan-seeds-two-bits |
 | shell | an index in memory once the searches have taken as long as building it | default | 100m letters, 200 guides one after the other 4.2 -> 1.5 s; one search then 19 -> 2 ms | see git log |
+| check | sections (`sections.c`): before the whole query is compared, 8-16 letters next to the seed's part, 32 places at a time in 16-bit lanes | default up to 6 errors | 23 letters 3 errors: 97 of 100 places dropped for 3 instead of 18 ns each; index, 10 guides 17.2 -> 12.3 ms, 200 guides without index 126 -> 100. For 18 letters or less no gain (up to 7% slower) | see git log |
+| scan | looking up words without a branch on how many a bucket holds (`buckets.c`): one more seed per round for those that still have some; seeds of 16 instead of 28 bytes; short words copied into all buckets they may belong to | default | per place 23 -> 11 ns; 1 pattern of 32 letters 4 errors, `triples` 22 -> 8 ms; 20 letters 4 errors 160 -> 74 | see git log |
+| scan | positions found written down without asking whether there are any (`nibbles`; `seeds` with AVX2 if more than 1% are found) | default | one guide, `nibbles`: SSSE3 50 -> 35 ms, AVX2 32 -> 23, AVX-512 17 -> 14.6; `seeds` with AVX2, 200 guides 158 -> 124 ms, but 100 letters 10 errors 21 -> 25 if always done | see git log |
 
 Status is one of: default, kept, dropped, returned, in progress.
 
@@ -48,7 +51,6 @@ Starting points, not a plan.
 - **packing:** 2 bits per letter with a list of N ranges; two bit planes, which may suit bit-parallel comparing better.
 - **unusual:** generating machine code for one pattern; an automaton for all patterns together; letting the index answer how many candidates a pattern has and choosing index or scan from that.
 
-- **check:** begin at the known word instead of at the start of the window (about 15 instead of 27 steps); a filter with popcount before Myers.
 - **verify:** `run` in `costs.c` could pick letter masks with mask registers as `rows.c` does (about a quarter fewer instructions; it is a sixth of the time for reads in a genome with repeats).
 - **index:** 12 letters of context next to each position would reject most places without touching the genome, but only for parts at the beginning of a pattern; for both sides it would take more than 2 bytes per letter.
 - **library:** `minidna_search_letters` does everything one by one for patterns above 64 letters; its lanes could be set up once in `minidna_prepare`.

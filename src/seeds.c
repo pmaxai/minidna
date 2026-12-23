@@ -50,6 +50,9 @@ double seeds_check_time(const Query *q, int64_t k) {
     return .7 + .3 * letters * (q->m <= 32 ? 1 : 2);
 }
 
+/* Where a section (sections.h) says no to nearly all places, checking takes this share of the time. */
+static const double WITH_SECTION = .6;
+
 /* Nanoseconds for comparing the rest of an exact part, which nearly always ends it. */
 static const double PER_EXACT_PART = 30;
 
@@ -74,7 +77,7 @@ Cut seeds_cut(const Query *q, int64_t k, Shape s, const SeedCosts *c, double lim
         if (parts < most - 3 && parts > fewest + 1 && (parts < half - 1 || parts > half + 1)) continue;
         Part p[SEED_MAX_PARTS];
         make_parts(q->m, k, (int)parts, p);
-        double listed = 0, words = 0, sure = 0; /* words: as if all had full length */
+        double listed = 0, words = 0, sure = 0, easy = 0; /* words: as if all had full length */
         Counted counted[4]; /* the parts differ in few ways */
         int ways = 0;
         for (int i = 0; i < parts && listed * c->per_word < *cost; i++) {
@@ -95,10 +98,12 @@ Cut seeds_cut(const Query *q, int64_t k, Shape s, const SeedCosts *c, double lim
             words += mine;
             listed += mine_listed;
             /* further letters of an exact part are compared before the real check */
-            if (!p[i].errors && q->plain) sure += mine * (1 - 1 / pow4(max64(0, min64(p[i].len, 30) - letters)));
+            double extra = !p[i].errors && q->plain ? mine * (1 - 1 / pow4(max64(0, min64(p[i].len, SEED_MOST_EXACT) - letters))) : 0;
+            sure += extra;
+            if (section_helps(max64(p[i].start, q->m - p[i].start - p[i].len), k)) easy += mine - extra;
         }
         if (!(listed < 1e6 && words < INFINITY && listed * c->per_word < *cost)) continue;
-        double time = listed * c->per_word + found * ((words - sure) * check + sure * PER_EXACT_PART);
+        double time = listed * c->per_word + found * ((words - sure - easy * (1 - WITH_SECTION)) * check + sure * PER_EXACT_PART);
         if (time < *cost) *cost = time, best = (Cut){(int)parts, listed, words / pow4(letters)};
     }
     if (!best.parts) *cost = INFINITY;
@@ -168,10 +173,10 @@ static void extend(Lister *l, const uint64_t *state, int depth, uint32_t word) {
     }
 }
 
-static void list_part(Seeds *out, const Query *q, uint32_t index, const Part *p, Shape s) {
+static void list_part(Seeds *out, const Query *q, uint32_t index, const Part *p, int part, Shape s) {
     int letters = s.letters;
     for (int o = 0; o < s.step; o++) {
-        Lister l = {.out = out, .errors = p->errors, .letters = letters, .seed = {.query = (uint16_t)index, .at = p->start + o}, .open = s.open};
+        Lister l = {.out = out, .errors = p->errors, .letters = letters, .seed = {.query = (uint16_t)index, .at = p->start + o, .part = (uint8_t)part}, .open = s.open};
         /* no letters before the first part, so no errors there either; the same behind the last one */
         l.seed.before = (uint8_t)(p->start ? ALL_ERRORS : p->errors);
         l.seed.after = (uint8_t)(p->start + p->len < q->m ? ALL_ERRORS : p->errors);
@@ -188,9 +193,9 @@ static void list_part(Seeds *out, const Query *q, uint32_t index, const Part *p,
             for (int i = (int)max64(o - from - d, 0); i <= min64(o - from + d, len); i++)
                 if (i || o == from) state[d] |= 1ull << i;
         if (!p->errors) {
-            int left = (int)min64(from, max64(0, 32 - letters));
+            int left = (int)min64(from, max64(0, SEED_MOST_EXACT - letters));
             l.seed.left = (uint8_t)left;
-            l.seed.len = (uint8_t)min64(32, p->len - from + left);
+            l.seed.len = (uint8_t)min64(SEED_MOST_EXACT, p->len - from + left);
             for (int i = 0; i < l.seed.len; i++)
                 if (l.set[i - left] & (l.set[i - left] - 1)) l.seed.len = 0;
         }
@@ -198,8 +203,31 @@ static void list_part(Seeds *out, const Query *q, uint32_t index, const Part *p,
     }
 }
 
+/* Room for the sections of the queries up to `index`. */
+static Section *sections_of(Seeds *out, uint32_t index, int64_t k) {
+    out->parts = k + 1;
+    int64_t count = ((int64_t)index + 1) * out->parts;
+    if (count > out->sections) {
+        out->section = grow(out->section, &out->section_cap, count, sizeof *out->section);
+        memset(out->section + out->sections, 0, (size_t)(count - out->sections) * sizeof *out->section);
+        out->sections = count;
+    }
+    return out->section + count - out->parts;
+}
+
 void seeds_list(Seeds *out, const Query *q, uint32_t index, int64_t k, Cut cut, Shape s) {
     Part p[SEED_MAX_PARTS];
     make_parts(q->m, k, cut.parts, p);
-    for (int i = 0; i < cut.parts; i++) list_part(out, q, index, &p[i], s);
+    Section *section = k <= SECTIONS_MOST_ERRORS ? sections_of(out, index, k) : NULL;
+    for (int i = 0; i < cut.parts; i++) {
+        /* a longer exact part says enough, and its section may be far away */
+        if (section && (p[i].errors || p[i].len <= SEED_MAX_LETTERS)) section[i] = section_make(q, p[i].start, p[i].start + p[i].len, p[i].errors, k);
+        list_part(out, q, index, &p[i], i, s);
+    }
+}
+
+void seeds_free(Seeds *s) {
+    xfree(s->s);
+    xfree(s->section);
+    *s = (Seeds){0};
 }

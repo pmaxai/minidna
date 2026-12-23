@@ -62,6 +62,14 @@ static inline uint64_t genome_letters32(const uint8_t *packed, int64_t pos) {
     return r ? a >> r | (uint64_t)packed[pos / 4 + 8] << (64 - r) : a;
 }
 
+/* At least 29 letters from pos on, the first one lowest. Without a branch: where
+ * the positions follow no pattern, one of four guesses above goes wrong. */
+static inline uint64_t genome_letters29(const uint8_t *packed, int64_t pos) {
+    uint64_t a;
+    memcpy(&a, packed + (uint64_t)pos / 4, 8);
+    return a >> (uint64_t)pos % 4 * 2;
+}
+
 /* The first `letters` of 16 letters with the first one in the highest bits. */
 static inline uint32_t genome_word_first_high(uint32_t w, int letters) {
     w = (w >> 2 & 0x33333333u) | (w & 0x33333333u) << 2;

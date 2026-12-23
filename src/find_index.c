@@ -39,7 +39,7 @@ static bool readable(const Genome *g, uint32_t i) { return (int64_t)g->index.pos
 
 /* The first letters of the word at the position pos[i], as many as `like` has, comparable by size. */
 static uint32_t word_of(const Genome *g, uint32_t i, const Seed *like) {
-    return genome_word_first_high((uint32_t)genome_letters32(g->packed, (int64_t)g->index.pos[i] * g->index.step), like->letters);
+    return genome_word_first_high((uint32_t)genome_letters29(g->packed, (int64_t)g->index.pos[i] * g->index.step), like->letters);
 }
 
 /* The positions are sorted by their words. So if those next to the ones of a
@@ -188,7 +188,7 @@ bool find_with_index(const Genome *g, const Query *q, int64_t n, const SearchOpt
         Lookup l = {.g = g, .seeds = &seeds, .check = xmalloc((size_t)o->threads * sizeof *l.check)};
         atomic_init(&l.damaged, false);
         for (int i = 0; i < o->threads; i++) {
-            checker_init(&l.check[i], g, q, n, o->k);
+            checker_init(&l.check[i], g, q, n, o->k, &seeds);
             checker_begin(&l.check[i], 0, g->letters);
             l.check[i].doubt = true;
         }
@@ -205,7 +205,7 @@ bool find_with_index(const Genome *g, const Query *q, int64_t n, const SearchOpt
         xfree(l.check);
         trace("looked up");
     }
-    xfree(seeds.s);
+    seeds_free(&seeds);
     for (int64_t i = 0; damaged && i < n; i++) found[i] = false;
     return !damaged;
 }

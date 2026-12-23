@@ -2,6 +2,7 @@
  * the words of the genome in one pass, and checks the queries that a word
  * belongs to right there. One pass serves all queries, so many patterns cost
  * little more than one. */
+#include "buckets.h"
 #include "check.h"
 #include "scan.h"
 #include "util.h"
@@ -13,7 +14,7 @@
 
 enum {
     CHUNK = 1 << 21,       /* letters per task */
-    BLOCK = 1 << 12,       /* positions filtered at once */
+    BLOCK = BUCKETS_MOST_PLACES, /* positions filtered at once */
     MIN_LETTERS = 6,
     MIN_BITS = 13, MAX_BITS = 24,
 };
@@ -32,13 +33,12 @@ static double per_position(int step, double words, int cpu) { /* see also word_f
     return base[cpu] + size + more[cpu] * step;
 }
 
-/* The seeds sorted by hash. */
+/* The words of all seeds. */
 typedef struct {
-    Seed *seed;
-    uint32_t *first; /* seeds with the hash h: first[h >> down] .. first[(h >> down) + 1], and a few others */
-    int down;
+    Buckets buckets;
     uint32_t *bits;
-    int shift; /* as in WordFilter */
+    int shift;  /* as in WordFilter */
+    bool often; /* the same */
 } Table;
 
 typedef struct {
@@ -110,86 +110,34 @@ double scan_seeds_time(const Genome *g, const Query *q, int64_t n, int64_t k, do
 }
 
 /* --- the table ------------------------------------------------------------ */
-static uint32_t hash(const Table *t, uint32_t word) { return word * WORD_HASH >> t->shift; }
-
-static Table make_table(Seeds *s) {
-    Table t = {0};
+static Table make_table(const Seeds *s, int letters) {
     int bits = MIN_BITS;
     while (bits < MAX_BITS && s->count << 5 > 1ll << bits) bits++;
-    t.shift = 32 - bits;
-    int buckets = bits > 12 + 4 ? bits - 4 : 12;
-    t.down = bits - buckets;
-    t.bits = xcalloc((size_t)1 << (bits - 5), 4);
-    t.first = xcalloc(((size_t)1 << buckets) + 2, sizeof *t.first);
-    t.seed = xmalloc((size_t)s->count * sizeof *t.seed);
-    uint32_t *next = t.first + 2; /* counting sort: next[b] becomes first[b + 1] */
-    for (int64_t i = 0; i < s->count; i++) next[hash(&t, s->s[i].word) >> t.down]++;
-    for (int64_t b = 1; b < 1ll << buckets; b++) next[b] += next[b - 1];
-    next = t.first + 1;
-    for (int64_t i = 0; i < s->count; i++) {
-        uint32_t h = hash(&t, s->s[i].word);
-        t.bits[h / 32] |= word_bits(s->s[i].word, t.shift);
-        t.seed[next[h >> t.down]++] = s->s[i];
-    }
+    Table t = {buckets_make(s->s, s->count, bits > 12 + 4 ? bits - 4 : 12), xcalloc((size_t)1 << (bits - 5), 4), 32 - bits, false};
+    double count = (double)s->count, marked = 1 - exp(-2 * count / (double)(1ll << bits)); /* share of the bits */
+    t.often = marked * marked + count / word_count(letters) > .01;
+    for (int64_t i = 0; i < s->count; i++) t.bits[(s->s[i].word * WORD_HASH >> t.shift) / 32] |= word_bits(s->s[i].word, t.shift);
     return t;
 }
 
 /* --- scanning ------------------------------------------------------------- */
-static void look_up(const Table *t, Checker *check, uint32_t word, int64_t pos) {
-    uint32_t b = hash(t, word) >> t->down;
-    for (uint32_t i = t->first[b]; i < t->first[b + 1]; i++)
-        if (t->seed[i].word == word) checker_add(check, &t->seed[i], pos);
-}
-
-/* The same for many positions. With many queries the table is far larger than
- * the caches, so everything is fetched ahead in rounds. How many seeds a bucket
- * has can't be guessed, so nothing here branches on it: every round looks at
- * one more seed of the buckets that still have some. */
-static void look_up_all(const Table *t, Checker *check, const uint8_t *packed, uint32_t mask, int64_t from, const uint32_t *found, int64_t n) {
-    uint32_t word[BLOCK], next[BLOCK], end[BLOCK], pos[BLOCK], seed[BLOCK], at[BLOCK];
-    for (int64_t i = 0; i < n; i++) {
-        word[i] = (uint32_t)genome_letters32(packed, from + found[i]) & mask;
-        next[i] = hash(t, word[i]) >> t->down;
-        __builtin_prefetch(&t->first[next[i]]);
-    }
-    int64_t left = 0;
-    for (int64_t i = 0; i < n; i++) {
-        uint32_t b = next[i], begin = t->first[b];
-        next[left] = begin, end[left] = t->first[b + 1], word[left] = word[i], pos[left] = found[i];
-        __builtin_prefetch(&t->seed[begin]);
-        left += begin < end[left];
-    }
-    while (left) {
-        int64_t hits = 0, rest = 0;
-        for (int64_t i = 0; i < left; i++) {
-            uint32_t s = next[i], w = word[i], p = pos[i], e = end[i];
-            seed[hits] = s, at[hits] = p;
-            hits += t->seed[s].word == w;
-            next[rest] = s + 1, word[rest] = w, pos[rest] = p, end[rest] = e;
-            rest += s + 1 < e;
-        }
-        for (int64_t i = 0; i < hits; i++) checker_add(check, &t->seed[seed[i]], from + at[i]);
-        left = rest;
-    }
-}
-
 static void do_chunk(void *ctx, int64_t task, int worker) {
     const Scan *c = ctx;
     Checker *check = &c->check[worker];
     const uint8_t *packed = c->g->packed;
     int step = c->shape.step;
-    uint32_t found[BLOCK + 16], mask = word_mask(c->shape.letters);
+    uint32_t found[BLOCK + 16];
     int64_t from = task * c->chunk * step, end = min64(from + c->chunk * step, c->g->letters);
-    WordFilter f = {packed, c->shape.letters, step, c->table.bits, c->table.shift};
+    WordFilter f = {packed, c->shape.letters, step, c->table.bits, c->table.shift, c->table.often};
     checker_begin(check, from, end);
     while (from < end) {
         int64_t count = min64((end - from) / step / 64 * 64, BLOCK);
         if (count) {
             int64_t n = c->filter(&f, from, count, found);
-            look_up_all(&c->table, check, packed, mask, from, found, n);
+            buckets_look_up(&c->table.buckets, check, packed, from, found, n);
             from += count * step;
         } else { /* the last few: the filter would read too far */
-            look_up(&c->table, check, (uint32_t)genome_letters32(packed, from) & mask, from);
+            buckets_look_up(&c->table.buckets, check, packed, from, &(uint32_t){0}, 1);
             from += step;
         }
     }
@@ -200,18 +148,19 @@ static void do_chunk(void *ctx, int64_t task, int worker) {
 /* One pass over the genome for all seeds. */
 static void look_for(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Shape shape, Seeds *seeds,
                      Windows *windows) {
-    Scan c = {.g = g, .shape = shape, .table = make_table(seeds), .filter = word_filter(cpu_level())};
+    Scan c = {.g = g, .shape = shape, .table = make_table(seeds, shape.letters), .filter = word_filter(cpu_level())};
     int64_t chunk = o->piece ? o->piece : CHUNK;
     c.chunk = (chunk / shape.step / 64 + 1) * 64;
     c.check = xmalloc((size_t)o->threads * sizeof *c.check);
-    for (int i = 0; i < o->threads; i++) checker_init(&c.check[i], g, q, n, o->k);
+    for (int i = 0; i < o->threads; i++) checker_init(&c.check[i], g, q, n, o->k, seeds);
     trace("table with %d bits", 32 - c.table.shift);
     int64_t each = c.chunk * shape.step;
     run_tasks(o->threads, (g->letters + each - 1) / each, do_chunk, &c);
     trace("scanned");
     checkers_finish(c.check, o->threads, windows);
     xfree(c.check);
-    xfree(c.table.bits), xfree(c.table.first), xfree(c.table.seed);
+    xfree(c.table.bits);
+    buckets_free(&c.table.buckets);
 }
 
 void scan_seeds(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows) {
@@ -238,5 +187,5 @@ void scan_seeds(const Genome *g, const Query *q, int64_t n, const SearchOptions 
     }
     trace("%lld seeds, %lld queries scanned without", (long long)seeds.count, (long long)rest);
     if (seeds.count) look_for(g, q, n, o, shape, &seeds, windows);
-    xfree(seeds.s);
+    seeds_free(&seeds);
 }

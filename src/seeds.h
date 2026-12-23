@@ -14,8 +14,9 @@
 #ifndef SEEDS_H
 #define SEEDS_H
 #include "query.h"
+#include "sections.h"
 
-enum { SEED_MAX_LETTERS = 16, SEED_MAX_ERRORS = 2, SEED_MAX_PARTS = 256, SEED_MAX_STEP = 64 };
+enum { SEED_MOST_EXACT = 29 /* as many as genome_letters29 loads */, SEED_MAX_LETTERS = 16, SEED_MAX_ERRORS = 2, SEED_MAX_PARTS = 256, SEED_MAX_STEP = 64 };
 
 /* 16 bytes, because there may be hundreds of thousands. */
 typedef struct {
@@ -25,13 +26,17 @@ typedef struct {
     uint8_t before, after; /* a hit starts at most `before` letters before position - at, and ends at
                               most `after` letters behind position - at + m; ALL_ERRORS stands for k */
     uint8_t letters;   /* in the word, 1 to 16 */
+    uint8_t part;      /* number of the part */
     uint8_t left, len; /* len > 0: the letters [at - left, at - left + len) of the query must stand there exactly */
 } Seed;
 enum { ALL_ERRORS = 255 };
 
+/* The caller frees both arrays with seeds_free. */
 typedef struct {
     Seed *s;
     int64_t count, cap;
+    Section *section; /* next to part p of query i: section[i * parts + p]; NULL if there are none */
+    int64_t parts, sections, section_cap;
 } Seeds;
 
 typedef struct {
@@ -75,6 +80,7 @@ Cut seeds_cut(const Query *q, int64_t k, Shape s, const SeedCosts *c, double lim
 /* Whether two queries have the same cut. */
 static inline bool seeds_alike(const Query *a, const Query *b) { return a->m == b->m && a->plain && b->plain; }
 
-/* Appends the words of a query. */
+/* Appends the words of a query. The queries of one list come in rising order, all with the same k. */
 void seeds_list(Seeds *out, const Query *q, uint32_t index, int64_t k, Cut cut, Shape s);
+void seeds_free(Seeds *s);
 #endif

@@ -38,6 +38,8 @@ typedef struct {
     const Query *q;
     int64_t n, k;
     int level; /* cpu_level() */
+    const Section *section; /* of the seeds */
+    int64_t parts;
     Survivors found;
     int32_t *last; /* per query: its newest survivor since checker_begin, or -1 */
     int64_t *spent; /* per query: letters compared since checker_begin */
@@ -48,14 +50,15 @@ typedef struct {
     Candidate wait[CHECK_BUFFER + 1]; /* one more for writing before looking */
 } Checker;
 
-void checker_init(Checker *c, const Genome *g, const Query *q, int64_t n, int64_t k);
+/* All candidates come from these seeds, which stay until checkers_finish. */
+void checker_init(Checker *c, const Genome *g, const Query *q, int64_t n, int64_t k, const Seeds *seeds);
 
 /* Starts on the letters [from, to). A query with so many candidates there that
  * a plain scan would be faster gets the whole piece as a window. */
 void checker_begin(Checker *c, int64_t from, int64_t to);
 void checker_flush(Checker *c); /* at the end of the piece */
 
-/* The word of the seed stands at pos. The seed must stay until the flush. */
+/* The word of the seed stands at pos. */
 static inline void checker_add(Checker *c, const Seed *seed, int64_t pos) {
     if (c->waiting == CHECK_BUFFER) checker_flush(c);
     int64_t at = pos - seed->at - c->k;

@@ -39,7 +39,7 @@ double nibble_filter_guess(double words, double chance, int parts, bool exact, i
 /* --- looking -------------------------------------------------------------- */
 NibbleCosts nibble_filter_costs(int cpu_level) {
     /* plain C looks at all rounds at once */
-    static const NibbleCosts costs[CPU_LEVELS] = {{.85, .001, 3}, {.02, .08, 3}, {0, .042, 3}, {0, .032, 3}, {0, .032, 3}};
+    static const NibbleCosts costs[CPU_LEVELS] = {{.85, .001, 3}, {.02, .08, 3}, {0, .05, 3}, {0, .032, 3}, {0, .032, 3}};
     return costs[cpu_level];
 }
 
@@ -54,6 +54,9 @@ static int64_t filter_plain(const NibbleFilter *f, const uint8_t *packed, int64_
 
 #if defined(__x86_64__)
 #include <immintrin.h>
+
+/* The number of the lowest bit that is set; anything if there is none. */
+static inline int first_of_16(uint32_t hit) { return __builtin_ctz(hit | 1u << 16); }
 
 __attribute__((target("ssse3,popcnt"))) static int64_t filter_sse(const NibbleFilter *f, const uint8_t *packed, int64_t count,
                                                                   uint16_t *out) {
@@ -76,8 +79,7 @@ __attribute__((target("ssse3,popcnt"))) static int64_t filter_sse(const NibbleFi
             found = _mm_or_si128(found, _mm_and_si128(a, b));
         }
         uint32_t hit = 0xffff & ~(uint32_t)_mm_movemask_epi8(_mm_cmpeq_epi8(found, _mm_setzero_si128()));
-        if (!hit) continue;
-        WRITE_FOUND(1, __builtin_ctz);
+        WRITE_FOUND(1, first_of_16);
     }
 #undef LOOK
 #undef NIBBLE_PAIR
@@ -106,7 +108,6 @@ __attribute__((target("avx2,bmi,popcnt"))) static int64_t filter_avx2(const Nibb
             found = _mm256_or_si256(found, _mm256_and_si256(a, b));
         }
         uint64_t hit = ~(uint32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(found, _mm256_setzero_si256()));
-        if (!hit) continue;
         WRITE_FOUND(2, _tzcnt_u64);
     }
 #undef LOOK
@@ -135,7 +136,6 @@ __attribute__((target("avx512f,avx512bw,bmi,popcnt"))) static int64_t filter_avx
             found = _mm512_ternarylogic_epi64(found, a, b, 0xf8); /* found | (a & b) */
         }
         uint64_t hit = _mm512_test_epi8_mask(found, found);
-        if (!hit) continue;
         WRITE_FOUND(4, _tzcnt_u64);
     }
     return n;

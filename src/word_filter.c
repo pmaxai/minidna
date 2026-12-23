@@ -34,7 +34,8 @@ static inline int at4(const uint8_t *p) {
 
 /* Reads 32-bit numbers `stride` bytes apart: by shuffling up to 4 bytes, else
  * one by one, because gathering is slower on many processors. */
-__attribute__((target("avx2"))) static int64_t filter_avx2(const WordFilter *f, int64_t from, int64_t count, uint32_t *out) {
+__attribute__((target("avx2,popcnt"), always_inline)) static inline int64_t look_avx2(const WordFilter *f, int64_t from, int64_t count,
+                                                                                     uint32_t *out, const bool often) {
     int64_t n = 0;
     const uint8_t *p = f->packed + from / 4;
     int per_byte = f->step < 4 ? 4 / f->step : 1, t = f->step < 4 ? 1 : f->step / 4;
@@ -58,11 +59,19 @@ __attribute__((target("avx2"))) static int64_t filter_avx2(const WordFilter *f, 
             w = _mm256_and_si256(_mm256_sllv_epi32(w, _mm256_andnot_si256(h, _mm256_set1_epi32(31))),
                                  _mm256_sllv_epi32(w, _mm256_andnot_si256(h2, _mm256_set1_epi32(31))));
             unsigned hit = (unsigned)_mm256_movemask_ps(_mm256_castsi256_ps(w));
-            for (; hit; hit &= hit - 1)
-                out[n++] = (uint32_t)((i + __builtin_ctz(hit)) * t * 4 + r * f->step);
+            if (!often && !hit) continue;
+            /* one or none, seldom more: so the first is written without looking whether there is any */
+            int found = __builtin_popcount(hit);
+            out[n] = (uint32_t)((i + __builtin_ctz(hit | 256)) * t * 4 + r * f->step);
+            for (int j = 1; j < found; j++) hit &= hit - 1, out[n + j] = (uint32_t)((i + __builtin_ctz(hit)) * t * 4 + r * f->step);
+            n += found;
         }
     }
     return n;
+}
+
+__attribute__((target("avx2,popcnt"))) static int64_t filter_avx2(const WordFilter *f, int64_t from, int64_t count, uint32_t *out) {
+    return f->often ? look_avx2(f, from, count, out, true) : look_avx2(f, from, count, out, false);
 }
 
 __attribute__((target("avx512f,avx512bw,avx512dq,avx512vl"))) static int64_t filter_avx512(const WordFilter *f, int64_t from,

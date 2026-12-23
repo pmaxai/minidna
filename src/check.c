@@ -5,8 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-void checker_init(Checker *c, const Genome *g, const Query *q, int64_t n, int64_t k) {
-    *c = (Checker){.g = g, .q = q, .n = n, .k = k, .level = cpu_level()};
+void checker_init(Checker *c, const Genome *g, const Query *q, int64_t n, int64_t k, const Seeds *seeds) {
+    *c = (Checker){.g = g, .q = q, .n = n, .k = k, .level = cpu_level(), .section = seeds->section, .parts = seeds->parts};
     c->last = xmalloc((size_t)n * sizeof *c->last);
     c->spent = xmalloc((size_t)n * sizeof *c->spent);
 }
@@ -19,7 +19,7 @@ void checker_begin(Checker *c, int64_t from, int64_t to) {
 }
 
 static bool exact_part_there(const Query *q, const Seed *s, const uint8_t *packed, int64_t pos) {
-    return !((genome_letters32(packed, pos - s->left) ^ genome_letters32(q->packed, s->at - s->left)) << (64 - 2 * s->len));
+    return !((genome_letters29(packed, pos - s->left) ^ genome_letters29(q->packed, s->at - s->left)) << (64 - 2 * s->len));
 }
 
 /* --- survivors ------------------------------------------------------------ */
@@ -111,14 +111,52 @@ static void compare_later(Checker *c, Batch *b, const Candidate *x, const Query 
     if (b->used == b->lanes) compare_batch(c, b);
 }
 
+/* Drops the waiting places where the letters next to the word's part, or the
+ * rest of an exact part, say that nothing can be found. */
+static void drop_most(Checker *c) {
+    static const Section any = {.match = ~0ull, .m = SECTION_LETTERS}; /* finds itself everywhere */
+    uint64_t match[SECTION_LANES] = {0}, text[SECTION_LANES] = {0};
+    uint16_t m[SECTION_LANES] = {0};
+    const uint8_t *packed = c->g->packed;
+    const Section *sections = c->section;
+    const int64_t parts = c->parts, letters = c->g->letters;
+    const bool doubt = c->doubt;
+    int kept = 0, waiting = c->waiting, text_letters = section_text(c->k);
+    for (int from = 0; from < waiting; from += SECTION_LANES) {
+        int lanes = 0;
+        bool useful = false;
+        for (int i = from; i < waiting && i < from + SECTION_LANES; i++) {
+            const Candidate x = c->wait[i];
+            const Seed *s = x.seed;
+            if (doubt && (s->word ^ (uint32_t)genome_letters29(packed, x.pos)) << (32 - 2 * s->letters)) c->wrong = true;
+            bool stays = !s->len || (x.pos >= s->left && exact_part_there(&c->q[s->query], s, packed, x.pos));
+            const Section *section = sections ? &sections[s->query * parts + s->part] : &any;
+            int64_t at = x.pos - s->at + section->from;
+            if (!section->useful || at < 0 || at > letters) section = &any, at = 0;
+            else useful = true;
+            match[lanes] = section->match;
+            text[lanes] = genome_letters29(packed, at);
+            m[lanes] = section->m;
+            c->wait[from + lanes] = x;
+            lanes += stays; /* no branch: it can't be guessed */
+        }
+        uint32_t may = ~0u;
+        if (useful) may = sections_compare(match, text, m, text_letters, (int)c->k, c->level);
+        for (int i = 0; i < lanes; i++) {
+            c->wait[kept] = c->wait[from + i];
+            kept += may >> i & 1;
+        }
+    }
+    c->waiting = kept;
+}
+
 void checker_flush(Checker *c) {
+    drop_most(c);
     Batch small = {.lanes = 16}, large = {.lanes = 8};
     for (int n = 0; n < c->waiting; n++) {
         const Candidate *x = &c->wait[n];
         const Seed *s = x->seed;
         const Query *q = &c->q[s->query];
-        if (c->doubt && (s->word ^ (uint32_t)genome_letters32(c->g->packed, x->pos)) << (32 - 2 * s->letters)) c->wrong = true;
-        if (s->len && (x->pos < s->left || !exact_part_there(q, s, c->g->packed, x->pos))) continue;
         Window w = place(c, x);
         if (w.hi - w.lo < q->m - c->k || known(c, s->query, w)) continue;
         if (q->words > 1 && c->k > SECTION_MOST_ERRORS) {
