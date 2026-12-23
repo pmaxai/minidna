@@ -20,6 +20,9 @@
 | index | giving up early when the scan is faster, no scan next to the index without need | default | ecoli, 200 guides with an index file 19.8 -> 15 ms | see git log |
 | scan | cost model for `nibbles`: words, their chance and the number of parts; more buckets for many words | default | `tools/sweep.py`: `auto` within 15% of the best method in 62 of 64 cases (32 kinds of pattern, AVX-512 and AVX2) | see git log |
 | verify | start of a hit: a short loop for patterns up to 64 letters | default | 2 million hits of 23 letters 767 -> 555 ms | see git log |
+| scan | seeds: every word marks two bits of one entry of the table (blocked Bloom filter) | default | 100m letters, 200 guides 168 -> 132 ms, 1000 guides 816 -> 646, ecoli/200 guides 16.4 -> 14.0; SSSE3 and plain C about the same as before. Smaller tables (16 or 8 bits per word) and larger ones (64) no better | exp/scan-seeds-two-bits |
+| scan | seeds: buckets and seeds of a whole block fetched ahead | default | 1000 guides 646 -> 554 ms, 200 guides 132 -> 125 | exp/scan-seeds-two-bits |
+| scan | seeds: cost model refitted from 60 measurements (table up to 130,000 words nearly free, then dear) | default | 1000 guides 554 -> 324 ms, 20 patterns of 100 letters with 10 errors 59 -> 29 | exp/scan-seeds-two-bits |
 | check | waiting places as a ring, so that loading goes on while comparing | dropped | within the noise (3100m/guide-23-k3 443 -> 442 ms for 10 patterns) | not committed |
 | check | separate loop when all 16 candidates are of one query | kept | within the noise (index 0.87 -> 0.80 ms on ecoli/guide) | see git log |
 
