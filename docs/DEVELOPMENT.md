@@ -8,12 +8,14 @@
 ./build.sh lib                      # ./libminidna.a, header src/minidna.h; link with -lpthread -lm
 ./build.sh unit                     # unittests/test_*.c
 python3 tests/run.py                # all public tests (--quick, --check, --seed random, --stage N)
-tools/fuzz.sh 600                   # random and damaged input against ./minidna-check for 600 seconds
+tools/fuzz.sh 600                   # random and damaged input against ./minidna-check, also comparing methods
 tools/setup.sh                      # gets the rivals and the E. coli genome
 python3 tests/bench.py              # benchmarks (--quick, --only NAME, --no-rivals)
 ```
 
 - `unittests/test_search.c` compares all scan methods, processors, word shapes and thread counts on small pieces, so that every border between pieces gets tested. A new method goes into its list.
+- `unittests/test_fasta.c` reads every possible byte at every place of a line with and without AVX2. `unittests/test_damage.c` damages the index and wants the same hits.
+- `tools/fuzz.sh` also runs every search on an undamaged file a second time with other instructions and another method, and compares the answers.
 - `unittests/test_align.c` tests alignments that need the divide-and-conquer path.
 - `unittests/test_library.c` tests `minidna.h`, also with memory running out at every possible block (`limit_memory`, only in the checking build).
 - gcc 13 aligns arrays wrongly for AVX-512 in the checking build (GCC bug 110027). Code with AVX-512 intrinsics therefore builds its constants without arrays on the stack.

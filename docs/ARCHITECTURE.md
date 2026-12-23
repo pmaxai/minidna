@@ -20,7 +20,7 @@ A search has two steps:
 | `index.c`, `find_index.c` | building the index; finding windows with it |
 | `check.c` | compares places where a word was found, 8 or 16 at a time |
 | `verify.c`, `align.c` | step 2; alignments |
-| `minidna.c`, `minidna.h` | the library: open, search with a callback, close |
+| `minidna.c`, `minidna.h` | the library: open a file, memory or many short texts; search with a callback; close |
 | `util.c` | errors, memory, threads, processor |
 | `output.c` | buffered output of the command line |
 
@@ -46,6 +46,9 @@ For tests and measurements: `MINIDNA_CPU=plain`, `sse` or `avx2` limits the inst
 - **The index is a sorted list of positions** (every 4th) with a table of the first letters. Words that begin alike lie together, so one index serves all shorter words. It knows how many places a pattern leads to, and the scan is used if that is faster.
 - **Slices and rounds in `verify.c`** keep memory limited however many hits there are, and split a long window over several threads.
 
+- **Rounds instead of exact filters.** `nibbles` looks at two letters at a time, which every processor can do 16 to 64 times at once. That says little about many words, so they are shared out among 8 to 64 groups, looked at 8 per round, and the number of rounds is picked by calculating how many places would pass.
+- **Many short texts are one genome.** The library packs them one after another, a record for each, so that searching a column of a database runs at the speed of a genome.
+- **The library does not look at the environment.** `setting` (`util.c`) returns nothing there: the switches are for tests, and `getenv` took a third of a search in a short text.
 - **The library never ends the program.** `run_guarded` (`util.c`) keeps a list of all memory blocks of a call. When memory runs out, or the caller's callback wants to stop, it frees them and returns (`setjmp`/`longjmp`, one frame per thread). So the search code needs no error paths for memory. An open file is not in that list: if memory runs out in the moment of opening, its descriptor stays open. All names except those in `minidna.h` are hidden in `libminidna.a`.
 
 ## The `.mdna` file (version 1)
