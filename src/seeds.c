@@ -49,7 +49,7 @@ Cut seeds_cut(const Query *q, int64_t k, int letters, int step, const SeedCosts 
     /* a query longer than 64 letters is checked by verify.c */
     double check = c->per_candidate * (q->words == 1 ? 1 : 1 + .03 * (double)((q->m + 2 * k) * q->words));
     double found = c->positions / pow4(letters); /* of one word, by chance */
-    int least = (int)max64(letters + step - 4, 1); /* a shorter part would give too many words */
+    int least = (letters > 4 ? letters - 4 : 0) + step; /* a shorter part would give too many words */
     int64_t most = min64(min64(k + 1, SEED_MAX_PARTS), q->m / least);
     for (int64_t parts = (k + 1 + SEED_MAX_ERRORS) / (SEED_MAX_ERRORS + 1); parts <= most; parts++) {
         Part p[SEED_MAX_PARTS];
@@ -80,18 +80,40 @@ typedef struct {
     const uint8_t *set; /* of the part */
     uint64_t match[4];  /* bit i: letter i of the part matches */
     uint64_t end;       /* the bit behind the last letter: everything goes from there on */
+    int len;            /* letters of the part, at most 62 */
     int errors, letters;
 } Lister;
+
+static void add_seed(Lister *l, uint32_t word) {
+    l->out->s = grow(l->out->s, &l->out->cap, l->out->count + 1, sizeof(Seed));
+    Seed *s = &l->out->s[l->out->count++];
+    *s = l->seed;
+    s->word = word;
+}
+
+/* All errors are used up and the word stands right before letter i of the
+ * part: only the exact letters can follow, and anything behind the part. */
+static void follow(Lister *l, int i, int depth, uint32_t word) {
+    for (; depth < l->letters; depth++, i++) {
+        uint32_t set = i >= l->len ? 15 : l->set[i];
+        for (; set & (set - 1); set &= set - 1) follow(l, i + 1, depth + 1, word | (uint32_t)__builtin_ctz(set) << (2 * depth));
+        word |= (uint32_t)__builtin_ctz(set) << (2 * depth);
+    }
+    add_seed(l, word);
+}
 
 /* state[d]: bit i is set when the first i letters of the part can stand before
  * here with d errors. An automaton as in Wu & Manber (CACM 1992), walked
  * through for every word that keeps it alive. */
 static void extend(Lister *l, const uint64_t *state, int depth, uint32_t word) {
     if (depth == l->letters) {
-        l->out->s = grow(l->out->s, &l->out->cap, l->out->count + 1, sizeof(Seed));
-        Seed s = l->seed;
-        s.word = word;
-        l->out->s[l->out->count++] = s;
+        add_seed(l, word);
+        return;
+    }
+    uint64_t last = state[l->errors], others = last & (last - 1);
+    for (int d = 0; d < l->errors; d++) others |= state[d];
+    if (!others) {
+        follow(l, __builtin_ctzll(last), depth, word);
         return;
     }
     for (uint32_t c = 0; c < 4; c++) {
@@ -114,8 +136,9 @@ static void list_part(Seeds *out, const Query *q, uint32_t index, const Part *p,
         /* without errors only the letters from the offset on are needed */
         int from = p->errors ? 0 : (int)min64(o, p->len), len = (int)min64(p->len - from, 62);
         l.set = q->set + p->start + from;
+        l.len = len;
         l.end = 1ull << len;
-        for (int i = 0; i < len; i++)
+        for (int i = 0; p->errors && i < len; i++)
             for (int c = 0; c < 4; c++)
                 if (l.set[i] >> c & 1) l.match[c] |= 1ull << i;
         uint64_t state[SEED_MAX_ERRORS + 1] = {0};

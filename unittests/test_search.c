@@ -88,11 +88,14 @@ int main(void) {
             SearchOptions p = o;
             const char *scan = scans[below(SCANS)], *cpu = cpus[below(3)];
             setenv("MINIDNA_SCAN", scan, 1), setenv("MINIDNA_CPU", cpu, 1);
+            char words[32]; /* mostly a shape that is taken, else ignored */
+            snprintf(words, sizeof words, "%d,%d", (int)below(14) + 1, below(2) ? 1 << below(7) : 4 * (int)below(17));
+            setenv("MINIDNA_WORDS", words, 1);
             p.piece = 1 + below(t % 2 ? 20 : 400);
             p.threads = 1 + (int)below(3);
             search(&g, &ps, &p, collect, &got);
             if (!same(&want, &got)) {
-                printf("%s %s round %d: m %lld k %lld all %d piece %lld: %lld hits, wanted %lld\n", scan, cpu, round, (long long)m,
+                printf("%s %s %s round %d: m %lld k %lld all %d piece %lld: %lld hits, wanted %lld\n", scan, cpu, words, round, (long long)m,
                        (long long)o.k, o.all, (long long)p.piece, (long long)got.n, (long long)want.n);
                 bad = 1;
             }

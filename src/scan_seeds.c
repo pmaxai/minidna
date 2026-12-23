@@ -7,6 +7,7 @@
 #include "util.h"
 #include "word_filter.h"
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -17,9 +18,16 @@ enum {
     MIN_BITS = 13, MAX_BITS = 24,
 };
 
-/* Nanoseconds, measured on one processor; only their proportions matter. */
-static const double PER_WORD = 12, PER_CANDIDATE = 60, PER_SCANNED = 0.35;
-static double per_position(int step, int cpu) { return (cpu >= 3 ? .4 : cpu ? .6 : 1.3) + .03 * step; }
+/* Nanoseconds, measured on one processor with tools/words.sh; only their
+ * proportions matter. The arrays go by cpu_level(). */
+static const double PER_WORD = 60, PER_SCANNED = 2;
+static const double PER_CANDIDATE[4] = {90, 90, 60, 45};
+static double per_position(int step, double words, int cpu) {
+    static const double base[4] = {1.7, 1.7, 1, .62};
+    double fresh = cpu >= 3 && step >= 4 ? .25 : 0; /* every position needs its own load */
+    double size = words > 5000 ? .5 * log2(words / 5000) : 0; /* the table leaves the first cache */
+    return base[cpu] + fresh + size + .03 * step;
+}
 
 typedef struct {
     int letters, step;
@@ -46,27 +54,43 @@ typedef struct {
 /* --- choosing ------------------------------------------------------------- */
 static double scan_time(const Query *q, const Genome *g) { return PER_SCANNED * (double)q->words * (double)g->letters; }
 
+static const int steps[] = {1, 2, 4, 8, 12, 16, 20, 24, 32, 48, 64};
+static int most_letters(int step) { return step == 1 ? 13 : step == 2 ? 14 : 16; } /* see word_filter.h */
+
+/* For tests and measurements: MINIDNA_WORDS=LETTERS,STEP */
+static bool shape_given(Shape *shape) {
+    const char *given = getenv("MINIDNA_WORDS");
+    Shape s;
+    if (!given || sscanf(given, "%d,%d", &s.letters, &s.step) != 2) return false;
+    if (s.letters < 1 || (s.step != 1 && s.step != 2 && (s.step < 4 || s.step > 64 || s.step % 4)) || s.letters > most_letters(s.step))
+        return false;
+    *shape = s;
+    return true;
+}
+
 static Shape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k, int cpu) {
-    static const int steps[] = {1, 2, 4, 8, 12, 16, 20, 24, 32, 48, 64};
     enum { SAMPLE = 64 };
     Shape best = {0};
     double best_time = 0;
     int64_t sample = min64(n, SAMPLE);
     for (int64_t i = 0; i < sample; i++) best_time += scan_time(&q[i * n / sample], g);
     for (size_t s = 0; s < sizeof steps / sizeof *steps; s++) {
-        int most = steps[s] == 1 ? 13 : steps[s] == 2 ? 14 : 16;
         double positions = (double)g->letters / steps[s];
-        SeedCosts c = {PER_WORD, PER_CANDIDATE, positions};
-        for (int letters = MIN_LETTERS; letters <= most; letters++) {
-            double time = positions * per_position(steps[s], cpu) * (double)sample / (double)n, cost = 0;
+        SeedCosts c = {PER_WORD, PER_CANDIDATE[cpu], positions};
+        for (int letters = MIN_LETTERS; letters <= most_letters(steps[s]); letters++) {
+            double time = 0, cost = 0, words = 0;
+            Cut cut = {0};
             const Query *before = NULL;
             for (int64_t i = 0; i < sample && time < best_time; i++) {
                 const Query *now = &q[i * n / sample];
                 if (!before || before->m != now->m || !before->plain || !now->plain)
-                    seeds_cut(now, k, letters, steps[s], &c, &cost);
+                    cut = seeds_cut(now, k, letters, steps[s], &c, &cost);
                 before = now;
-                time += fmin(cost, scan_time(now, g));
+                if (cost < scan_time(now, g)) time += cost, words += cut.words;
+                else time += scan_time(now, g);
             }
+            double share = (double)sample / (double)n; /* one pass serves all queries */
+            time += positions * per_position(steps[s], words / share, cpu) * share;
             if (time < best_time) best_time = time, best = (Shape){letters, steps[s]};
         }
     }
@@ -133,14 +157,15 @@ static void do_chunk(void *ctx, int64_t task, int worker) {
 void scan_seeds(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows) {
     int cpu = cpu_level();
     Shape shape = choose_shape(g, q, n, o->k, cpu);
+    bool given = shape_given(&shape);
     Seeds seeds = {0};
-    SeedCosts costs = {PER_WORD, PER_CANDIDATE, (double)g->letters / max64(shape.step, 1)};
+    SeedCosts costs = {PER_WORD, PER_CANDIDATE[cpu], (double)g->letters / max64(shape.step, 1)};
     trace("chose words of %d letters at every %d. position", shape.letters, shape.step);
     for (int64_t i = 0; i < n; i++) {
         double cost = INFINITY;
         Cut cut = {0};
         if (shape.step) cut = seeds_cut(&q[i], o->k, shape.letters, shape.step, &costs, &cost);
-        if (cut.parts && cost < scan_time(&q[i], g)) seeds_list(&seeds, &q[i], (uint32_t)i, o->k, cut, shape.letters, shape.step);
+        if (cut.parts && (given || cost < scan_time(&q[i], g))) seeds_list(&seeds, &q[i], (uint32_t)i, o->k, cut, shape.letters, shape.step);
         else windows_add(&windows[i], 0, g->letters);
     }
     trace("%lld seeds", (long long)seeds.count);
