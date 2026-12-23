@@ -94,7 +94,7 @@ static void do_chunk(void *ctx, int64_t task, int worker) {
 }
 
 static SeedCosts costs_of(const Genome *g) {
-    return (SeedCosts){PER_WORD, PER_PLACE[cpu_level()], PER_COMPARE[cpu_level()], (double)g->letters / 4};
+    return (SeedCosts){PER_WORD, PER_PLACE[cpu_level()], PER_COMPARE[cpu_level()], (double)g->letters / 4, false};
 }
 
 /* The queries that share a pass. */

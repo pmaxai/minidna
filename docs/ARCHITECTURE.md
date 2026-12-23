@@ -16,7 +16,7 @@ A search has two steps:
 | `seeds.c` | cuts patterns into parts and lists the words that must stand near a hit |
 | `scan_seeds.c`, `word_filter.c` | scan method `seeds`: looks up all words of all patterns in one pass |
 | `scan_few.c`, `triple_filter.c`, `nibble_filter.c`, `word_groups.c` | scan methods `triples` and `nibbles`: seeds of few patterns, found up to 64 bytes at a time; sharing words out among groups |
-| `scan_myers.c`, `lanes_layouts.h`, `lanes_template.h` | scan method `lanes`: Myers' algorithm on 8 or 16 parts of the genome at once |
+| `scan_myers.c`, `lanes_layouts.h`, `lanes_template.h` | scan method `lanes`: Myers' algorithm on 8 to 32 parts of the genome at once |
 | `index.c`, `find_index.c` | building the index; finding windows with it |
 | `buckets.c` | the seeds sorted by hash: which ones stand at a place |
 | `check.c`, `sections.c`, `rows.c` | collects places where a word was found; compares a few letters next to it, 32 places at a time; then the query, 8 or 16 at a time |

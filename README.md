@@ -12,18 +12,20 @@ Milliseconds per pattern, one thread, forward strand, all hits (2 cores, Intel X
 
 | Genome | Pattern | minidna, FASTA | packed | index | Edlib | Sassy |
 |---|---|---|---|---|---|---|
-| *E. coli*, 4.9 million letters | 23 letters, 3 errors | 0.69 | 0.52 | 0.41 | 60 | 6.28 |
-| | 100 letters, 4 errors | 0.43 | 0.21 | 0.20 | 49 | 4.85 |
-| | 1000 letters, 40 errors | 1.50 | 0.90 | 0.74 | 59 | 16.0 |
-| | 200 patterns of 23 letters, 3 errors | 0.07 | 0.07 | 0.09 | | 4.75 |
-| synthetic, 100 million letters | 23 letters, 3 errors | 9.11 | 2.85 | 1.52 | 1285 | 228 |
-| | 100 letters, 4 errors | 5.62 | 0.54 | 0.35 | 839 | 283 |
-| | 1000 letters, 40 errors | 9.38 | 1.56 | 1.02 | 1382 | 306 |
-| | 200 patterns of 23 letters, 3 errors | 0.90 | 0.62 | 0.58 | | |
+| *E. coli*, 4.9 million letters | 23 letters, 3 errors | 0.40 | 0.27 | 0.23 | 33 | 3.94 |
+| | 100 letters, 4 errors | 0.36 | 0.17 | 0.14 | 33 | 3.91 |
+| | 1000 letters, 40 errors | 1.08 | 0.50 | 0.51 | 47 | 13.6 |
+| | 200 patterns of 23 letters, 3 errors | 0.07 | 0.05 | 0.04 | | 3.87 |
+| synthetic, 100 million letters | 23 letters, 3 errors | 4.74 | 2.35 | 0.81 | 641 | 164 |
+| | 100 letters, 4 errors | 2.87 | 0.48 | 0.15 | 659 | 220 |
+| | 1000 letters, 40 errors | 7.23 | 1.67 | 0.52 | 1007 | 250 |
+| | 200 patterns of 23 letters, 3 errors | 0.44 | 0.35 | 0.35 | | |
 
-The rows without a number of patterns use 10 patterns (4 for 1000 letters), and minidna answers them all in one pass while the others take one after the other. With a single pattern in the packed 100 million letters, minidna needs 5.9 ms for 23 letters and 3.3 ms for 100 letters (2.2 and 1.3 ms with the index), Sassy 173 and 234 ms (best of several runs). Without VBMI a single pattern takes up to twice as long, with only AVX2 up to three times.
+The rows without a number of patterns use 10 patterns (4 for 1000 letters), and minidna answers them all in one pass while the others take one after the other. With a single pattern in the packed 100 million letters, minidna needs 5.3 ms for 23 letters and 3.8 ms for 100 letters (1.6 and 1.0 ms with the index, from start to exit), Sassy 164 and 220 ms. Without VBMI a single pattern takes up to twice as long, with only AVX2 up to three times.
 
 A synthetic genome as large as the human one (3.1 billion letters) works on a computer with 8 GB of memory. Packing it with the index takes 18 seconds and 4 GB of memory; the file has 0.78 GB for the letters and 3.4 GB for the index. Finding 10 patterns of 100 letters with up to 4 errors takes about 4 ms once the file is in the system's cache, and 10 patterns of 23 letters with 3 errors 0.4 seconds (0.8 seconds without the index).
+
+Many errors are fast, too: in 100 million letters, both strands, one pattern of 1000 letters with up to 200 errors takes 0.1 seconds, one of 100 letters with 25 errors as well. `python3 tools/compare.py` compares minidna with Sassy, Edlib and Python on your own computer, for ten kinds of search in three genomes, with every tool holding the genome in memory. On this machine minidna without an index is the fastest there in 28 of 30; the two others are patterns of 1000 letters in a text of 10,000, where Edlib is up to twice as fast, but only finds the best places.
 
 ## Quick start
 

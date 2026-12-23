@@ -86,7 +86,7 @@ static Shape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k,
     double delay = word_filter_delay(cpu);
     for (size_t s = 0; s < sizeof steps / sizeof *steps; s++) {
         double positions = (double)g->letters / steps[s], least = positions * (delay + per_position(steps[s], 0, cpu)) * share;
-        SeedCosts c = {PER_WORD, PER_PLACE[cpu], PER_COMPARE[cpu], positions};
+        SeedCosts c = {PER_WORD, PER_PLACE[cpu], PER_COMPARE[cpu], positions, true};
         for (int letters = MIN_LETTERS; letters <= most_letters(steps[s]) && least < best_time; letters++) {
             double time = least, cost = 0, words = 0;
             Cut cut = {0};
@@ -174,7 +174,7 @@ void scan_seeds(const Genome *g, const Query *q, int64_t n, const SearchOptions 
     if (!o->words.known) shape = choose_shape(g, q, n, o->k, cpu, INFINITY, &time);
     bool given = shape_given(&shape);
     Seeds seeds = {0};
-    SeedCosts costs = {PER_WORD, PER_PLACE[cpu], PER_COMPARE[cpu], (double)g->letters / max64(shape.step, 1)};
+    SeedCosts costs = {PER_WORD, PER_PLACE[cpu], PER_COMPARE[cpu], (double)g->letters / (double)max64(shape.step, 1), false};
     trace("words of %d letters at every %d. position", shape.letters, shape.step);
     Cut *cut = xcalloc((size_t)n, sizeof *cut);
     int64_t rest = 0; /* queries that are faster without seeds */

@@ -70,6 +70,7 @@ typedef struct {
     double per_place;     /* finding out which word stands at a place, and a look at the letters next to it */
     double per_compare;   /* comparing 23 letters there */
     double positions;     /* how many positions are looked at */
+    bool rough;           /* a quick estimate is enough, to choose between shapes */
 } SeedCosts;
 
 /* What words are wanted. `open`: words end where their part ends, so there

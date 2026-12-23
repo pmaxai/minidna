@@ -17,3 +17,12 @@
 - **Design:** still fits. Methods and cost model grow; `tools/sweep.py` keeps them honest. Its numbers come from one Xeon again.
 - **Would teach most next:** a VBMI machine, then real genomes with their repeats.
 - **Plan:** (1) `nibbles` and `bytes` side by side, (2) prepared patterns in the library, (3) starts with SIMD, (4) a larger real genome if one ever becomes available.
+
+## Run 3
+2026-12-23, after 11 commits.
+- **Helped most:** one question, "why does the filter take twice as long as in memory?". The answer (fetching ahead) was one line and helped every scan. Then small test programs before building anything: `triples` was measured an hour before it was finished.
+- **Wasted time:** little. Twice noise looked like a regression; the machine has two speeds (25 or 34 ms for the same work). Only alternating runs and the best of several say anything.
+- **Failures that came back:** cost models. Each speed-up shifts the balance between the methods, so `tools/sweep.py` has to follow each one, also for AVX2 and AVX-512 (portable build). The bug with the words chosen twice was found only by a genome of 3.1 billion letters: `sweep.py` took the best of 5 runs and hid it (now it also reports runs that take far longer than usual).
+- **Design:** fits. A decision must be made once and handed on, never made again elsewhere.
+- **Would teach most next:** a processor with slow gathers, and an AMD one.
+- **Plan:** (1) sweep on whatever processor comes next, (2) masks in `costs.c`, (3) look-ups for many guides.

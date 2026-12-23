@@ -6,21 +6,23 @@
 #include <string.h>
 
 /* --- cutting -------------------------------------------------------------- */
+/* How many letters more a part with so many errors gets. */
+static double extra_letters(int64_t errors) { return errors <= 0 ? 0 : errors == 1 ? 3 : 5.5; }
+
 /* Shares k + 1 "errors + 1" out among the parts as evenly as possible. Parts
  * that may have more errors get more letters, so all are about as rare. */
 static void make_parts(int64_t m, int64_t k, int parts, Part *p) {
-    static const double extra[SEED_MAX_ERRORS + 1] = {0, 3, 5.5}; /* letters an allowed error is worth */
     int64_t each = (k + 1) / parts, rest = (k + 1) % parts;
     double total = 0;
     for (int i = 0; i < parts; i++) {
         p[i].errors = (int32_t)(each + (i < rest) - 1);
-        total += extra[p[i].errors];
+        total += extra_letters(p[i].errors);
     }
     double base = ((double)m - total) / parts, end = 0;
     if (base < 1) base = (double)m / parts, total = 0;
     for (int i = 0; i < parts; i++) {
         p[i].start = i ? p[i - 1].start + p[i - 1].len : 0;
-        end += base + (total > 0 ? extra[p[i].errors] : 0);
+        end += base + (total > 0 ? extra_letters(p[i].errors) : 0);
         p[i].len = (int32_t)((i == parts - 1 ? m : (int64_t)(end + .5)) - p[i].start);
     }
 }
@@ -91,17 +93,87 @@ static double check_time(const SeedCosts *c, const Query *q, int64_t k, const Pa
 /* Nanoseconds for comparing the rest of an exact part, which nearly always ends it. */
 static const double PER_EXACT_PART = 30;
 
-/* The words of a part, for the next one of the same length with as many errors. */
+/* Parts that differ in nothing that matters for the costs. */
 typedef struct {
-    int32_t len, errors;
-    double words, listed;
-} Counted;
+    double count;
+    int64_t len;
+    int errors;
+    double check; /* see check_time */
+    const Part *part; /* the only one, or NULL */
+    double words, listed; /* of one of them */
+} Kind;
+
+enum { FEW_PARTS = 8 };
+
+/* The kinds of parts that a cut makes. Many parts are not made for that, which
+ * would take longer than all the rest: then lengths are a little different. */
+static int find_kinds(const Query *q, int64_t k, int parts, const SeedCosts *c, Part p[SEED_MAX_PARTS], Kind *kind) {
+    if (!c->rough || parts <= FEW_PARTS || !q->plain) {
+        Groups g;
+        make_parts(q->m, k, parts, p);
+        make_groups(q->m, p, parts, &g);
+        for (int i = 0; i < parts; i++)
+            kind[i] = (Kind){1, p[i].len, p[i].errors, check_time(c, q, k, &p[i], &g.pair[i], &g.block[i]), &p[i], 0, 0};
+        return parts;
+    }
+    int64_t errors = (k + 1) / parts, more = (k + 1) % parts; /* so many parts have one error more than the others */
+    double each = (double)q->m / parts, units = (double)(k + 1) / parts, extra = (extra_letters(errors) - extra_letters(errors - 1));
+    int64_t in_block = q->m / ((q->m + SECTION - 1) / SECTION);
+    Part one = {0, (int32_t)each, 0}, pair = {0, (int32_t)(2 * each), (int32_t)(2 * units + .5) - 1};
+    Part block = {0, (int32_t)in_block, (int32_t)(units * (double)in_block / each) - 1};
+    double check = check_time(c, q, k, &one, &pair, &block);
+    int kinds = 0;
+    for (int i = 0; i < 2; i++) {
+        double count = (double)(i ? more : parts - more), len = each + (i ? extra * (double)(parts - more) : -extra * (double)more) / parts;
+        if (!count) continue;
+        double longer = len - floor(len);
+        kind[kinds++] = (Kind){count * (1 - longer), (int64_t)len, (int)errors - 1 + i, check, NULL, 0, 0};
+        kind[kinds++] = (Kind){count * longer, (int64_t)len + 1, (int)errors - 1 + i, check, NULL, 0, 0};
+    }
+    return kinds;
+}
+
+/* The time for one cut, INFINITY if it takes `limit` or longer or is impossible. */
+static double cut_time(const Query *q, int64_t k, int parts, int least, Shape s, const SeedCosts *c, double limit, Cut *cut) {
+    Part p[SEED_MAX_PARTS];
+    Kind kind[SEED_MAX_PARTS];
+    int letters = s.letters, step = s.step, kinds = find_kinds(q, k, parts, c, p, kind);
+    double found = c->positions / pow4(letters); /* of one word, by chance */
+    double listed = 0, words = 0, sure = 0, check = 0; /* words: as if all had full length */
+    for (int i = 0; i < kinds && listed * c->per_word < limit; i++) {
+        const Kind *now = &kind[i];
+        if (now->count < 1e-6) continue;
+        if (now->len < least || (now->errors && step + letters + now->errors > 60)) return INFINITY;
+        double mine = 0, mine_listed = 0;
+        if (i && q->plain && now->len == now[-1].len && now->errors == now[-1].errors) {
+            mine = kind[i - 1].words, mine_listed = kind[i - 1].listed;
+        } else {
+            for (int o = 0; o < step && listed + mine_listed < 1e6; o++) {
+                double tail, n = count_words(letters, now->len - o, now->errors, &tail);
+                if (!q->plain) n *= count_choices(q, now->part, o, letters);
+                mine += n * tail;
+                mine_listed += s.open ? n : n * tail;
+            }
+        }
+        kind[i].words = mine, kind[i].listed = mine_listed;
+        words += mine * now->count;
+        listed += mine_listed * now->count;
+        /* further letters of an exact part are compared before the real check */
+        double extra = !now->errors && q->plain ? mine * (1 - 1 / pow4(max64(0, min64(now->len, SEED_MOST_EXACT) - letters))) : 0;
+        sure += extra * now->count;
+        check += (mine - extra) * now->count * now->check;
+    }
+    if (!(listed < 1e6 && listed * c->per_word < limit)) return INFINITY;
+    double time = listed * c->per_word + found * (check + sure * PER_EXACT_PART);
+    if (time >= limit) return INFINITY;
+    *cut = (Cut){parts, listed, words / pow4(letters), check / fmax(words - sure, 1e-9)};
+    return time;
+}
 
 Cut seeds_cut(const Query *q, int64_t k, Shape s, const SeedCosts *c, double limit, double *cost) {
     int letters = s.letters, step = s.step;
     Cut best = {0};
     *cost = limit;
-    double found = c->positions / pow4(letters); /* of one word, by chance */
     /* a shorter part would give too many words, or too many places for them */
     int least = s.open ? (letters < 6 ? letters : 6) + step - 1 : (letters > 4 ? letters - 4 : 0) + step;
     int64_t most = min64(min64(k + 1, SEED_MAX_PARTS), q->m / least);
@@ -109,40 +181,8 @@ Cut seeds_cut(const Query *q, int64_t k, Shape s, const SeedCosts *c, double lim
     for (int64_t parts = most; parts >= fewest; parts--) {
         /* the best are as many as possible, or those that all have 1 or all have 2 errors */
         if (parts < most - 3 && parts > fewest + 1 && (parts < half - 1 || parts > half + 1)) continue;
-        Part p[SEED_MAX_PARTS];
-        Groups groups;
-        make_parts(q->m, k, (int)parts, p);
-        make_groups(q->m, p, (int)parts, &groups);
-        double listed = 0, words = 0, sure = 0, check = 0, each = 0; /* words: as if all had full length */
-        Counted counted[4]; /* the parts differ in few ways */
-        int ways = 0;
-        for (int i = 0; i < parts && listed * c->per_word < *cost; i++) {
-            Counted now = {.len = (int32_t)min64(p[i].len, 96), .errors = p[i].errors};
-            int way = 0;
-            while (way < ways && (counted[way].len != now.len || counted[way].errors != now.errors)) way++;
-            bool again = q->plain && way < ways;
-            double mine = again ? counted[way].words : 0, mine_listed = again ? counted[way].listed : 0;
-            if (p[i].len < least) words = INFINITY;
-            if (p[i].errors && step + letters + p[i].errors > 60) words = INFINITY;
-            for (int o = 0; o < step && !again && listed + mine_listed < 1e6; o++) {
-                double tail, n = count_words(letters, p[i].len - o, p[i].errors, &tail);
-                if (!q->plain) n *= count_choices(q, &p[i], o, letters);
-                mine += n * tail;
-                mine_listed += s.open ? n : n * tail;
-            }
-            if (!again && ways < 4) now.words = mine, now.listed = mine_listed, counted[ways++] = now;
-            words += mine;
-            listed += mine_listed;
-            /* further letters of an exact part are compared before the real check */
-            double extra = !p[i].errors && q->plain ? mine * (1 - 1 / pow4(max64(0, min64(p[i].len, SEED_MOST_EXACT) - letters))) : 0;
-            sure += extra;
-            /* nearly the same for all parts, so only the first few and the last */
-            if (i < 4 || i == parts - 1) each = check_time(c, q, k, &p[i], &groups.pair[i], &groups.block[i]);
-            check += (mine - extra) * each;
-        }
-        if (!(listed < 1e6 && words < INFINITY && listed * c->per_word < *cost)) continue;
-        double time = listed * c->per_word + found * (check + sure * PER_EXACT_PART);
-        if (time < *cost) *cost = time, best = (Cut){(int)parts, listed, words / pow4(letters), check / fmax(words - sure, 1e-9)};
+        double time = cut_time(q, k, (int)parts, least, s, c, *cost, &best);
+        if (time < *cost) *cost = time;
     }
     if (!best.parts) *cost = INFINITY;
     return best;
