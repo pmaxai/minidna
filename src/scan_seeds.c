@@ -22,7 +22,7 @@ enum {
  * proportions matter. The arrays go by cpu_level(). */
 static const double PER_WORD = 80;
 static const double FIXED = 30000; /* choosing, and the tables: a short genome is done before that */
-static const double PER_CANDIDATE[CPU_LEVELS] = {90, 90, 60, 45, 45};
+static const double PER_CANDIDATE[CPU_LEVELS] = {90, 90, 60, 45, 38};
 static const double SECOND_CACHE = 130000; /* with more words the table and the seeds don't fit in there */
 static double per_position(int step, double words, int cpu) {
     static const double base[CPU_LEVELS] = {1.75, 1.75, 1.3, .72, .35}, more[CPU_LEVELS] = {.025, .025, .025, .025, .008};

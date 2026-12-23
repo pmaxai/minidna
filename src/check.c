@@ -1,5 +1,6 @@
 /* See check.h. */
 #include "check.h"
+#include "rows.h"
 #include "util.h"
 #include <stdlib.h>
 #include <string.h>
@@ -21,52 +22,6 @@ static bool exact_part_there(const Query *q, const Seed *s, const uint8_t *packe
     uint64_t want = 0;
     for (int i = 0; i < s->len; i++) want |= (uint64_t)__builtin_ctz(q->set[s->at - s->left + i]) << (2 * i);
     return !((genome_letters32(packed, pos - s->left) ^ want) << (64 - 2 * s->len));
-}
-
-/* --- comparing many at once ------------------------------------------------ */
-#define ALWAYS_INLINE static inline __attribute__((always_inline))
-
-#define WORD uint32_t
-#define SIGNED int32_t
-#define LANES 16
-#define NAME(x) narrow_##x /* up to 32 letters */
-#include "check_template.h"
-#undef WORD
-#undef SIGNED
-#undef LANES
-#undef NAME
-#define WORD uint64_t
-#define SIGNED int64_t
-#define LANES 8
-#define NAME(x) wide_##x /* up to 64 letters */
-#include "check_template.h"
-
-typedef uint32_t (*CompareFn)(const Rows *const *r, const int64_t *at, int64_t n, int64_t k, const uint8_t *packed);
-#define COMPILE_ONE(NAME, TARGET, LAYOUT, ALIKE)                                                                       \
-    TARGET static uint32_t NAME(const Rows *const *r, const int64_t *at, int64_t n, int64_t k, const uint8_t *packed) { \
-        return LAYOUT##_compare(r, at, n, k, packed, ALIKE);                                                           \
-    }
-/* compare_<processor>[8 lanes?][all rows the same?] */
-#define COMPILE_FOR(SUFFIX, TARGET)                                                                                    \
-    COMPILE_ONE(narrow_##SUFFIX, TARGET, narrow, false)                                                                \
-    COMPILE_ONE(narrow_alike_##SUFFIX, TARGET, narrow, true)                                                           \
-    COMPILE_ONE(wide_##SUFFIX, TARGET, wide, false)                                                                    \
-    COMPILE_ONE(wide_alike_##SUFFIX, TARGET, wide, true)                                                               \
-    static const CompareFn compare_##SUFFIX[2][2] = {{narrow_##SUFFIX, narrow_alike_##SUFFIX},                         \
-                                                     {wide_##SUFFIX, wide_alike_##SUFFIX}};
-COMPILE_FOR(plain, )
-#if defined(__x86_64__)
-COMPILE_FOR(avx2, __attribute__((target("avx2,bmi2"))))
-COMPILE_FOR(avx512, __attribute__((target("avx512f,avx512bw,avx512dq,avx512vl,bmi2"))))
-static const CompareFn (*const compare[CPU_LEVELS])[2] = {compare_plain, compare_plain, compare_avx2, compare_avx512, compare_avx512};
-#else
-static const CompareFn (*const compare[CPU_LEVELS])[2] = {compare_plain, compare_plain, compare_plain, compare_plain, compare_plain};
-#endif
-
-uint32_t rows_compare(const Rows *const *rows, const int64_t *at, int lanes, int64_t n, int64_t k, const uint8_t *packed, int level) {
-    bool alike = true;
-    for (int i = 1; i < lanes; i++) alike &= rows[i] == rows[0];
-    return compare[level][lanes == 8][alike](rows, at, n, k, packed);
 }
 
 /* --- survivors ------------------------------------------------------------ */

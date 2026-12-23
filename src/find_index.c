@@ -12,7 +12,11 @@
 
 /* Nanoseconds, see scan_seeds.c. A place found with the index is usually not
  * in the cache, which the scan has already paid for. */
-static const double PER_WORD = 80, PER_CANDIDATE = 40;
+static const double PER_WORD = 80;
+static double per_candidate(void) {
+    static const double each[CPU_LEVELS] = {50, 50, 35, 29, 24};
+    return each[cpu_level()];
+}
 enum { GROUP = 64 }; /* words per task */
 
 typedef struct {
@@ -93,15 +97,15 @@ static double list_words(const Genome *g, const Query *q, uint32_t number, int64
     /* Open words have at least 4 letters inside their part and at most 2 errors, so
      * they are never made only of N, which the index leaves out. */
     Shape shape = {x->letters, x->step, true};
-    Cut cut = seeds_cut(q, k, shape, &(SeedCosts){PER_WORD, PER_CANDIDATE, (double)x->count}, INFINITY, estimate);
+    Cut cut = seeds_cut(q, k, shape, &(SeedCosts){PER_WORD, per_candidate(), (double)x->count}, INFINITY, estimate);
     if (!cut.parts || cut.words * PER_WORD > limit || *estimate > limit * SURELY) return INFINITY;
     seeds_list(seeds, q, number, k, cut, shape);
     /* where an exact part has further letters, hardly any place needs the real check */
-    double time = 0, check = seeds_check_time(q, k);
+    double time = 0, check = per_candidate() * seeds_check_time(q, k), exact = per_candidate() * .5;
     for (int64_t i = before; i < seeds->count; i++) {
         uint32_t a, b;
         if (!find_word(x, seeds->s[i].word, seeds->s[i].letters, &a, &b)) *damaged = true;
-        else time += PER_WORD + PER_CANDIDATE * (double)(b - a) * (seeds->s[i].len ? .5 : check);
+        else time += PER_WORD + (double)(b - a) * (seeds->s[i].len ? exact : check);
     }
     if (time > limit) seeds->count = before;
     return time > limit ? INFINITY : time;
@@ -168,7 +172,7 @@ bool find_with_index(const Genome *g, const Query *q, int64_t n, const SearchOpt
             l.check[i].doubt = true;
         }
         /* Reading ahead (128 KB at a time) only pays off when most of the file gets touched. */
-        genome_expect(g, g->map && total / PER_CANDIDATE < (double)(g->map->size >> 17));
+        genome_expect(g, g->map && total / per_candidate() < (double)(g->map->size >> 17));
         run_tasks(o->threads, (seeds.count + GROUP - 1) / GROUP, do_group, &l);
         genome_expect(g, false);
         damaged = atomic_load(&l.damaged);

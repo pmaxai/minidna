@@ -61,8 +61,8 @@ static inline int64_t max64(int64_t a, int64_t b) { return a > b ? a : b; }
 typedef void (*TaskFn)(void *ctx, int64_t task, int worker);
 void run_tasks(int threads, int64_t tasks, TaskFn fn, void *ctx);
 
-/* 0: plain C, 1: SSSE3, 2: AVX2, 3: AVX-512 (F, BW, DQ, VL), 4: also VBMI and
- * VBMI2 (shuffles of single bytes across 64). MINIDNA_CPU=plain|sse|avx2|avx512
+/* 0: plain C, 1: SSSE3, 2: AVX2, 3: AVX-512 (F, BW, DQ, VL), 4: also VBMI,
+ * VBMI2 (shuffles of single bytes across 64) and VPOPCNTDQ. MINIDNA_CPU=plain|sse|avx2|avx512
  * lowers it, for tests and comparisons. */
 enum { CPU_LEVELS = 5 };
 int cpu_level(void);

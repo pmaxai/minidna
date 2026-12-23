@@ -1,6 +1,7 @@
 /* See text.h. */
 #include "text.h"
 #include "check.h"
+#include "rows.h"
 #include "genome.h"
 #include "util.h"
 #include <string.h>

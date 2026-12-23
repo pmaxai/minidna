@@ -18,7 +18,7 @@ A search has two steps:
 | `scan_few.c`, `triple_filter.c`, `nibble_filter.c`, `word_groups.c` | scan methods `triples` and `nibbles`: seeds of few patterns, found up to 64 bytes at a time; sharing words out among groups |
 | `scan_myers.c`, `lanes_template.h` | scan method `lanes`: Myers' algorithm on 8 or 16 parts of the genome at once |
 | `index.c`, `find_index.c` | building the index; finding windows with it |
-| `check.c` | compares places where a word was found, 8 or 16 at a time |
+| `check.c`, `rows.c` | collects places where a word was found; compares 8 or 16 of them at a time |
 | `verify.c`, `costs.c`, `starts.c`, `align.c` | step 2; costs in several windows at once; the starts of neighbouring hits; alignments |
 | `minidna.c`, `minidna.h` | the library: open a file, memory or many short texts; search with a callback; close; prepared patterns |
 | `text.c` | a prepared pattern in one short text, without allocating anything |

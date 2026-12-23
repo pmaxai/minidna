@@ -65,10 +65,6 @@ static inline void checker_add(Checker *c, const Seed *seed, int64_t pos) {
     c->wait[c->waiting++] = (Candidate){seed, pos};
 }
 
-/* Whether each of these `lanes` rows may end within n letters behind its place;
- * a bit for each. 16 lanes for rows of up to 32 letters, 8 for up to 64. */
-uint32_t rows_compare(const Rows *const *rows, const int64_t *at, int lanes, int64_t n, int64_t k, const uint8_t *packed, int level);
-
 /* Like survivors_collect, and frees the checkers. */
 void checkers_finish(Checker *c, int threads, Windows *windows);
 #endif

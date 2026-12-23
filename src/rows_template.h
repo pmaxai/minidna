@@ -1,4 +1,4 @@
-/* The inner loop of check.c: one text to look for (Rows) and one place per lane, Myers'
+/* The inner loop of rows.c: one text to look for (Rows) and one place per lane, Myers'
  * algorithm in every lane. Included once per vector layout with WORD, SIGNED
  * (its signed type), LANES and NAME(x) defined. Written with the vector types
  * of gcc and clang, which work on every processor.
