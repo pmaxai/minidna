@@ -25,6 +25,9 @@ static const double PER_WORD = 55;
 static const double FIXED = 30000; /* choosing, and the tables: a short genome is done before that */
 static const double PER_CANDIDATE[CPU_LEVELS] = {90, 90, 60, 45, 38};
 static const double SECOND_CACHE = 130000; /* with more words the table and the seeds don't fit in there */
+/* More words are looked for in several passes: otherwise memory is too slow for them. */
+static const double MOST_WORDS = 1500000;
+static double passes_for(double words) { return ceil(fmax(words, 1) / MOST_WORDS); }
 static double per_position(int step, double words, int cpu) { /* see also word_filter_delay */
     static const double base[CPU_LEVELS] = {1.75, 1.75, .47, .37, .36}, more[CPU_LEVELS] = {.025, .025, .012, .011, .008};
     double size = words > 5000 ? .12 * log2(words / 5000) : 0; /* the table leaves the first cache */
@@ -93,9 +96,10 @@ static Shape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k,
                 if (cut.parts) time += cost, words += cut.words;
                 else time += other[i];
             }
-            time += positions * (delay + per_position(steps[s], words / share, cpu)) * share - least;
+            double passes = passes_for(words / share), each = words / share / passes;
+            time += positions * (delay + per_position(steps[s], each, cpu)) * passes * share - least;
             /* the seed of a candidate then has to be loaded first */
-            if (words / share > SECOND_CACHE) time += positions * words / word_count(letters) * 5 * log2(words / share / SECOND_CACHE);
+            if (each > SECOND_CACHE) time += positions * words / word_count(letters) * 5 * log2(each / SECOND_CACHE);
             if (time < best_time) best_time = time, best = (Shape){letters, steps[s], false};
         }
     }
@@ -172,20 +176,27 @@ void scan_seeds(const Genome *g, const Query *q, int64_t n, const SearchOptions 
     Seeds seeds = {0};
     SeedCosts costs = {PER_WORD, PER_CANDIDATE[cpu], (double)g->letters / max64(shape.step, 1)};
     trace("words of %d letters at every %d. position", shape.letters, shape.step);
+    Cut *cut = xcalloc((size_t)n, sizeof *cut);
     int64_t rest = 0; /* queries that are faster without seeds */
-    Cut cut = {0};
+    double words = 0;
     for (int64_t i = 0; i < n; i++) {
         double cost;
-        if (shape.step && (!i || !seeds_alike(&q[i], &q[i - 1])))
-            cut = seeds_cut(&q[i], o->k, shape, &costs, given ? INFINITY : scan_lanes_time(g, &q[i], o->k), &cost);
-        if (cut.parts) {
-            seeds_list(&seeds, &q[i], (uint32_t)i, o->k, cut, shape);
-        } else {
-            scan_lanes(g, &q[i], 1, o, &windows[i]);
-            rest++;
-        }
+        if (i && seeds_alike(&q[i], &q[i - 1])) cut[i] = cut[i - 1];
+        else if (shape.step) cut[i] = seeds_cut(&q[i], o->k, shape, &costs, given ? INFINITY : scan_lanes_time(g, &q[i], o->k), &cost);
+        words += cut[i].words;
+        if (!cut[i].parts) scan_lanes(g, &q[i], 1, o, &windows[i]), rest++;
     }
-    trace("%lld seeds, %lld queries scanned without", (long long)seeds.count, (long long)rest);
-    if (seeds.count) look_for(g, q, n, o, shape, &seeds, windows);
-    seeds_free(&seeds);
+    double each = words / passes_for(words); /* per pass */
+    trace("%.0f words in passes of %.0f, %lld queries scanned without", words, each, (long long)rest);
+    words = 0; /* in this pass */
+    for (int64_t i = 0; i < n; i++) {
+        if (cut[i].parts) seeds_list(&seeds, &q[i], (uint32_t)i, o->k, cut[i], shape);
+        words += cut[i].words;
+        if (!seeds.count || (i + 1 < n && words < each * .999)) continue;
+        words = 0;
+        trace("%lld seeds", (long long)seeds.count);
+        look_for(g, q, n, o, shape, &seeds, windows);
+        seeds_free(&seeds);
+    }
+    xfree(cut);
 }
