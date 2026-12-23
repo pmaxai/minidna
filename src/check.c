@@ -41,12 +41,12 @@ static bool exact_part_there(const Query *q, const Seed *s, const uint8_t *packe
 #define NAME(x) wide_##x /* up to 64 letters */
 #include "check_template.h"
 
-typedef uint32_t (*CompareFn)(const Query *const *q, const int64_t *at, int64_t n, int64_t k, const uint8_t *packed);
+typedef uint32_t (*CompareFn)(const Rows *const *r, const int64_t *at, int64_t n, int64_t k, const uint8_t *packed);
 #define COMPILE_ONE(NAME, TARGET, LAYOUT, ALIKE)                                                                       \
-    TARGET static uint32_t NAME(const Query *const *q, const int64_t *at, int64_t n, int64_t k, const uint8_t *packed) { \
-        return LAYOUT##_compare(q, at, n, k, packed, ALIKE);                                                           \
+    TARGET static uint32_t NAME(const Rows *const *r, const int64_t *at, int64_t n, int64_t k, const uint8_t *packed) { \
+        return LAYOUT##_compare(r, at, n, k, packed, ALIKE);                                                           \
     }
-/* compare_<processor>[8 lanes?][all queries the same?] */
+/* compare_<processor>[8 lanes?][all rows the same?] */
 #define COMPILE_FOR(SUFFIX, TARGET)                                                                                    \
     COMPILE_ONE(narrow_##SUFFIX, TARGET, narrow, false)                                                                \
     COMPILE_ONE(narrow_alike_##SUFFIX, TARGET, narrow, true)                                                           \
@@ -99,23 +99,59 @@ static void survive(Checker *c, uint32_t query, Window w) {
 
 typedef struct {
     int lanes, used;
+    int64_t longest;
     uint32_t query[16];
-    const Query *q[16];
-    int64_t at[16], end[16], longest;
+    const Rows *rows[16];
+    Rows section[16]; /* room for those that are part of a long query */
+    int64_t at[16];
+    Window whole[16]; /* what survives if the rows are found */
 } Batch;
 
 static void compare_batch(Checker *c, Batch *b) {
     if (!b->used) return;
-    for (int i = b->used; i < b->lanes; i++) b->q[i] = b->q[0], b->at[i] = b->at[0];
+    for (int i = b->used; i < b->lanes; i++) b->rows[i] = b->rows[0], b->at[i] = b->at[0];
     bool alike = true;
-    for (int i = 1; i < b->used; i++) alike &= b->query[i] == b->query[0];
-    uint32_t may = compare[c->level][b->lanes == 8][alike](b->q, b->at, b->longest, c->k, c->g->packed);
+    for (int i = 1; i < b->used; i++) alike &= b->rows[i] == b->rows[0];
+    uint32_t may = compare[c->level][b->lanes == 8][alike](b->rows, b->at, b->longest, c->k, c->g->packed);
     for (may &= (1u << b->used) - 1; may; may &= may - 1) {
         int i = __builtin_ctz(may);
-        survive(c, b->query[i], (Window){b->at[i], b->end[i]});
+        survive(c, b->query[i], b->whole[i]);
     }
     b->used = 0;
     b->longest = 0;
+}
+
+/* 64 letters of a longer query from letter `from` on. */
+static Rows section(const Query *q, int64_t from) {
+    Rows r = {.m = SECTION};
+    int64_t w = from / 64;
+    int shift = (int)(from % 64);
+    for (int code = 0; code < 4; code++) {
+        const uint64_t *eq = q->eq + code * q->words + w;
+        r.high[code] = shift ? eq[0] >> shift | eq[1] << (64 - shift) : eq[0];
+    }
+    return r;
+}
+
+/* Puts a candidate with its window into a batch. Where a long query matches with
+ * k errors, any section of it does, too; so only one around the seed is compared. */
+static void compare_later(Checker *c, Batch *b, const Candidate *x, const Query *q, Window whole) {
+    int i = b->used++;
+    b->query[i] = x->seed->query;
+    b->whole[i] = whole;
+    Window w = whole;
+    if (q->words == 1) {
+        b->rows[i] = &q->rows;
+    } else {
+        int64_t from = min64(max64(x->seed->at + x->seed->letters / 2 - SECTION / 2, 0), q->m - SECTION), start = x->pos - x->seed->at + from;
+        b->section[i] = section(q, from);
+        b->rows[i] = i && b->query[i - 1] == b->query[i] && !memcmp(&b->section[i], &b->section[i - 1], sizeof(Rows)) ? b->rows[i - 1]
+                                                                                                                      : &b->section[i];
+        w = (Window){max64(start - c->k, whole.lo), min64(start + SECTION + c->k, whole.hi)};
+    }
+    b->at[i] = w.lo;
+    b->longest = max64(b->longest, w.hi - w.lo);
+    if (b->used == b->lanes) compare_batch(c, b);
 }
 
 void checker_flush(Checker *c) {
@@ -128,23 +164,16 @@ void checker_flush(Checker *c) {
         if (s->len && (x->pos < s->left || !exact_part_there(q, s, c->g->packed, x->pos))) continue;
         Window w = place(c, x);
         if (w.hi - w.lo < q->m - c->k || known(c, s->query, w)) continue;
-        if (q->words > 1) {
+        if (q->words > 1 && c->k > SECTION_MOST_ERRORS) {
             survive(c, s->query, w);
             continue;
         }
-        c->spent[s->query] += q->m + 2 * c->k;
+        c->spent[s->query] += min64(q->m, SECTION) + 2 * c->k;
         if (c->spent[s->query] > (c->to - c->from) * 4) { /* comparing many at once is about 4 times as fast */
             survive(c, s->query, (Window){max64(c->from - q->m - c->k, 0), min64(c->to + q->m + c->k, c->g->letters)});
             continue;
         }
-        Batch *b = q->m <= 32 ? &small : &large;
-        int i = b->used++;
-        b->query[i] = s->query;
-        b->q[i] = q;
-        b->at[i] = w.lo;
-        b->end[i] = w.hi;
-        b->longest = max64(b->longest, w.hi - w.lo);
-        if (b->used == b->lanes) compare_batch(c, b);
+        compare_later(c, q->m <= 32 ? &small : &large, x, q, w);
     }
     compare_batch(c, &small);
     compare_batch(c, &large);

@@ -16,6 +16,8 @@
 | check | candidates one by one -> 16 or 8 at once with SIMD | default | ecoli/batch-23-k3 scan 21 -> 14 ms (single runs, noisy) | see git log |
 | index | open words: a word ends where its part ends, instead of all 4^n ways to go on | default | synth100m/guide-23-k3 56,154 -> 4,605 words for the same places; time within the noise | see git log |
 | check | second cache line of a place fetched ahead, too | default | 3100m/guide-23-k3 index 57 -> 44 ms per pattern, synth100m 1.29 -> 1.19 | see git log |
+| check | queries longer than 64 letters: compare a section of 64 around the seed, 8 at a time, instead of all in verify.c (up to 20 errors) | default | 100m letters with index: 5 of 100 letters 10 errors 58 -> 14 ms, 30 of them 316 -> 39, 3 of 200 letters 20 errors 113 -> 15; scan 48 -> 36, 51 -> 44, 36 -> 29 | see git log |
+| index | giving up early when the scan is faster, no scan next to the index without need | default | ecoli, 200 guides with an index file 19.8 -> 15 ms | see git log |
 | check | waiting places as a ring, so that loading goes on while comparing | dropped | within the noise (3100m/guide-23-k3 443 -> 442 ms for 10 patterns) | not committed |
 | check | separate loop when all 16 candidates are of one query | kept | within the noise (index 0.87 -> 0.80 ms on ecoli/guide) | see git log |
 
@@ -51,5 +53,6 @@ Starting points, not a plan.
 - **Number of parts.** Trying all (up to 101) took 5 ms for 1000 letters; trying only the last few made 100 errors much worse (21,144 -> 388,657 words). Now: the last 4, and those where all parts have 1 or 2 errors.
 - **Reading ahead.** For few places in a mapped file `MADV_RANDOM` helps (3100m/read-100-k4: 20 -> 10 ms warm); for a million places it makes the first run 7 times slower (4 -> 30 s). So it depends on the number of places.
 - **Pages limit the index on large genomes.** Reading 5 million random places of 775 MB, fetched ahead: 18 ns each from the mapped file, 6.3 ns from memory with 2 MB pages. The kernel (6.18, ext4) did not map the file with large pages, whatever was asked with `madvise`. Copying the letters into large pages takes about 0.2 s, so it could only pay off in `shell` or the library: about 12 of 44 ns per place.
+- **`MADV_POPULATE_READ`** for files up to 64 MB, against page faults: no difference (ecoli, 6 kinds of search). Dropped.
 - **MADV_HUGEPAGE** for the index arrays while building was measured only together with the two-step sort.
 

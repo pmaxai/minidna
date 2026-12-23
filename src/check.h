@@ -1,9 +1,9 @@
 /* Checks candidates: places where a seed stands. Those where the whole query
  * may match become survivors, which are later windows (search.h).
  *
- * Queries up to 64 letters are compared here, 8 or 16 at a time; letters like
- * N count as A, so a survivor may still turn out to be none. Longer queries
- * survive when an exact part is there completely; verify.c does the rest.
+ * Queries up to 64 letters, or 64 letters of longer ones, are compared here, 8
+ * or 16 at a time; letters like N count as A, so a survivor may still turn out
+ * to be none. verify.c does the rest.
  *
  * One Checker per thread; checkers_finish frees everything in them. */
 #ifndef CHECK_H

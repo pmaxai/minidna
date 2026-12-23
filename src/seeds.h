@@ -57,6 +57,13 @@ typedef struct {
     bool open;
 } Shape;
 
+/* Queries longer than 64 letters are checked by comparing a section of 64. With
+ * more than a third as many errors too much would be found by chance. */
+enum { SECTION = 64, SECTION_MOST_ERRORS = 20 };
+
+/* The time for checking a place, as a multiple of that for 23 letters and 3 errors. */
+double seeds_check_time(const Query *q, int64_t k);
+
 /* The best cut for words of this shape. *cost gets the expected time for this
  * query, without looking at the positions. */
 Cut seeds_cut(const Query *q, int64_t k, Shape s, const SeedCosts *c, double *cost);

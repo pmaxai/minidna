@@ -44,12 +44,17 @@ static double count_choices(const Query *q, const Part *p, int offset, int lette
     return n;
 }
 
+double seeds_check_time(const Query *q, int64_t k) {
+    if (q->words > 1 && k > SECTION_MOST_ERRORS) return 1 + .03 * (double)((q->m + 2 * k) * q->words); /* verify.c does it */
+    double letters = (double)(min64(q->m, SECTION) + 2 * k) / 29;
+    return .7 + .3 * letters * (q->m <= 32 ? 1 : 2);
+}
+
 Cut seeds_cut(const Query *q, int64_t k, Shape s, const SeedCosts *c, double *cost) {
     int letters = s.letters, step = s.step;
     Cut best = {0};
     *cost = INFINITY;
-    /* a query longer than 64 letters is checked by verify.c */
-    double check = c->per_candidate * (q->words == 1 ? 1 : 1 + .03 * (double)((q->m + 2 * k) * q->words));
+    double check = c->per_candidate * seeds_check_time(q, k);
     double found = c->positions / pow4(letters); /* of one word, by chance */
     /* a shorter part would give too many words, or too many places for them */
     int least = s.open ? (letters < 6 ? letters : 6) + step - 1 : (letters > 4 ? letters - 4 : 0) + step;

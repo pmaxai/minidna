@@ -18,9 +18,12 @@ double scan_bytes_time(const Genome *g, const Query *q, int64_t n, int64_t k);
 void scan_nibbles(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows);
 double scan_nibbles_time(const Genome *g, const Query *q, int64_t n, int64_t k);
 
-/* find_index.c: finds the windows of the queries for which the index is faster than a scan
- * of scan_time ns for all; found[i] says for which. False if the index is
- * damaged: then nothing is found. */
-bool find_with_index(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, double scan_time, Windows *windows,
+/* The expected time of the scan that will be used, in nanoseconds on one thread. */
+typedef double (*TimeFn)(const Genome *g, const Query *q, int64_t n, int64_t k);
+
+/* find_index.c: finds the windows of the queries for which the index is faster
+ * than a scan; found[i] says for which. False if the index is damaged: then
+ * nothing is found. */
+bool find_with_index(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, TimeFn scan_time, Windows *windows,
                      bool *found);
 #endif

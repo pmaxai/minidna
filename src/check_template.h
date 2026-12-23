@@ -1,11 +1,11 @@
-/* The inner loop of check.c: one query and one place per lane, Myers'
+/* The inner loop of check.c: one text to look for (Rows) and one place per lane, Myers'
  * algorithm in every lane. Included once per vector layout with WORD, SIGNED
  * (its signed type), LANES and NAME(x) defined. Written with the vector types
  * of gcc and clang, which work on every processor.
  *
- * Bit i of the result: q[i] may end within n letters behind at[i]. With
- * `alike` all queries are the same, which saves collecting their masks. */
-ALWAYS_INLINE uint32_t NAME(compare)(const Query *const *q, const int64_t *at, int64_t n, int64_t k, const uint8_t *packed, bool alike) {
+ * Bit i of the result: r[i] may end within n letters behind at[i]. With
+ * `alike` all rows are the same, which saves collecting their masks. */
+ALWAYS_INLINE uint32_t NAME(compare)(const Rows *const *r, const int64_t *at, int64_t n, int64_t k, const uint8_t *packed, bool alike) {
     typedef WORD U __attribute__((vector_size(64)));
     typedef SIGNED S __attribute__((vector_size(64)));
     enum { BITS = 512 / LANES, PER_WORD = BITS / 2 };
@@ -13,13 +13,13 @@ ALWAYS_INLINE uint32_t NAME(compare)(const Query *const *q, const int64_t *at, i
     WORD in[7][LANES];
     U v[7]; /* the masks for A, A^C, A^G, A^C^G^T; pv at the start; cost - k - 1: top bit set for a hit; text */
     for (int i = 0; i < (alike ? 1 : LANES); i++) {
-        const uint64_t *h = q[i]->high;
+        const uint64_t *h = r[i]->high;
         in[0][i] = (WORD)(h[0] >> (64 - BITS));
         in[1][i] = (WORD)((h[0] ^ h[1]) >> (64 - BITS));
         in[2][i] = (WORD)((h[0] ^ h[2]) >> (64 - BITS));
         in[3][i] = (WORD)((h[0] ^ h[1] ^ h[2] ^ h[3]) >> (64 - BITS));
-        in[4][i] = (WORD)((WORD)~(WORD)0 << (BITS - q[i]->m));
-        in[5][i] = (WORD)(q[i]->m - k - 1);
+        in[4][i] = (WORD)((WORD)~(WORD)0 << (BITS - r[i]->m));
+        in[5][i] = (WORD)(r[i]->m - k - 1);
     }
     for (int i = 0; i < 6; i++) {
         if (alike) v[i] = zero + in[i][0];

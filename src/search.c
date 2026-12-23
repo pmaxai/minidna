@@ -79,7 +79,7 @@ static void find_windows(const Genome *g, const Query *q, int64_t n, const Searc
         return;
     }
     bool *found = xcalloc((size_t)n, sizeof *found);
-    find_with_index(g, q, n, o, fastest_time(g, q, n, o->k), windows, found);
+    find_with_index(g, q, n, o, fastest_time, windows, found);
     Query *rest = xmalloc((size_t)n * sizeof *rest);
     Windows *more = xcalloc((size_t)n, sizeof *more);
     int64_t left = 0;

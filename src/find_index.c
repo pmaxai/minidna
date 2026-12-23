@@ -8,10 +8,11 @@
 #include <math.h>
 #include <stdatomic.h>
 #include <stdlib.h>
+#include <string.h>
 
 /* Nanoseconds, see scan_seeds.c. A place found with the index is usually not
  * in the cache, which the scan has already paid for. */
-static const double PER_WORD = 30, PER_CANDIDATE = 40;
+static const double PER_WORD = 80, PER_CANDIDATE = 40;
 enum { GROUP = 64 }; /* words per task */
 
 typedef struct {
@@ -79,49 +80,85 @@ static void do_group(void *ctx, int64_t task, int worker) {
     checker_flush(check);
 }
 
-/* Lists the words of a query if looking them up takes less than `limit` ns. */
-static double list_words(const Genome *g, const Query *q, uint32_t number, int64_t k, double limit, Seeds *seeds, bool *damaged) {
+/* Listing words only to see that there are too many takes long, too. So a query
+ * is given up when the estimate is this much above the limit. */
+static const double SURELY = 1.5;
+
+/* Lists the words of a query if looking them up takes less than `limit` ns.
+ * *estimate gets the time expected before listing them. */
+static double list_words(const Genome *g, const Query *q, uint32_t number, int64_t k, double limit, Seeds *seeds, double *estimate,
+                         bool *damaged) {
     const Index *x = &g->index;
-    int64_t before = seeds->count, places = 0;
+    int64_t before = seeds->count;
     /* Open words have at least 4 letters inside their part and at most 2 errors, so
      * they are never made only of N, which the index leaves out. */
     Shape shape = {x->letters, x->step, true};
-    double cost;
-    Cut cut = seeds_cut(q, k, shape, &(SeedCosts){PER_WORD, PER_CANDIDATE, (double)x->count}, &cost);
-    if (!cut.parts || cut.words * PER_WORD > limit) return INFINITY;
+    Cut cut = seeds_cut(q, k, shape, &(SeedCosts){PER_WORD, PER_CANDIDATE, (double)x->count}, estimate);
+    if (!cut.parts || cut.words * PER_WORD > limit || *estimate > limit * SURELY) return INFINITY;
     seeds_list(seeds, q, number, k, cut, shape);
+    /* where an exact part has further letters, hardly any place needs the real check */
+    double time = 0, check = seeds_check_time(q, k);
     for (int64_t i = before; i < seeds->count; i++) {
         uint32_t a, b;
         if (!find_word(x, seeds->s[i].word, seeds->s[i].letters, &a, &b)) *damaged = true;
-        else places += b - a;
+        else time += PER_WORD + PER_CANDIDATE * (double)(b - a) * (seeds->s[i].len ? .5 : check);
     }
-    double time = PER_WORD * (double)(seeds->count - before) + PER_CANDIDATE * (double)places;
     if (time > limit) seeds->count = before;
     return time > limit ? INFINITY : time;
 }
 
-bool find_with_index(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, double scan_time, Windows *windows,
+/* Lists the words of all queries whose lookup takes less than `limit` ns, and
+ * says which these are. Returns the time for them; *left_out counts the others.
+ * With `all`, it gives up as soon as it is clear that not all of them together
+ * do; *left_out is n when that is so because of the usual query, not of a few. */
+static double list_queries(const Genome *g, const Query *q, int64_t n, int64_t k, double limit, bool all, Seeds *seeds, bool *found,
+                           int64_t *left_out, bool *damaged) {
+    enum { SAMPLE = 8 };
+    double total = 0, expected = 0;
+    seeds->count = *left_out = 0;
+    for (int64_t i = 0; i < n && !*damaged; i++) {
+        double estimate, time = list_words(g, &q[i], (uint32_t)i, k, limit, seeds, &estimate, damaged);
+        found[i] = time < INFINITY;
+        if (found[i]) total += time;
+        else ++*left_out;
+        expected += estimate;
+        if (!all) continue;
+        if (i + 1 >= SAMPLE && expected * (double)n / (double)(i + 1) > limit * SURELY) {
+            *left_out = n;
+            return INFINITY;
+        }
+        if (*left_out || total > limit) return INFINITY;
+    }
+    return total;
+}
+
+/* The expected time of a scan for the queries that are not found. */
+static double rest_time(const Genome *g, const Query *q, int64_t n, int64_t k, const bool *found, TimeFn scan_time) {
+    Query *rest = xmalloc((size_t)n * sizeof *rest);
+    int64_t left = 0;
+    for (int64_t i = 0; i < n; i++)
+        if (!found[i]) rest[left++] = q[i];
+    double time = left ? scan_time(g, rest, left, k) : 0;
+    xfree(rest);
+    return time;
+}
+
+bool find_with_index(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, TimeFn scan_time, Windows *windows,
                      bool *found) {
     Seeds seeds = {0};
     bool damaged = false;
-    double total = 0;
-    /* A scan serves all queries at once. So the index is used for the queries
-     * that it answers quickly, and for the others if none is really slow. */
-    for (int round = 0; round < 2 && !damaged; round++) {
-        double limit = round ? scan_time / (double)n : scan_time;
-        int64_t left_out = 0;
-        seeds.count = 0;
-        total = 0;
-        for (int64_t i = 0; i < n && !damaged; i++) {
-            double time = list_words(g, &q[i], (uint32_t)i, o->k, limit, &seeds, &damaged);
-            found[i] = time < INFINITY;
-            if (found[i]) total += time;
-            else left_out++;
-            if (!round && (left_out || total > scan_time)) break;
-        }
-        if (!left_out && total <= scan_time) break;
+    int64_t left_out;
+    double scan = scan_time(g, q, n, o->k);
+    double total = list_queries(g, q, n, o->k, scan, true, &seeds, found, &left_out, &damaged);
+    if (left_out == n) seeds.count = 0;
+    else if (total == INFINITY && !damaged) {
+        /* Perhaps only some are slow. But a scan for these takes nearly as long as
+         * one for all, unless there are very many. */
+        total = list_queries(g, q, n, o->k, scan / (double)n, false, &seeds, found, &left_out, &damaged);
+        if (left_out && seeds.count && total + rest_time(g, q, n, o->k, found, scan_time) > scan) seeds.count = 0;
     }
-    trace("index: %lld words, %.3f ms expected, scan %.3f ms", (long long)seeds.count, total / 1e6, scan_time / 1e6);
+    if (!seeds.count) memset(found, 0, (size_t)n * sizeof *found);
+    trace("index: %lld words, %.3f ms expected, scan %.3f ms", (long long)seeds.count, total / 1e6, scan / 1e6);
     if (!damaged && seeds.count) {
         Lookup l = {.g = g, .seeds = &seeds, .check = xmalloc((size_t)o->threads * sizeof *l.check)};
         atomic_init(&l.damaged, false);

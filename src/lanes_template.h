@@ -30,7 +30,7 @@ ALWAYS_INLINE uint32_t NAME(mask)(const NAME(s) *v) {
 ALWAYS_INLINE void NAME(short)(const Query *q, const Lanes *l, int64_t k, uint32_t *hit) {
     const int bits = NAME(BITS), move = 64 - bits;
     const NAME(u) zero = {0};
-    WORD a = (WORD)(q->high[0] >> move), c = (WORD)(q->high[1] >> move), g = (WORD)(q->high[2] >> move), t = (WORD)(q->high[3] >> move);
+    WORD a = (WORD)(q->rows.high[0] >> move), c = (WORD)(q->rows.high[1] >> move), g = (WORD)(q->rows.high[2] >> move), t = (WORD)(q->rows.high[3] >> move);
     const NAME(u) base = zero + a, for_one = zero + (WORD)(a ^ c), for_two = zero + (WORD)(a ^ g), for_both = zero + (WORD)(a ^ c ^ g ^ t);
     NAME(u) pv = zero + (WORD)((WORD)~(WORD)0 << (bits - q->m)), mv = zero;
     /* cost - k - 1: the top bit is set when it is a hit */

@@ -18,7 +18,8 @@ void query_make(Query *q, const Pattern *p, int64_t number, int strand) {
             if (q->set[m - 1 - i] >> c & 1) q->back[c * words + i / 64] |= 1ull << (i % 64);
         }
     }
-    for (int c = 0; m <= 64 && c < 4; c++) q->high[c] = m == 64 ? q->eq[c] : q->eq[c] << (64 - m) | ((1ull << (64 - m)) - 1);
+    q->rows.m = m;
+    for (int c = 0; m <= 64 && c < 4; c++) q->rows.high[c] = m == 64 ? q->eq[c] : q->eq[c] << (64 - m) | ((1ull << (64 - m)) - 1);
 }
 
 void query_free(Query *q) {
@@ -94,7 +95,7 @@ static inline void next_column(Column *c, const Query *q, const uint64_t *eq, in
 
 void query_costs(const Query *q, const uint8_t *text, int64_t n, int64_t k, int32_t *cost) {
     if (q->words == 1) { /* the same as step(), without anything above; the last row has the top bit */
-        uint64_t pv = ~0ull << (64 - q->m), mv = 0, eq[5] = {q->high[0], q->high[1], q->high[2], q->high[3], 0};
+        uint64_t pv = ~0ull << (64 - q->m), mv = 0, eq[5] = {q->rows.high[0], q->rows.high[1], q->rows.high[2], q->rows.high[3], 0};
         int32_t now = (int32_t)q->m;
         eq[4] = ~pv; /* the unused rows below always match, so they stay 0 */
         for (int64_t j = 0; j < n; j++) {
