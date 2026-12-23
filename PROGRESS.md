@@ -28,9 +28,8 @@ None. Pick from "Next".
 
 ## Next (at most 10)
 - Library: a fast way for many short texts (minidb rows); now 8 µs per text, about 1-2 µs looks possible.
-- Index: notice damaged positions while using them (compare the word at the position), so that damage leads to a scan instead of lost hits.
-- `guide-23-k3` with the index on 3.1 billion letters takes 90 ms per pattern: 5.6 million places. Smaller step or compressed positions?
-- Large batches (200 guides, 100 million letters): the hash table no longer fits the first cache; try patterns in groups over cache-sized blocks, as `bytes` does.
+- Index: damage in the table `first` can still lose hits without notice (damaged positions are noticed).
+- `guide-23-k3` with the index on 3.1 billion letters takes 90 ms per pattern: about 1 million places each. Smaller step or compressed positions?
 - `verify.c` with SIMD for searches with very many hits.
 - Test on a processor without AVX-512, and on ARM: never done.
 
@@ -46,4 +45,4 @@ None. `tests/bench.py --human` needs more memory than this machine has (EXPERIME
 - **Failures that came back:** none. Edge cases of the cost model (many words, many parts) cost time, never hits.
 - **Design:** fits all stages. The cost constants come from one processor; on others the choice may be a little off.
 - **Would teach most next:** other hardware, and texts with many repeats.
-- **Plan:** (1) short texts in the library, (2) damaged index positions, (3) batches in cache-sized blocks, (4) index for large genomes, (5) a slower processor.
+- **Plan:** (1) short texts in the library, (2) index for large genomes, (3) a slower processor.

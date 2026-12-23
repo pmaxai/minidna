@@ -42,6 +42,8 @@ typedef struct {
     int32_t *last; /* per query: its newest survivor since checker_begin, or -1 */
     int64_t *spent; /* per query: letters compared since checker_begin */
     int64_t from, to; /* the piece of the genome being looked at */
+    bool doubt;    /* the places come from an index: is the word really there? */
+    bool wrong;    /* it was not */
     int waiting;
     Candidate wait[CHECK_BUFFER];
 } Checker;

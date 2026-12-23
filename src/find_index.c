@@ -102,12 +102,14 @@ bool find_with_index(const Genome *g, const Query *q, int64_t n, const SearchOpt
         for (int i = 0; i < o->threads; i++) {
             checker_init(&l.check[i], g, q, n, o->k);
             checker_begin(&l.check[i], 0, g->letters);
+            l.check[i].doubt = true;
         }
         /* Reading ahead (128 KB at a time) only pays off when most of the file gets touched. */
         genome_expect(g, g->map && total / PER_CANDIDATE < (double)(g->map->size >> 17));
         run_tasks(o->threads, (seeds.count + GROUP - 1) / GROUP, do_group, &l);
         genome_expect(g, false);
         damaged = atomic_load(&l.damaged);
+        for (int i = 0; i < o->threads; i++) damaged |= l.check[i].wrong;
         Windows *unused = damaged ? xcalloc((size_t)n, sizeof *unused) : NULL;
         checkers_finish(l.check, o->threads, damaged ? unused : windows);
         for (int64_t i = 0; damaged && i < n; i++) xfree(unused[i].w);

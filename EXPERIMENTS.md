@@ -27,7 +27,7 @@ Starting points, not a plan.
 - **check:** begin at the known word instead of at the start of the window (about 15 instead of 27 steps); a filter with popcount before Myers.
 - **library:** a search in one short text (200-800 letters) takes 8 µs, half of it for memory blocks; a prepared pattern and a text that is not packed first would help minidb's `dna_match` on many rows.
 - **shell:** build an index in memory when the genome is FASTA (0.26 s for 100 million letters).
-- **index:** a check of the positions while using them, so that damage is noticed; delta-coded positions (about 3 instead of 4 bytes).
+- **index:** delta-coded positions (about 3 instead of 4 bytes).
 - **both strands:** the minus strand doubles the seeds; canonical words could halve them again.
 
 ## Details
@@ -37,6 +37,8 @@ Starting points, not a plan.
 - **Why seeds win.** A guide with 3 errors has about 150 words of 11 letters (both halves with at most one error), of 4 million possible ones. So the scan is one table lookup per 1, 2 or 4 letters, and by chance only 1 of 27,000 places has to be compared. With longer parts only every 8th to 64th letter is read. Wu & Manber 1992, Navarro & Raffinot 2002 (pigeonhole with errors in the parts).
 - **Leading extra letters** of a part are never listed: they can be counted as belonging to the part before. That saves only 4% of the words (1583 -> 1523 for 10 guides, 11 letters, step 1).
 - **Limits of `bytes`.** 8 groups of words are few: 10 guides in one pass would let nearly everything pass, so each pattern gets its own pass over 8 KB blocks, which costs 2.5 ms per 100 million letters. With many words (60 letters, 10 errors) 93% of the positions pass, so it is only used up to 2200 words. Reading 25 MB from a mapped file costs about 5 of the 12 ms. Processors without VBMI have no fast table with 256 entries; a version with half bytes was not tried because one error changes most values of a half byte.
+- **Checking index positions.** Comparing the word at every position from the index costs 8% of the lookup time on synth100m/guide-23-k3 (20.1 -> 21.8 ms for 10 patterns), nothing measurable on ecoli. Kept, because damage would otherwise lose hits.
+- **Many patterns in groups** (only calculated): one table for 200 guides costs 2-3 ns per position, a small one for 10 guides 0.7 ns. So 20 groups would be slower than one.
 - **Number of parts.** Trying all (up to 101) took 5 ms for 1000 letters; trying only the last few made 100 errors much worse (21,144 -> 388,657 words). Now: the last 4, and those where all parts have 1 or 2 errors.
 - **Reading ahead.** For few places in a mapped file `MADV_RANDOM` helps (3100m/read-100-k4: 20 -> 10 ms warm); for a million places it makes the first run 7 times slower (4 -> 30 s). So it depends on the number of places.
 - **MADV_HUGEPAGE** for the index arrays while building was measured only together with the two-step sort.

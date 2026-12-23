@@ -124,6 +124,7 @@ void checker_flush(Checker *c) {
         const Candidate *x = &c->wait[n];
         const Seed *s = x->seed;
         const Query *q = &c->q[s->query];
+        if (c->doubt && (s->word ^ (uint32_t)genome_letters32(c->g->packed, x->pos)) << (32 - 2 * s->letters)) c->wrong = true;
         if (s->len && (x->pos < s->left || !exact_part_there(q, s, c->g->packed, x->pos))) continue;
         Window w = place(c, x);
         if (w.hi - w.lo < q->m - c->k || known(c, s->query, w)) continue;
