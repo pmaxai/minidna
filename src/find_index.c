@@ -42,14 +42,14 @@ static bool readable(const Genome *g, uint32_t i) { return (int64_t)g->index.pos
 
 /* The first letters of the word at the position pos[i], as many as `like` has, comparable by size. */
 static uint32_t word_of(const Genome *g, uint32_t i, const Seed *like) {
-    return genome_word_first_high((uint32_t)genome_letters29(g->packed, (int64_t)g->index.pos[i] * g->index.step), like->letters);
+    return genome_word_first_high((uint32_t)genome_letters29(g->packed, (int64_t)g->index.pos[i] * g->index.step), like->ref.letters);
 }
 
 /* The positions are sorted by their words. So if those next to the ones of a
  * word belong to a smaller and to a larger word, none is missing. (Those of the
  * word itself are compared by the checker.) */
 static bool complete(const Genome *g, const Seed *s, uint32_t a, uint32_t b) {
-    uint32_t word = genome_word_first_high(s->word, s->letters);
+    uint32_t word = genome_word_first_high(s->word, s->ref.letters);
     if (a > 0 && !(readable(g, a - 1) && word_of(g, a - 1, s) < word)) return false;
     return b == g->index.count || (readable(g, b) && word_of(g, b, s) > word);
 }
@@ -62,7 +62,7 @@ static void do_group(void *ctx, int64_t task, int worker) {
     int n = (int)min64(GROUP, l->seeds->count - task * GROUP);
     uint32_t a[GROUP], b[GROUP];
     for (int i = 0; i < n; i++) {
-        if (!find_word(x, s[i].word, s[i].letters, &a[i], &b[i])) {
+        if (!find_word(x, s[i].word, s[i].ref.letters, &a[i], &b[i])) {
             atomic_store(&l->damaged, true);
             return;
         }
@@ -78,12 +78,20 @@ static void do_group(void *ctx, int64_t task, int worker) {
             atomic_store(&l->damaged, true);
             return;
         }
-    for (int i = 0; i < n; i++)
+    for (int i = 0; i < n; i++) {
+        int64_t before = l->seeds->part[s[i].ref.part].start + s[i].ref.offset + check->k; /* where the letters begin that will be needed */
         for (uint32_t j = a[i]; j < b[i]; j++) {
             int64_t pos = (int64_t)x->pos[j] * x->step;
-            if (pos < l->g->letters) checker_add(check, &s[i], pos);
-            else atomic_store(&l->damaged, true);
+            if (pos >= l->g->letters) {
+                atomic_store(&l->damaged, true);
+                break;
+            }
+            const uint8_t *text = l->g->packed + max64(pos - before, 0) / 4;
+            __builtin_prefetch(text);
+            __builtin_prefetch(text + 15); /* what a query of 32 letters needs may go on in the next cache line */
+            checker_add(check, s[i], pos);
         }
+    }
     checker_flush(check);
 }
 
@@ -119,8 +127,8 @@ static double list_words(const Genome *g, const Query *q, uint32_t number, int64
     double time = 0, exact = costs.per_place * .8;
     for (int64_t i = before; i < seeds->count; i++) {
         uint32_t a, b;
-        if (!find_word(x, seeds->s[i].word, seeds->s[i].letters, &a, &b)) *damaged = true;
-        else time += PER_WORD + (double)(b - a) * (seeds->s[i].len ? exact : cut.check);
+        if (!find_word(x, seeds->s[i].word, seeds->s[i].ref.letters, &a, &b)) *damaged = true;
+        else time += PER_WORD + (double)(b - a) * (seeds->part[seeds->s[i].ref.part].exact ? exact : cut.check);
     }
     if (time > *estimate) time = (time + *estimate) / 2;
     if (time > limit) seeds->count = before;
@@ -157,7 +165,7 @@ static double count_places(const Index *x, const Seeds *s) {
     double n = 0;
     uint32_t a, b;
     for (int64_t i = 0; i < s->count; i++)
-        if (find_word(x, s->s[i].word, s->s[i].letters, &a, &b)) n += b - a;
+        if (find_word(x, s->s[i].word, s->s[i].ref.letters, &a, &b)) n += b - a;
     return n;
 }
 

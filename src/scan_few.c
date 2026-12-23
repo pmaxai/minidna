@@ -52,7 +52,7 @@ static double make_pass(Pass *p, const Seed *s, int64_t n, int64_t positions, Ki
     p->buckets = buckets_make(s, n, bits);
     memset(p->begin, 0, sizeof p->begin);
     for (int64_t i = 0; i < n; i++) {
-        uint32_t known = s[i].letters < 8 ? 1u << 2 * s[i].letters : 1u << 16;
+        uint32_t known = s[i].ref.letters < 8 ? 1u << 2 * s[i].ref.letters : 1u << 16;
         for (uint32_t w = s[i].word & (known - 1); w < 1u << 16; w += known) p->begin[w / 8] |= (uint8_t)(1u << w % 8);
     }
     return kind == NIBBLES ? nibble_filter_make(&p->filter.nibbles, s, n, cpu_level(), positions) : triple_filter_make(&p->filter.triples, s, n, positions);

@@ -7,17 +7,17 @@ static uint32_t bucket(const Buckets *b, uint32_t text) { return (text & b->mask
 
 /* In how many buckets a seed has to stand if these go by `key` letters: shorter
  * words may be followed by anything. */
-static int64_t copies(const Seed *s, int key) { return s->letters < key ? 1ll << 2 * (key - s->letters) : 1; }
+static int64_t copies(const Seed *s, int key) { return s->ref.letters < key ? 1ll << 2 * (key - s->ref.letters) : 1; }
 
 /* The letters that decide about the bucket. The more, the fewer seeds in one;
  * but there may not be many more copies than seeds. */
 static int key_letters(const Seed *s, int64_t n) {
     int64_t with[SEED_MAX_LETTERS + 1] = {0};
-    for (int64_t i = 0; i < n; i++) with[s[i].letters]++;
+    for (int64_t i = 0; i < n; i++) with[s[i].ref.letters]++;
     int key = 1;
     for (; key < SEED_MAX_LETTERS; key++) {
         int64_t all = 0;
-        for (int l = 1; l <= SEED_MAX_LETTERS; l++) all += with[l] * copies(&(Seed){.letters = (uint8_t)l}, key + 1);
+        for (int l = 1; l <= SEED_MAX_LETTERS; l++) all += with[l] * copies(&(Seed){.ref.letters = l & 31}, key + 1);
         if (all > n + n / 2) break;
     }
     return key;
@@ -30,12 +30,12 @@ Buckets buckets_make(const Seed *s, int64_t n, int bits) {
     uint32_t *next = b.first + 2; /* counting sort: next[i] becomes first[i + 1] */
     int64_t all = 0;
     for (int64_t i = 0; i < n; i++)
-        for (int64_t c = copies(&s[i], key); c--; all++) next[bucket(&b, s[i].word | (uint32_t)c << 2 * s[i].letters % 32)]++;
+        for (int64_t c = copies(&s[i], key); c--; all++) next[bucket(&b, s[i].word | (uint32_t)c << 2 * s[i].ref.letters % 32)]++;
     b.seed = xmalloc((size_t)all * sizeof *b.seed);
     for (int64_t i = 1; i < 1ll << bits; i++) next[i] += next[i - 1];
     next = b.first + 1;
     for (int64_t i = 0; i < n; i++)
-        for (int64_t c = copies(&s[i], key); c--;) b.seed[next[bucket(&b, s[i].word | (uint32_t)c << 2 * s[i].letters % 32)]++] = s[i];
+        for (int64_t c = copies(&s[i], key); c--;) b.seed[next[bucket(&b, s[i].word | (uint32_t)c << 2 * s[i].ref.letters % 32)]++] = s[i];
     return b;
 }
 
@@ -68,11 +68,11 @@ void buckets_look_up(const Buckets *b, Checker *check, const uint8_t *packed, in
         for (int64_t i = 0; i < left; i++) {
             uint32_t s = next[i], w = text[i], p = at[i], e = end[i];
             seed[hits] = s, where[hits] = p;
-            hits += !((b->seed[s].word ^ w) << (32 - 2 * b->seed[s].letters));
+            hits += !((b->seed[s].word ^ w) << (32 - 2 * b->seed[s].ref.letters));
             next[rest] = s + 1, text[rest] = w, at[rest] = p, end[rest] = e;
             rest += s + 1 < e;
         }
-        for (int64_t i = 0; i < hits; i++) checker_add(check, &b->seed[seed[i]], from + where[i]);
+        for (int64_t i = 0; i < hits; i++) checker_add(check, b->seed[seed[i]], from + where[i]);
         left = rest;
     }
 }

@@ -9,7 +9,7 @@ ALWAYS_INLINE Values values_of(const Seed *s, Fields f) {
     Values v = {0};
     uint32_t count = 1u << 2 * f.letters;
     for (int i = 0; i < f.fields; i++) {
-        int known = s->letters - f.letters * i; /* letters of the word in this field */
+        int known = s->ref.letters - f.letters * i; /* letters of the word in this field */
         known = known < 0 ? 0 : known > f.letters ? f.letters : known;
         uint32_t next = 1u << 2 * known;
         for (uint32_t x = s->word >> 2 * f.letters * i & (next - 1); x < count; x += next) v.has[i] |= 1ull << x;

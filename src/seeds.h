@@ -27,20 +27,27 @@
 
 enum { SEED_MOST_EXACT = 29 /* as many as genome_letters29 loads */, SEED_MAX_LETTERS = 16, SEED_MAX_ERRORS = 3, SEED_MAX_PARTS = 256, SEED_MAX_STEP = 64 };
 
-/* 16 bytes, because there may be hundreds of thousands. */
+/* What a word belongs to. Small, because there may be millions: what is the same
+ * for all words of a part is in PartInfo and Section. */
 typedef struct {
-    union {
-        uint32_t word; /* q letters, 2 bits each, the first one lowest */
-        uint32_t next; /* in ranks.h, where the place of a seed tells its word: another seed for it, or 0 */
-    };
-    int32_t at;     /* the word's place in the query, if there are no errors before it */
-    uint32_t part : 25;   /* number of the part, among those of all queries */
-    uint32_t errors : 2;  /* that the part has at least where this word stands */
+    uint32_t part : 19;   /* number of the part, among those of all queries */
+    uint32_t offset : 6;  /* the word begins so many letters behind the beginning of the part, if there are no errors before it */
     uint32_t letters : 5; /* in the word, 1 to 16 */
-    uint8_t before, after; /* a hit starts at most `before` letters before position - at, and ends at
-                              most `after` letters behind position - at + m; ALL_ERRORS stands for k */
-    uint8_t left, len; /* len > 0: the letters [at - left, at - left + len) of the query must stand there exactly */
+    uint32_t errors : 2;  /* that the part has at least where this word stands */
+} SeedRef;
+enum { SEEDS_MOST_PARTS = 1 << 19 };
+
+typedef struct {
+    uint32_t word; /* 2 bits per letter, the first one lowest */
+    SeedRef ref;
 } Seed;
+
+typedef struct {
+    int32_t start; /* first letter in the query */
+    int32_t exact; /* letters of a part that must be there exactly, else 0 */
+    uint8_t before, after; /* a hit starts at most `before` letters before the place where the query would without errors,
+                              and ends at most `after` letters behind; ALL_ERRORS stands for k */
+} PartInfo;
 enum { ALL_ERRORS = 255, SECTION = 64 };
 
 /* Up to 64 letters of a query longer than that: the block of a part, or as much
@@ -53,9 +60,10 @@ typedef struct {
 /* The caller frees the arrays with seeds_free. */
 typedef struct {
     Seed *s;
-    Section *section; /* per part; says what query it is of */
+    Section *section; /* per part, `from` counted from the start of the part; says what query it is of */
+    PartInfo *part;
     Block *block;     /* per part; only filled for queries longer than 64 letters, NULL if there are none */
-    int64_t count, cap, parts, section_cap, block_cap;
+    int64_t count, cap, parts, section_cap, part_cap, block_cap;
 } Seeds;
 
 typedef struct {

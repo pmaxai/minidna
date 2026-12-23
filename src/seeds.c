@@ -242,7 +242,7 @@ Cut seeds_cut_again(Cuts *last, const Query *q, int64_t k, Shape s, const SeedCo
 /* --- listing -------------------------------------------------------------- */
 typedef struct {
     Seeds *out;
-    Seed seed;
+    SeedRef ref; /* the same for all but for letters and errors */
     const uint8_t *set; /* of the part */
     const uint8_t *packed; /* the same letters if there is only one in each set, else NULL */
     int64_t at;            /* where the part begins in there */
@@ -256,10 +256,9 @@ typedef struct {
 static void add_seed(Lister *l, uint32_t word, int letters, int errors) {
     if (l->out->count == l->out->cap) l->out->s = grow(l->out->s, &l->out->cap, l->out->count + 1, sizeof(Seed));
     Seed *s = &l->out->s[l->out->count++];
-    *s = l->seed;
-    s->word = word;
-    s->letters = letters & 31;
-    s->errors = errors & 3;
+    *s = (Seed){word, l->ref};
+    s->ref.letters = letters & 31;
+    s->ref.errors = errors & 3;
 }
 
 /* All errors are used up and the word stands right before letter i of the
@@ -331,10 +330,8 @@ static void extend(Lister *l, const uint64_t *state, int depth, uint32_t word) {
 static void list_part(Seeds *out, const Query *q, const Part *p, int64_t number, Shape s) {
     int letters = s.letters;
     for (int o = p->skip; o < p->skip + s.step; o++) {
-        Lister l = {.out = out, .errors = p->errors, .letters = letters, .seed = {.at = p->start + o, .part = (uint32_t)number & 0x1ffffff}, .open = s.open};
-        /* no letters before the first part, so no errors there either; the same behind the last one */
-        l.seed.before = (uint8_t)(p->start ? ALL_ERRORS : p->errors);
-        l.seed.after = (uint8_t)(p->start + p->len < q->m ? ALL_ERRORS : p->errors);
+        Lister l = {.out = out, .errors = p->errors, .letters = letters, .open = s.open};
+        l.ref.part = (uint32_t)number & (SEEDS_MOST_PARTS - 1), l.ref.offset = (uint32_t)o & 63;
         /* without errors only the letters from the offset on are needed */
         int from = p->errors ? 0 : (int)min64(o, p->len), len = (int)min64(p->len - from, 62);
         l.set = q->set + p->start + from;
@@ -349,13 +346,6 @@ static void list_part(Seeds *out, const Query *q, const Part *p, int64_t number,
         for (int d = 0; d <= p->errors; d++)
             for (int i = (int)max64(o - from - d, 0); i <= min64(o - from + d, len); i++)
                 if (i || o == from) state[d] |= 1ull << i;
-        if (!p->errors) {
-            int left = (int)min64(from, max64(0, SEED_MOST_EXACT - letters));
-            l.seed.left = (uint8_t)left;
-            l.seed.len = (uint8_t)min64(SEED_MOST_EXACT, p->len - from + left);
-            for (int i = 0; i < l.seed.len; i++)
-                if (l.set[i - left] & (l.set[i - left] - 1)) l.seed.len = 0;
-        }
         extend(&l, state, 0, 0);
     }
 }
@@ -381,6 +371,7 @@ void seeds_list(Seeds *out, const Query *q, uint32_t index, int64_t k, Cut cut, 
     make_groups(q->m, p, cut.parts, &groups);
     int64_t first = out->parts, parts = out->parts += cut.parts;
     out->section = grow(out->section, &out->section_cap, parts, sizeof *out->section);
+    out->part = grow(out->part, &out->part_cap, parts, sizeof *out->part);
     if (q->words > 1) out->block = grow(out->block, &out->block_cap, parts, sizeof *out->block);
     for (int i = 0; i < cut.parts; i++) {
         const Part *pair = &groups.pair[i];
@@ -390,6 +381,14 @@ void seeds_list(Seeds *out, const Query *q, uint32_t index, int64_t k, Cut cut, 
         if (p[i].errors || p[i].len <= SEED_MAX_LETTERS)
             *section = section_make(q, p[i].start, p[i].start + p[i].len, p[i].errors, pair->start, pair->start + pair->len, pair->errors);
         section->query = (uint16_t)index;
+        section->from -= p[i].start;
+        out->part[first + i] = (PartInfo){
+            .start = p[i].start,
+            .exact = !p[i].errors && p[i].plain ? p[i].len : 0,
+            /* no letters before the first part, so no errors there either; the same behind the last one */
+            .before = (uint8_t)(p[i].start ? ALL_ERRORS : p[i].errors),
+            .after = (uint8_t)(p[i].start + p[i].len < q->m ? ALL_ERRORS : p[i].errors),
+        };
         if (q->words > 1) out->block[first + i] = make_block(q, &p[i], &groups.block[i]);
         list_part(out, q, &p[i], first + i, s);
     }
@@ -398,6 +397,7 @@ void seeds_list(Seeds *out, const Query *q, uint32_t index, int64_t k, Cut cut, 
 void seeds_free(Seeds *s) {
     xfree(s->s);
     xfree(s->section);
+    xfree(s->part);
     xfree(s->block);
     *s = (Seeds){0};
 }

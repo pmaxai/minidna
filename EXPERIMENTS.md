@@ -41,6 +41,7 @@
 | scan | parts with up to 3 errors (before: 2), possible because a place that passes by chance now costs little; the quick estimate for many parts takes a word's errors into account | default, chosen by the cost model | 100m letters: 1000 letters 270 errors 887 -> 364 ms, 100 letters 28 errors 240 -> 95, ten of them 2384 -> 793. No gain for 23 letters 6 errors or 26 letters 7 errors, where `lanes` is as fast | run 6 |
 | scan | cutting patterns with letters like N: those count as fewer letters, the part with more errors may be the first or the last one, and words begin behind such letters if there is room; queries with them in the same places share a cut | default | 100m letters with repeats, 61 guides with NGG, both strands (`--iupac`): 2 errors 33 -> 27 ms, 4 errors 302 -> 189 (588,000 -> 250,000 words), 3 and 5 errors about the same | run 6 |
 | index | cost of a place grows with the genome (4 ns per doubling from 32 MB on): the choice between index and scan was wrong by up to a factor of 2.7 at 3.1 billion letters | default | 3100m letters with repeats, 61 guides with NGG: 2 errors with the index file 1.2 -> 0.9 s, 4 errors 16.3 -> 3.0 (mostly thanks to the faster scan); ten guides with 3 errors 0.73 -> 0.61 | run 6 |
+| check | seeds of 8 instead of 16 bytes, 4 in `ranks.c`: what is the same for all words of a part stands there | default | no faster (the caches were not the limit), but 300 patterns of 100 letters 20 errors 83 -> 46 MB, 1000 guides 4 errors 80 -> 62 | run 6 |
 
 Status is one of: default, kept, dropped, returned, in progress.
 

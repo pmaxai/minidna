@@ -27,7 +27,7 @@ void survivors_add(Survivors *s, uint32_t query, int64_t lo, int64_t hi);
 void survivors_collect(Survivors *s, int threads, Windows *windows);
 
 typedef struct {
-    const Seed *seed;
+    Seed seed; /* the word only for `doubt` */
     int64_t pos;
 } Candidate;
 
@@ -57,15 +57,13 @@ void checker_init(Checker *c, const Genome *g, const Query *q, int64_t n, int64_
 void checker_begin(Checker *c, int64_t from, int64_t to);
 void checker_flush(Checker *c); /* at the end of the piece */
 
-/* The word of the seed stands at pos. */
-static inline void checker_add(Checker *c, const Seed *seed, int64_t pos) {
+/* The word of the seed stands at pos: but only if `really`, which costs no branch. */
+static inline void checker_add_if(Checker *c, bool really, Seed seed, int64_t pos) {
     if (c->waiting == CHECK_BUFFER) checker_flush(c);
-    int64_t at = pos - seed->at - c->k;
-    const uint8_t *text = c->g->packed + (at > 0 ? at / 4 : 0);
-    __builtin_prefetch(text);
-    __builtin_prefetch(text + 15); /* what a query of 32 letters needs may go on in the next cache line */
-    c->wait[c->waiting++] = (Candidate){seed, pos};
+    c->wait[c->waiting] = (Candidate){seed, pos};
+    c->waiting += really;
 }
+static inline void checker_add(Checker *c, Seed seed, int64_t pos) { checker_add_if(c, true, seed, pos); }
 
 /* Like survivors_collect, and frees the checkers. */
 void checkers_finish(Checker *c, int threads, Windows *windows);

@@ -19,7 +19,7 @@ static bool test(int letters, int n, int kinds) {
     for (int i = 0; i < n; i++) { /* half of the words are in the genome, `kinds` make them repeat */
         int kind = rand() % kinds;
         uint32_t word = kind % 2 ? word_at(packed, kind * 7 % LETTERS, letters) : (uint32_t)kind * 2654435761u & word_mask(letters);
-        s[i] = (Seed){.word = word, .at = i, .letters = (uint32_t)letters & 31};
+        s[i] = (Seed){word, {.part = (uint32_t)i & 0xffff, .letters = (uint32_t)letters & 31}};
     }
     Ranks r = ranks_make(s, n, letters);
     Genome g = {.packed = packed, .letters = LETTERS};
@@ -40,7 +40,7 @@ static bool test(int letters, int n, int kinds) {
         for (int i = 0; i < n; i++) count[i] = 0, here += s[i].word == word_at(packed, place, letters);
         if (here >= CHECK_BUFFER) continue;
         ranks_look_up(&r, &c, packed, 0, &place, 1);
-        for (int i = 0; i < c.waiting; i++) count[c.wait[i].seed->at]++, right &= c.wait[i].pos == place;
+        for (int i = 0; i < c.waiting; i++) count[c.wait[i].seed.ref.part]++, right &= c.wait[i].pos == place && c.wait[i].seed.ref.letters == (uint32_t)letters;
         for (int i = 0; i < n; i++) right &= count[i] == (s[i].word == word_at(packed, place, letters));
     }
     ranks_free(&r);

@@ -8,13 +8,15 @@
 #include "check.h"
 #include "seeds.h"
 
+enum { RANKS_LIST = 31, RANKS_END = 30 }; /* more letters than a word has */
 enum { RANKS_MOST_LETTERS = 12, RANKS_MOST_PLACES = 1 << 12 }; /* places looked at together */
 
 typedef struct {
     uint32_t *bits;   /* bit w: there is a seed with the word w */
     uint32_t *before; /* how many bits are set before every 64th one */
-    Seed *seed;       /* the first one of every word, by rank; then all others; `next` leads through those of one word */
-    uint32_t mask;    /* the letters of a word */
+    SeedRef *seed;    /* by the rank of the word; if it has several, .letters is RANKS_LIST, and `lists` holds them */
+    SeedRef *lists;   /* begins at the entry that part and offset tell; .letters of the last one is RANKS_END */
+    uint32_t mask, letters; /* of a word */
 } Ranks;
 
 /* Whether this is a good way for n seeds. */
