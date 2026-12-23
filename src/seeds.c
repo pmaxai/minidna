@@ -168,13 +168,13 @@ static void extend(Lister *l, const uint64_t *state, int depth, uint32_t word) {
     }
 }
 
-static void list_part(Seeds *out, const Query *q, uint32_t index, const Part *p, int64_t k, Shape s) {
+static void list_part(Seeds *out, const Query *q, uint32_t index, const Part *p, Shape s) {
     int letters = s.letters;
     for (int o = 0; o < s.step; o++) {
-        Lister l = {.out = out, .errors = p->errors, .letters = letters, .seed = {.query = index, .at = p->start + o}, .open = s.open};
+        Lister l = {.out = out, .errors = p->errors, .letters = letters, .seed = {.query = (uint16_t)index, .at = p->start + o}, .open = s.open};
         /* no letters before the first part, so no errors there either; the same behind the last one */
-        l.seed.before = p->start ? (int32_t)k : p->errors;
-        l.seed.after = p->start + p->len < q->m ? (int32_t)k : p->errors;
+        l.seed.before = (uint8_t)(p->start ? ALL_ERRORS : p->errors);
+        l.seed.after = (uint8_t)(p->start + p->len < q->m ? ALL_ERRORS : p->errors);
         /* without errors only the letters from the offset on are needed */
         int from = p->errors ? 0 : (int)min64(o, p->len), len = (int)min64(p->len - from, 62);
         l.set = q->set + p->start + from;
@@ -201,5 +201,5 @@ static void list_part(Seeds *out, const Query *q, uint32_t index, const Part *p,
 void seeds_list(Seeds *out, const Query *q, uint32_t index, int64_t k, Cut cut, Shape s) {
     Part p[SEED_MAX_PARTS];
     make_parts(q->m, k, cut.parts, p);
-    for (int i = 0; i < cut.parts; i++) list_part(out, q, index, &p[i], k, s);
+    for (int i = 0; i < cut.parts; i++) list_part(out, q, index, &p[i], s);
 }

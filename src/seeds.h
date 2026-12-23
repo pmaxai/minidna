@@ -17,15 +17,17 @@
 
 enum { SEED_MAX_LETTERS = 16, SEED_MAX_ERRORS = 2, SEED_MAX_PARTS = 256, SEED_MAX_STEP = 64 };
 
+/* 16 bytes, because there may be hundreds of thousands. */
 typedef struct {
     uint32_t word;  /* q letters, 2 bits each, the first one lowest */
-    uint32_t query; /* index */
     int32_t at;     /* the word's place in the query, if there are no errors before it */
-    int32_t before, after; /* so a hit starts at most `before` letters before position - at,
-                              and ends at most `after` letters behind position - at + m */
+    uint16_t query; /* index; one search has at most 2048 queries (search.c) */
+    uint8_t before, after; /* a hit starts at most `before` letters before position - at, and ends at
+                              most `after` letters behind position - at + m; ALL_ERRORS stands for k */
     uint8_t letters;   /* in the word, 1 to 16 */
     uint8_t left, len; /* len > 0: the letters [at - left, at - left + len) of the query must stand there exactly */
 } Seed;
+enum { ALL_ERRORS = 255 };
 
 typedef struct {
     Seed *s;

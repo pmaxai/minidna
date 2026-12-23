@@ -37,8 +37,8 @@ void survivors_add(Survivors *s, uint32_t query, int64_t lo, int64_t hi) {
 
 static Window place(const Checker *c, const Candidate *x) {
     const Seed *s = x->seed;
-    int64_t start = x->pos - s->at;
-    return (Window){max64(start - s->before, 0), min64(start + c->q[s->query].m + s->after, c->g->letters)};
+    int64_t start = x->pos - s->at, before = s->before == ALL_ERRORS ? c->k : s->before, after = s->after == ALL_ERRORS ? c->k : s->after;
+    return (Window){max64(start - before, 0), min64(start + c->q[s->query].m + after, c->g->letters)};
 }
 
 static bool known(const Checker *c, uint32_t query, Window w) {

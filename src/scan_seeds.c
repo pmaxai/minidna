@@ -142,22 +142,35 @@ static void look_up(const Table *t, Checker *check, uint32_t word, int64_t pos) 
 }
 
 /* The same for many positions. With many queries the table is far larger than
- * the caches, so everything is fetched ahead in three rounds. */
+ * the caches, so everything is fetched ahead in rounds. How many seeds a bucket
+ * has can't be guessed, so nothing here branches on it: every round looks at
+ * one more seed of the buckets that still have some. */
 static void look_up_all(const Table *t, Checker *check, const uint8_t *packed, uint32_t mask, int64_t from, const uint32_t *found, int64_t n) {
-    uint32_t word[BLOCK], first[BLOCK], end[BLOCK];
+    uint32_t word[BLOCK], next[BLOCK], end[BLOCK], pos[BLOCK], seed[BLOCK], at[BLOCK];
     for (int64_t i = 0; i < n; i++) {
         word[i] = (uint32_t)genome_letters32(packed, from + found[i]) & mask;
-        first[i] = hash(t, word[i]) >> t->down;
-        __builtin_prefetch(&t->first[first[i]]);
+        next[i] = hash(t, word[i]) >> t->down;
+        __builtin_prefetch(&t->first[next[i]]);
     }
+    int64_t left = 0;
     for (int64_t i = 0; i < n; i++) {
-        uint32_t b = first[i];
-        first[i] = t->first[b], end[i] = t->first[b + 1];
-        __builtin_prefetch(&t->seed[first[i]]);
+        uint32_t b = next[i], begin = t->first[b];
+        next[left] = begin, end[left] = t->first[b + 1], word[left] = word[i], pos[left] = found[i];
+        __builtin_prefetch(&t->seed[begin]);
+        left += begin < end[left];
     }
-    for (int64_t i = 0; i < n; i++)
-        for (uint32_t s = first[i]; s < end[i]; s++)
-            if (t->seed[s].word == word[i]) checker_add(check, &t->seed[s], from + found[i]);
+    while (left) {
+        int64_t hits = 0, rest = 0;
+        for (int64_t i = 0; i < left; i++) {
+            uint32_t s = next[i], w = word[i], p = pos[i], e = end[i];
+            seed[hits] = s, at[hits] = p;
+            hits += t->seed[s].word == w;
+            next[rest] = s + 1, word[rest] = w, pos[rest] = p, end[rest] = e;
+            rest += s + 1 < e;
+        }
+        for (int64_t i = 0; i < hits; i++) checker_add(check, &t->seed[seed[i]], from + at[i]);
+        left = rest;
+    }
 }
 
 static void do_chunk(void *ctx, int64_t task, int worker) {
