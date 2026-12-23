@@ -26,8 +26,6 @@
 | fasta | 64 characters at once, line ends taken out with byte compress (AVX-512 VBMI2); 2 KB fetched ahead; result in large pages | default | 100m letters, lines of 80: 39 -> 22 ms (AVX2, fetching ahead and large pages only: 43 -> 30), ecoli 1.6 -> 0.9 | see git log |
 | packing | 2 bits per letter, list of runs for other letters | default (the only one) | 0.25 bytes per letter | stage 4 |
 | check | candidates one by one -> 16 or 8 at once with SIMD | default | ecoli/batch-23-k3 scan 21 -> 14 ms (single runs, noisy) | see git log |
-| index | open words: a word ends where its part ends, instead of all 4^n ways to go on | default | synth100m/guide-23-k3 56,154 -> 4,605 words for the same places; time within the noise | see git log |
-| check | second cache line of a place fetched ahead, too | default | 3100m/guide-23-k3 index 57 -> 44 ms per pattern, synth100m 1.29 -> 1.19 | see git log |
 | check | queries longer than 64 letters: compare a section of 64 around the seed, 8 at a time, instead of all in verify.c (up to 20 errors) | default | 100m letters with index: 5 of 100 letters 10 errors 58 -> 14 ms, 30 of them 316 -> 39, 3 of 200 letters 20 errors 113 -> 15; scan 48 -> 36, 51 -> 44, 36 -> 29 | see git log |
 | index | giving up early when the scan is faster, no scan next to the index without need | default | ecoli, 200 guides with an index file 19.8 -> 15 ms | see git log |
 | scan | cost model for `nibbles`: words, their chance and the number of parts; more buckets for many words | default | `tools/sweep.py`: `auto` within 15% of the best method in 62 of 64 cases (32 kinds of pattern, AVX-512 and AVX2) | see git log |
@@ -36,11 +34,8 @@
 | verify | exact costs of windows of queries of 65-256 letters, 8 at once, from AVX2 on | default | same genome, 1000 patterns of 150 letters 6 errors, costs only 76 -> 30 ms, with starts 105 -> 62 | see git log |
 | verify | longer queries: first the sum of the best costs of all sections of 64 letters, each somewhere in the window, 8 at once; more than k: no hit | default | same genome, 100 patterns of 1000 letters 40 errors 156 -> 19 ms (88 of 7000 windows have a hit) | see git log |
 | scan | seeds: every word marks two bits of one entry of the table (blocked Bloom filter) | default | 100m letters, 200 guides 168 -> 132 ms, 1000 guides 816 -> 646, ecoli/200 guides 16.4 -> 14.0; SSSE3 and plain C about the same as before. Smaller tables (16 or 8 bits per word) and larger ones (64) no better | exp/scan-seeds-two-bits |
-| scan | seeds: buckets and seeds of a whole block fetched ahead | default | 1000 guides 646 -> 554 ms, 200 guides 132 -> 125 | exp/scan-seeds-two-bits |
 | scan | seeds: cost model refitted from 60 measurements (table up to 130,000 words nearly free, then dear) | default | 1000 guides 554 -> 324 ms, 20 patterns of 100 letters with 10 errors 59 -> 29 | exp/scan-seeds-two-bits |
 | shell | an index in memory once the searches have taken as long as building it | default | 100m letters, 200 guides one after the other 4.2 -> 1.5 s; one search then 19 -> 2 ms | see git log |
-| check | waiting places as a ring, so that loading goes on while comparing | dropped | within the noise (3100m/guide-23-k3 443 -> 442 ms for 10 patterns) | not committed |
-| check | separate loop when all 16 candidates are of one query | kept | within the noise (index 0.87 -> 0.80 ms on ecoli/guide) | see git log |
 
 Status is one of: default, kept, dropped, returned, in progress.
 
@@ -78,4 +73,6 @@ Starting points, not a plan.
 - **Pages limit the index on large genomes.** Reading 5 million random places of 775 MB, fetched ahead: 18 ns each from the mapped file, 6.3 ns from memory with 2 MB pages. The kernel (6.18, ext4) did not map the file with large pages, whatever was asked with `madvise`. Copying the letters into large pages takes about 0.2 s, so it could only pay off in `shell` or the library: about 12 of 44 ns per place.
 - **`MADV_POPULATE_READ`** for files up to 64 MB, against page faults: no difference (ecoli, 6 kinds of search). Dropped.
 - **MADV_HUGEPAGE** for the index arrays while building was measured only together with the two-step sort.
-
+- **Small things that stayed** (moved from the table): open words, which end where their part ends (synth100m/guide-23-k3 56,154 -> 4,605 words for the same places, time within the noise); the second cache line of a place fetched ahead (3100m/guide-23-k3 57 -> 44 ms per pattern); buckets and seeds of a block fetched ahead (1000 guides 646 -> 554 ms); a separate loop when all 16 candidates are of one query (within the noise).
+- **Dropped:** waiting places as a ring, so that loading goes on while comparing (3100m/guide-23-k3 443 -> 442 ms for 10 patterns).
+- **Words chosen twice.** `auto` asked how long the seed scan takes, and the seed scan then chose its words again with that time as the limit. With a measured time in the cost model both could differ, no shape was fast enough, and `lanes` did everything (3100m, 10 guides: sometimes 10 s instead of 0.8). Now the words are handed on.

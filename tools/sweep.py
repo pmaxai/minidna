@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Does the cost model pick the fastest scan method? Times each one and `auto`
 (both strands, best of 5) for many kinds of pattern, and marks where `auto` is
-more than 15% behind the best.
+more than 15% behind the best, or once took far longer than usual.
   tools/sweep.py BINARY GENOME.mdna GENOME.fa [avx2,sse,...]
 For anything but the best instructions, use a binary of `./build.sh portable`."""
 import os, subprocess, sys, tempfile, time
@@ -19,12 +19,13 @@ CASES = [(10, 1, 1), (12, 2, 1), (12, 1, 1), (12, 0, 1), (8, 0, 1), (14, 2, 1), 
 
 def measure(method, k, level, patterns):
     env = dict(os.environ, MINIDNA_SCAN=method, MINIDNA_CPU=level, MINIDNA_INDEX="none")
-    best = 1e9
+    all_ms = []
     for _ in range(5):
         start = time.perf_counter()
         subprocess.run([binary, "search", "--count", "--all", "-k", str(k), "-f", patterns, genome], stdout=subprocess.DEVNULL, env=env, check=True)
-        best = min(best, (time.perf_counter() - start) * 1e3)
-    return best
+        all_ms.append((time.perf_counter() - start) * 1e3)
+    if method == "auto" and max(all_ms) > 3 * min(all_ms) + 5: print(f"auto took {min(all_ms):.1f} to {max(all_ms):.1f} ms: does it always choose the same?")
+    return min(all_ms)
 
 
 with tempfile.TemporaryDirectory(prefix="minidna-sweep-") as d:

@@ -4,7 +4,7 @@ Updated: 2026-12-23 (run 3)
 ## Session
 Focus: speed and ideas | since: 2026-12-23
 Proposals: none waiting
-Last run: unfinished: run 3 is under way
+Last run: finished (run 3)
 
 ## Status
 stage1 155/155 | stage2 123/123 | stage3 105/105 | stage4 104/104 | stage5 104/104 | stage6 100/100 | stage7 100/100 | stage8 20/20 | stage9 201/201
@@ -16,22 +16,23 @@ Benchmarks: README.md, perf/results.csv.
 None. Pick from "Next".
 
 ## Done (latest 10, newest first)
+- Checker: exact parts with one load, query masks 8 letters at a time (1000 reads, genome with repeats: 176 -> 139 ms).
+- Index and scan weighed by the same measure where the genome has repeats.
+- **Bug fixed** (speed only): the seed scan chose its words twice and could end with none, 10 times slower. Now once.
+- `lanes`: 20-30% faster; the cost model measures how fast the processor gathers.
+- `rows.c`: comparing places with fewer steps on level 4 (15.9 -> 9.5 ns).
+- FASTA: 64 characters at once, 39 -> 22 ms per 100 million letters.
+- Choosing a method costs 0.02 instead of 0.2 ms for guides.
+- `triples` (merged from exp/scan-triples): single patterns twice as fast with AVX-512 VBMI; `bytes` dropped.
+- All scans fetch 2 KB ahead: the processor's own fetching stops at every page.
 - Library: `minidna_prepare` and `minidna_search_letters` for texts that come one at a time (2.7 -> 0.44 us).
-- `costs.c`: exact costs of 8 windows at once, and a quick test that rejects wrong places of long queries.
-- `starts.c`: all starts of a run of hits in one SIMD pass (6-10 times faster for long patterns). `tools/repeats.c`: a genome with repeats like a real one.
-- Shell builds an index in memory once that pays off.
-- Seed scan: two bits per word, look-ups fetched ahead, cost model refitted (1000 guides 883 -> 324 ms).
-- `tools/sweep.py`: does `auto` pick the fastest method?
-- Queries longer than 64 letters are checked by a section of 64; index or scan chosen better.
-- Missing positions in a damaged index are noticed.
-- Fuzzer compares answers between instructions and methods.
-- **Bug fixed:** with AVX2 a space (or zero byte) inside a FASTA line was read as A. New: `unittests/test_fasta.c`.
 
 ## Next (at most 10)
-- `nibbles` against `bytes` on a processor with AVX-512 VBMI: only the cost model decides so far, never compared on one machine. Several rounds with whole bytes may beat both.
-- Single guide with the index: about half of the look-up is first touches of a freshly mapped file (100m letters, both strands: 4.4 ms, the same again in the shell 2.0).
-- `guide-23-k3` with the index on 3.1 billion letters: 44 ms per pattern, limited by 4 KB pages (EXPERIMENTS.md, "Pages limit the index").
-- ARM: never tested; `nibbles` could use `vqtbl1q_u8` there.
+- On a processor with slow gathers (`gather_data_sampling` says "Mitigation"): does the measurement in `word_filter_delay` lead to the right choices? `tools/sweep.py` with the portable build and avx2,avx512.
+- `costs.c`: letter masks with mask registers, as in `rows.c` (EXPERIMENTS.md, "Ideas").
+- Many guides: with 200, a third of the time is looking up which words stand at a place (22 ns each).
+- `guide-23-k3` with the index on 3.1 billion letters: 40 ms per pattern, limited by 4 KB pages (EXPERIMENTS.md, "Pages limit the index").
+- ARM: never tested; `nibbles` could use `vqtbl1q_u8` there, `triples` `vqtbl4q_u8`.
 
 ## Parked (tried 3 times)
 
@@ -39,10 +40,10 @@ None. Pick from "Next".
 None. `tests/bench.py --human` needs more memory than this machine has (EXPERIMENTS.md, "Goal S6").
 
 ## Reflection (latest only; older ones in docs/history.md)
-2026-12-23, run 2, after 17 commits.
-- **Helped most:** another processor. Without VBMI single patterns were twice as slow, and the answer (`nibbles`) turned out faster than the VBMI method of run 1. Then measuring many kinds of pattern instead of the four of the benchmark: 100 letters with 10 errors was up to 8 times too slow with an index, unseen until then.
-- **Wasted time:** three ideas against waiting for memory (ring of places, single loads for the table, loading all pages at once) that changed nothing; a small program for each idea first would have told so in minutes. One comparison of a native with a portable build.
-- **Failures that came back:** none, but the space bug lived since the first version: all tests and the fuzzer ran with one kind of instructions and only looked for crashes. Now they compare.
-- **Design:** still fits. Methods and cost model grow; `tools/sweep.py` keeps them honest. Its numbers come from one Xeon again.
-- **Would teach most next:** a VBMI machine, then real genomes with their repeats.
-- **Plan:** (1) `nibbles` and `bytes` side by side, (2) prepared patterns in the library, (3) starts with SIMD, (4) a larger real genome if one ever becomes available.
+2026-12-23, run 3, after 11 commits.
+- **Helped most:** one question, "why does the filter take twice as long as in memory?". The answer (fetching ahead) was one line and helped every scan. Then small test programs before building anything: `triples` was measured an hour before it was finished.
+- **Wasted time:** little. Twice noise looked like a regression; the machine has two speeds (25 or 34 ms for the same work). Only alternating runs and the best of several say anything.
+- **Failures that came back:** cost models. Each speed-up shifts the balance between the methods, so `tools/sweep.py` has to follow each one, also for AVX2 and AVX-512 (portable build). The bug with the words chosen twice was found only by a genome of 3.1 billion letters: `sweep.py` took the best of 5 runs and hid it (now it also reports runs that take far longer than usual).
+- **Design:** fits. A decision must be made once and handed on, never made again elsewhere.
+- **Would teach most next:** a processor with slow gathers, and an AMD one.
+- **Plan:** (1) sweep on whatever processor comes next, (2) masks in `costs.c`, (3) look-ups for many guides.
