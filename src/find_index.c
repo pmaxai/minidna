@@ -16,6 +16,12 @@ static const double PER_WORD = 80;
 static const double PER_PLACE[CPU_LEVELS] = {30, 30, 21, 17, 14}, PER_COMPARE[CPU_LEVELS] = {50, 50, 34, 25, 22};
 enum { GROUP = 64 }; /* words per task */
 
+/* A place in a genome that is larger than the caches takes longer: for 775 MB
+ * (3.1 billion letters) more than twice as long as for 25 MB. */
+static double per_place(const Genome *g) {
+    return PER_PLACE[cpu_level()] + 4 * fmax(0, log2((double)g->letters / 4 / (32 << 20)));
+}
+
 typedef struct {
     const Genome *g;
     const Seeds *seeds;
@@ -105,7 +111,7 @@ static double list_words(const Genome *g, const Query *q, uint32_t number, int64
     /* Open words have at least 6 letters inside their part and at most 3 errors, so
      * they never stand where there is only N, which the index leaves out. */
     Shape shape = {x->letters, x->step, true};
-    const SeedCosts costs = {PER_WORD, PER_PLACE[cpu_level()], PER_COMPARE[cpu_level()], (double)x->count, false};
+    const SeedCosts costs = {PER_WORD, per_place(g), PER_COMPARE[cpu_level()], (double)x->count, false};
     Cut cut = seeds_cut(q, k, shape, &costs, INFINITY, estimate);
     if (!cut.parts || cut.words * PER_WORD > limit || *estimate > share * SURELY) return INFINITY;
     seeds_list(seeds, q, number, k, cut, shape);
