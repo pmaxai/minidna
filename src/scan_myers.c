@@ -129,10 +129,10 @@ static double all_time(const Genome *g, const Query *q, int64_t k) {
 
 /* The time with lanes. A hit in a long query is dear: all lanes compute all its rows. */
 static double lanes_time(const Genome *g, const Query *q, int64_t k) {
-    /* ns per letter, by size and cpu_level() */
-    static const double one[3][CPU_LEVELS] = {{.73, .73, .27, .165, .165}, {1.2, 1.2, .42, .245, .245}, {2.2, 2.2, .9, .5, .5}};
+    /* ns per letter and word, by size (the last: several words) and cpu_level() */
+    static const double one[4][CPU_LEVELS] = {{.73, .73, .27, .165, .165}, {1.2, 1.2, .42, .245, .245}, {2.1, 2.1, .8, .46, .46}, {2.25, 2.25, .88, .54, .54}};
     Layout y = layout(g, q, k, 0);
-    double words = (double)min64(q->words, 1 + (2 * k + 40) / 64), each = one[size_of(q)][cpu_level()];
+    double words = (double)min64(q->words, 1 + (2 * k + 40) / 64), each = one[q->words > 1 ? 3 : size_of(q)][cpu_level()];
     double hit = each * (double)(y.lanes * q->m * (q->words - 1) / 2);
     return (q->words > 1 ? 1000 : 250) + each * words * (double)((y.lane + y.before) * y.lanes * y.tasks) + hit;
 }

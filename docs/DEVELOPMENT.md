@@ -16,7 +16,7 @@ python3 tests/bench.py              # benchmarks (--quick, --only NAME, --no-riv
 - `unittests/test_search.c` compares all scan methods, processors, word shapes and thread counts on small pieces, so that every border between pieces gets tested. A new method goes into its list.
 - `unittests/test_fasta.c` reads every possible byte at every place of a line with and without AVX2. `unittests/test_damage.c` damages the index and wants the same hits.
 - `tools/fuzz.sh` also runs every search on an undamaged file a second time with other instructions and another method, and compares the answers.
-- `unittests/test_starts.c` and `test_costs.c` compare `starts.c` and `costs.c` with the slow way, one end or one window at a time.
+- `unittests/test_starts.c`, `test_costs.c` and `test_wave.c` compare `starts.c`, `costs.c` and `wave.c` with the slow way, one end, one window or one block at a time.
 - `unittests/test_rows.c` and `test_sections.c` compare `rows.c` and `sections.c` at every level with one letter at a time.
 - `unittests/test_align.c` tests alignments that need the divide-and-conquer path.
 - `unittests/test_library.c` tests `minidna.h`, also with memory running out at every possible block (`limit_memory`, only in the checking build).
@@ -32,6 +32,7 @@ python3 tests/bench.py              # benchmarks (--quick, --only NAME, --no-riv
 - `perf` is missing on the usual machine, and valgrind does not know AVX-512. `gcc -pg` works: compile `src/*.c` with `-O2 -march=native -pg` and run `gprof`.
 - In the native build even `MINIDNA_CPU=plain` contains AVX-512, because the compiler uses it everywhere. For honest numbers use `./build.sh portable`.
 - The usual machines differ: some have AVX-512 VBMI (`triples`), some don't. `MINIDNA_CPU=avx512` shows what the others would do. A machine with VBMI was the first to show that the processor stops fetching ahead at the end of each page; look at memory before counting instructions.
+- Vector types of gcc and clang: use the processor's own size, and look at the assembly (`objdump -d build/fast/x.o`) for `vpinsrq` or loads and stores inside a loop. With AVX-512 only one shift can start per cycle, but two additions: `x + x` instead of `x << 1`.
 - The machine is noisy: compare old and new alternately, several times, and take the best or middle values. Never run the fuzzer at the same time.
 
 ## Add a method

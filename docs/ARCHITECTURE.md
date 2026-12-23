@@ -16,11 +16,11 @@ A search has two steps:
 | `seeds.c` | cuts patterns into parts and lists the words that must stand near a hit |
 | `scan_seeds.c`, `word_filter.c` | scan method `seeds`: looks up all words of all patterns in one pass |
 | `scan_few.c`, `triple_filter.c`, `nibble_filter.c`, `word_groups.c` | scan methods `triples` and `nibbles`: seeds of few patterns, found up to 64 bytes at a time; sharing words out among groups |
-| `scan_myers.c`, `lanes_layouts.h`, `lanes_template.h` | scan method `lanes`: Myers' algorithm on 8 to 32 parts of the genome at once |
+| `scan_myers.c`, `lanes_layouts.h`, `lanes_template.h` | scan method `lanes`: Myers' algorithm on 4 to 64 parts of the genome at once |
 | `index.c`, `find_index.c` | building the index; finding windows with it |
 | `buckets.c` | the seeds sorted by hash: which ones stand at a place |
 | `check.c`, `sections.c`, `rows.c` | collects places where a word was found; compares a few letters next to it, 32 places at a time; then the query, 8 or 16 at a time |
-| `verify.c`, `costs.c`, `starts.c`, `align.c` | step 2; costs in several windows at once; the starts of neighbouring hits; alignments |
+| `verify.c`, `wave.c`, `costs.c`, `starts.c`, `align.c` | step 2; costs in one window, for long queries; in several small ones at once; the starts of neighbouring hits; alignments |
 | `minidna.c`, `minidna.h` | the library: open a file, memory or many short texts; search with a callback; close; prepared patterns |
 | `text.c` | a prepared pattern in one short text, without allocating anything |
 | `util.c` | errors, memory, threads, processor |
@@ -46,6 +46,8 @@ For tests and measurements: `MINIDNA_CPU=plain`, `sse`, `avx2` or `avx512` (with
 - **Few letters first.** Nearly every place where a word stands does so by chance, and 8 to 16 letters next to it show that. They fit into 16 bits, so 32 places are compared at once, and only 1 of 30 needs the whole query.
 - **No branches where nothing can be guessed.** Whether a filter finds something, how many seeds a bucket holds, whether a position is divisible by 4: each wrong guess costs as much as 20-40 simple steps. So results are written down first and counted afterwards.
 - **One load for two positions.** The words at two neighbouring positions share all but their outer letters, so an entry for the shared ones answers for both (`word_filter.h`). Memory is what the scan for many patterns waits for.
+- **Long queries go along the vector.** The table of a query with more than 64 letters is computed in blocks of 64 rows, and each needs what the one above hands down at the same letter. If every block works one letter behind the one above, 4 or 8 of them fit into one vector (`wave.c`). So a short text is searched completely in the time that finding windows would take, and `lanes` does exactly that if it is faster.
+- **Two vectors side by side, never longer than the processor's own.** In Myers' algorithm each step waits for the one before, so one vector leaves half of the processor idle (`lanes_template.h`). Vector types longer than the processor's vectors work, too, but gcc makes slow code for them.
 - **All patterns in one pass.** The table holds the words of up to 1024 patterns, so many patterns cost little more than one.
 - **Bad cases stay bounded.** When a pattern has so many candidates in a piece of the genome that comparing everything would be faster, the whole piece becomes a window.
 - **The index is a sorted list of positions** (every 4th) with a table of the first letters. Words that begin alike lie together, so one index serves all shorter words. It knows how many places a pattern leads to, and the scan is used if that is faster.

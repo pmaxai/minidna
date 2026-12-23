@@ -26,3 +26,12 @@
 - **Design:** fits. A decision must be made once and handed on, never made again elsewhere.
 - **Would teach most next:** a processor with slow gathers, and an AMD one.
 - **Plan:** (1) sweep on whatever processor comes next, (2) masks in `costs.c`, (3) look-ups for many guides.
+
+## Run 4
+2026-12-23, after 9 commits. Deep checks clean: all tests in both builds, 10 random seeds in both, 9 minutes of fuzzing, 3.1 billion letters against `lanes`.
+- **Helped most:** counting time per place instead of per search. 23 ns to look a word up and 19 to check it, where the instructions need a few: nearly all of it was wrong guesses of branches. And a wider comparison (`tools/compare.py`): it showed at once where a rival was faster, and led to the best idea of the run, limits for groups of parts.
+- **Wasted time:** little. Comparing a native with a portable build again misled for a while, but showed that gcc's order of instructions for this Xeon is worse than its general one.
+- **Failures that came back:** none. The first version of `sections.c` lost hits (unused rows must always match); comparing with the old program showed it in a minute.
+- **Design:** simpler than before where it matters: one look-up for all scans, one limit per group instead of special rules for long queries.
+- **Would teach most next:** other processors (slow gathers, AMD, ARM).
+- **Plan:** (1) sweep on whatever processor comes next, (2) short texts with long patterns, (3) `costs.c`.
