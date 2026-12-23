@@ -20,6 +20,8 @@ GENOME = ("https://s3-us-west-2.amazonaws.com/human-pangenomics/T2T/CHM13/assemb
 GUIDES = ("https://raw.githubusercontent.com/rickbeeloo/sassy-crispr-bench/f498a4d96a313dbbd832f1c46fa94939743adff6/data/curated_guides_with_PAM.txt", "sha256",
           "668173e54066c77da43a53e11c59f2c407c0620085619545cba112acaa97218c")
 SASSY = ("https://conda.anaconda.org/bioconda/linux-64/sassy-0.2.2-h4349ce8_0.conda", "sha256", "a06623a37cd34a678506374230ef084c429ae59e33be2da6a32cc294d92ce858")
+# the newest version; its makers publish no checksum, so only the address and the version are checked
+SASSY_NEW, NEW = ("https://github.com/RagnarGrootKoerkamp/sassy/releases/download/v0.3.1/sassy-x86_64-unknown-linux-gnu", None, None), "0.3.1"
 GB = 1 << 30
 A = None
 
@@ -61,7 +63,7 @@ def run(cmd, out=None, runs=1, cwd=None):
         if t > 30: break
     return low, peak, ""
 
-def get(source, path):
+def get(source, path, must=True):
     url, kind, want = source
     if os.path.exists(path): return
     part = path + ".part"; have = os.path.getsize(part) if os.path.exists(part) else 0
@@ -76,8 +78,12 @@ def get(source, path):
                     if size > 10 ** 8 and time.monotonic() - shown > 1: shown = time.monotonic(); print(f"\r  {have / 1e6:,.0f} of {size / 1e6:,.0f} MB", end="", flush=True)
             if size > 10 ** 8: print()
     except urllib.error.HTTPError as e:
-        if e.code != 416: sys.exit(f"Could not download {url}: {e}")
-    except OSError as e: sys.exit(f"\nThe download stopped ({e}). Start again to go on from here.")
+        if e.code != 416 and must: sys.exit(f"Could not download {url}: {e}")
+        if e.code != 416: return
+    except OSError as e:
+        if not must: return
+        sys.exit(f"\nThe download stopped ({e}). Start again to go on from here.")
+    if not kind: return os.rename(part, path)
     h = hashlib.new(kind)
     with open(part, "rb") as f:
         while b := f.read(1 << 22): h.update(b)
@@ -85,7 +91,7 @@ def get(source, path):
     os.rename(part, path)
 
 def get_sassy():
-    exe = A.dir + "/sassy"
+    exe = A.dir + "/sassy"  # version 0.2.1
     if os.path.exists(exe): return exe
     say("Getting Sassy (the official Bioconda program) …"); get(SASSY, A.dir + "/sassy.conda")
     lib = A.dir + "/python"
@@ -100,6 +106,24 @@ def get_sassy():
             if m.name == "bin/sassy":
                 with open(exe + ".tmp", "wb") as o: shutil.copyfileobj(t.extractfile(m), o)
     os.chmod(exe + ".tmp", 0o755); os.rename(exe + ".tmp", exe); return exe
+
+def get_new_sassy():
+    """the makers' own program, else built with cargo if that is there; None if neither works"""
+    exe = A.dir + "/sassy-" + NEW
+    works = lambda f: os.path.exists(f) and NEW in (subprocess.run([f, "--version"], capture_output=True, text=True).stdout if os.access(f, os.X_OK) else "")
+    if works(exe): return exe
+    say(f"Getting Sassy {NEW}, the newest version …"); get(SASSY_NEW, exe, must=False)
+    if os.path.exists(exe): os.chmod(exe, 0o755)
+    try:
+        if works(exe): return exe
+    except OSError: pass
+    if os.path.exists(exe): os.remove(exe)
+    if shutil.which("cargo"):
+        say("  no ready-made program; building it, which takes some minutes …")
+        r = subprocess.run(["cargo", "install", "-q", "sassy", "--version", NEW, "--locked", "--profile", "dist", "--root", A.dir + "/cargo", "--target-dir", A.dir + "/cargo/build"],
+                           env=dict(os.environ, RUSTFLAGS="-C target-cpu=native"), stderr=subprocess.PIPE)
+        if r.returncode == 0 and works(A.dir + "/cargo/bin/sassy"): shutil.copy(A.dir + "/cargo/bin/sassy", exe); return exe
+    say(f"  NOT AVAILABLE: only the older version will run. You can download it from\n  https://github.com/RagnarGrootKoerkamp/sassy/releases and save it as {exe}"); return None
 
 def distance(a, b):
     d = list(range(len(b) + 1))
@@ -154,7 +178,7 @@ def main():
     if A.dry_run: return say("Everything is ready. This was only a check: nothing was downloaded or started.")
     os.makedirs(A.dir, exist_ok=True)
     say("Building minidna …"); subprocess.run(["./build.sh"], cwd=ROOT, check=True, stdout=subprocess.DEVNULL, preexec_fn=lambda: None if A.normal_priority else os.nice(19) and None); mini = ROOT + "/minidna"
-    get(GUIDES, A.dir + "/guides.txt"); sassy = get_sassy()
+    get(GUIDES, A.dir + "/guides.txt"); sassy = get_sassy(); newest = get_new_sassy()
     guides = open(A.dir + "/guides.txt").read().split()
     with open(A.dir + "/guides.fa", "w") as o: o.write("".join(f">g{i}\n{g}\n" for i, g in enumerate(guides)))
     if not A.normal_priority: os.nice(10)
@@ -173,7 +197,7 @@ def main():
     open(A.dir + "/packed-from.txt", "w").write(stamp)
     cpu = next((l.split(":")[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name")), "?")
     say(f"\n61 guides, both strands, {A.threads} threads, {cpu}\nTimes are from start to end, with reading the genome and writing the list.\n")
-    head = f"{'errors':>6} |{'minidna':>9}{'packed':>9}{'index':>9} |{'Sassy':>9}{'S. crispr':>10} | {'same file':14}{'packed':14}{'index':14}| {'places':>10}  check"
+    head = f"{'errors':>6} |{'minidna':>9}{'packed':>9}{'index':>9} |{'S. 0.2.1':>9}{'S. ' + NEW:>9}{'S. crispr':>10} | {'same file':14}{'packed':14}{'index':14}| {'places':>10}  check"
     say(head + "\n" + "-" * len(head)); most = {}; bad = False
     for k in range(A.max_k + 1):
         m, s, notes = A.dir + "/minidna.tsv", A.dir + "/sassy.tsv", []
@@ -182,9 +206,11 @@ def main():
             if err: notes.append(f"{name}: {err}")
             return t
         t = [go("minidna", [mini, "search", "--iupac", "--all", "-k", str(k), "--threads", str(A.threads), "-f", A.dir + "/guides.fa", f], out=m, runs=3) for f in (fa, *files.values())]
-        v2 = go("Sassy", [sassy, "search", "--pattern-fasta", A.dir + "/guides.fa", "-k", str(k), "--max-n-frac", "0", "--v2", "-j", str(A.threads), fa], out=s, runs=2)
-        cr = go("Sassy crispr", [sassy, "crispr", "-g", A.dir + "/guides.txt", "-k", str(k), "--max-n-frac", "0", "-j", str(A.threads), "-o", s, fa], runs=2)
-        rival = min((x for x in (v2, cr) if x is not None), default=None)
+        def search(exe): return go("Sassy", [exe, "search", "--pattern-fasta", A.dir + "/guides.fa", "-k", str(k), "--max-n-frac", "0", "--v2", "-j", str(A.threads), fa], out=s, runs=2)
+        def crispr(exe, *more): return go("Sassy crispr", [exe, "crispr", "-g", A.dir + "/guides.txt", "-k", str(k), "--max-n-frac", "0", *more, "-j", str(A.threads), fa], out=s, runs=2)
+        old, new = search(sassy), search(newest) if newest else None
+        cr = min((x for x in ([crispr(newest, "--v2"), crispr(newest)] if newest else [crispr(sassy)]) if x is not None), default=None)
+        rival = min((x for x in (old, new, cr) if x is not None), default=None)
         def versus(x):
             if x is None or rival is None: return "-"
             q = rival / x; return "about the same" if 1 / 1.1 < q < 1.1 else f"{q:.{0 if q >= 10 else 1}f}x faster" if q > 1 else f"{1 / q:.1f}x SLOWER"
@@ -194,12 +220,14 @@ def main():
             word = "ok" if not missing else f"{missing} PLACES MISSING"
             word += f" ({total:,} of Sassy found" + (f"; {alone} of {tested} tested extra" if alone else "") + ")"
         else: word = "not checked"; bad = True
-        say(f"{k:6} |{sec(t[0]):>9}{sec(t[1]):>9}{sec(t[2]):>9} |{sec(v2):>9}{sec(cr):>10} | " + "".join(f"{versus(x):14}" for x in t) + f"| {places:10,}  {word}")
+        say(f"{k:6} |{sec(t[0]):>9}{sec(t[1]):>9}{sec(t[2]):>9} |{sec(old):>9}{sec(new) if newest else "-":>9}{sec(cr):>10} | " + "".join(f"{versus(x):14}" for x in t) + f"| {places:10,}  {word}")
         for x in notes: say("       " + x)
         for f in (m, s):
             if os.path.exists(f): os.remove(f)
     say("\nminidna: from the same FASTA file as Sassy; packed and index: from its own files, made once."
-        "\nSassy: its fastest mode for many patterns, the same task. S. crispr: its CRISPR mode, which needs an exact NGG."
+        f"\nS. 0.2.1, S. {NEW}: two versions of Sassy in the mode for many patterns, the same task as minidna's."
+        "\nS. crispr: the CRISPR mode of the newest one, which needs an exact NGG; the better of its two methods."
+        "\nfaster / SLOWER: against the fastest of the three."
         "\nplaces: every end position, so one place in the genome can count several times."
         "\nLargest memory: " + ", ".join(f"{n} {p / 1e9:.1f} GB" for n, p in most.items()) + f"; load at the end {os.getloadavg()[0]:.1f}"
         f"\nTo remove everything: rm -r {A.dir}")
