@@ -3,13 +3,14 @@
 
   python3 tools/human.py                  everything, in ~/minidna-human
   python3 tools/human.py --dry-run        only shows the plan and the checks
-  python3 tools/human.py --threads 8 --dir /data/human --max-k 5
+  python3 tools/human.py --threads 12 --memory 40 --minutes 180 --max-k 5 --normal-priority
 
 The task: find every place where 61 guides, each with its NGG, occur with up to
 k errors on both strands. The guides and the genome are those of the comparison
 in the Sassy paper (Beeloo & Groot Koerkamp, 2026).
 
-Careful with your computer: lowest priority for processor and disk, a limit on
+Careful with your computer: lowest priority for processor and disk (unless you ask
+for the normal one), a limit on
 memory and on time for every program, no root rights, nothing is installed, and
 all files stay in one folder, which you can simply delete afterwards. Ctrl-C
 stops it at any time; the next start goes on where it was."""
@@ -30,7 +31,7 @@ def available():
 
 def limits():
     """runs in every program we start, before it begins"""
-    os.nice(19)
+    if not A.normal_priority: os.nice(19)
     resource.setrlimit(resource.RLIMIT_AS, (A.memory * GB, A.memory * GB)); resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     try: open("/proc/self/oom_score_adj", "w").write("1000")  # if memory runs out, the system ends this and not your work
     except OSError: pass
@@ -39,7 +40,7 @@ def limits():
 def run(cmd, out=None, runs=1, cwd=None):
     """best time and largest memory of some runs; None if it fails"""
     low, peak = None, 0
-    if shutil.which("ionice"): cmd = ["ionice", "-c3", *cmd]
+    if shutil.which("ionice") and not A.normal_priority: cmd = ["ionice", "-c3", *cmd]
     for _ in range(runs):
         if available() < 4 * GB: sys.exit("Less than 4 GB of memory are free now: stopping, so that your other tasks have enough.")
         with open(out or os.devnull, "wb") as o, open(A.dir + "/errors.txt", "wb") as e:
@@ -141,21 +142,22 @@ def main():
     ap.add_argument("--minutes", type=int, default=30, help="limit for every single run (default 30)")
     ap.add_argument("--max-k", type=int, default=4, help="try 0 to this many errors (default 4; 5 makes big lists)")
     ap.add_argument("--genome", metavar="FILE.fa", help="another genome instead of the human one"); ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--normal-priority", action="store_true", help="compete with other programs as usual: steadier times")
     A = ap.parse_args(); A.dir = os.path.abspath(os.path.expanduser(A.dir)); fa = os.path.abspath(A.genome) if A.genome else A.dir + "/chm13v2.0.fa"
     top = A.dir
     while not os.path.exists(top): top = os.path.dirname(top)
     disk, need = shutil.disk_usage(top).free, 4 if os.path.exists(A.dir + "/index.mdna") else 20
     say(f"Folder: {A.dir} ({disk / GB:.0f} GB free, up to {need} needed)\nMemory: {available() / GB:.0f} GB free, at most {A.memory} GB for a program\n"
-        f"Processor: {A.threads} of {cores} threads, lowest priority; load now {os.getloadavg()[0]:.1f}")
+        f"Processor: {A.threads} of {cores} threads, {'normal' if A.normal_priority else 'lowest'} priority; load now {os.getloadavg()[0]:.1f}")
     if disk < need * GB: sys.exit("Not enough disk space; choose another folder with --dir.")
     if available() < (A.memory + (4 if A.memory > 8 else 0)) * GB and available() < 14 * GB: sys.exit("Not enough free memory right now; try again later.")
     if A.dry_run: return say("Everything is ready. This was only a check: nothing was downloaded or started.")
     os.makedirs(A.dir, exist_ok=True)
-    say("Building minidna …"); subprocess.run(["./build.sh"], cwd=ROOT, check=True, stdout=subprocess.DEVNULL, preexec_fn=lambda: os.nice(19) and None); mini = ROOT + "/minidna"
+    say("Building minidna …"); subprocess.run(["./build.sh"], cwd=ROOT, check=True, stdout=subprocess.DEVNULL, preexec_fn=lambda: None if A.normal_priority else os.nice(19) and None); mini = ROOT + "/minidna"
     get(GUIDES, A.dir + "/guides.txt"); sassy = get_sassy()
     guides = open(A.dir + "/guides.txt").read().split()
     with open(A.dir + "/guides.fa", "w") as o: o.write("".join(f">g{i}\n{g}\n" for i, g in enumerate(guides)))
-    os.nice(10)
+    if not A.normal_priority: os.nice(10)
     if not os.path.exists(fa):
         say("Getting the human genome (about 1 GB, only once) …"); get(GENOME, fa + ".gz"); say("Unpacking it …")
         with gzip.open(fa + ".gz") as f, open(fa + ".tmp", "wb") as o: shutil.copyfileobj(f, o, 1 << 22)
