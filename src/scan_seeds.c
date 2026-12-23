@@ -209,14 +209,15 @@ void scan_seeds(const Genome *g, const Query *q, int64_t n, const SearchOptions 
         words += cut[i].words;
         if (!cut[i].parts) scan_lanes(g, &q[i], 1, o, &windows[i]), rest++;
     }
-    double each = words / passes_for(words); /* per pass */
+    double passes = passes_for(words), each = words / passes; /* per pass */
     trace("%.0f words in passes of %.0f, %lld queries scanned without", words, each, (long long)rest);
     words = 0; /* in this pass */
     for (int64_t i = 0; i < n; i++) {
         if (cut[i].parts) seeds_list(&seeds, &q[i], (uint32_t)i, o->k, cut[i], shape);
         words += cut[i].words;
-        if (!seeds.count || (i + 1 < n && words < each * .999)) continue;
-        words = 0;
+        /* the last pass takes everything that is left: a few words more cost less than one more pass */
+        if (!seeds.count || (i + 1 < n && (passes <= 1 || words < each))) continue;
+        words = 0, passes--;
         trace("%lld seeds", (long long)seeds.count);
         look_for(g, q, n, o, shape, &seeds, windows);
         seeds_free(&seeds);

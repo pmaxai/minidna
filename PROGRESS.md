@@ -1,10 +1,10 @@
 # Progress
-Updated: 2026-12-23 (run 5)
+Updated: 2026-12-23 (run 6)
 
 ## Session
 Focus: speed and ideas | since: 2026-12-23
 Proposals: none waiting
-Last run: finished (run 5)
+Last run: unfinished: run 6 is working on "Next"; everything pushed is complete
 
 ## Status
 stage1 155/155 | stage2 123/123 | stage3 105/105 | stage4 104/104 | stage5 104/104 | stage6 100/100 | stage7 100/100 | stage8 20/20 | stage9 201/201
@@ -16,6 +16,7 @@ Benchmarks: README.md, perf/results.csv; `tools/compare.py` for a wider comparis
 None. Pick from "Next".
 
 ## Done (latest 10, newest first)
+- Seed scan: no second pass over the genome for a few hundred words left over: 1000 guides 309 -> 276 ms.
 - Checking places with AVX2 (`sections.c`, `rows_template.h`): two short vectors in turns, 1000 guides 415 -> 376 ms, 60 letters 5 errors 587 -> 498.
 - `costs.c` with vectors of the processor's own size: verifying with AVX2 40 -> 33 ms.
 - **`lanes` with two vectors side by side**, letters transposed: 23 letters 6 errors 33 -> 25 ms, AVX2 80 -> 38.
@@ -25,7 +26,6 @@ None. Pick from "Next".
 - Choosing the parts of long queries with many errors takes a third of the time.
 - `lanes`: 32 at once for up to 16 letters; costs of places measured again, expected and real time now agree within about 25%.
 - Several passes when there are very many words (1000 patterns with 4 errors: 6.1 -> 3.2 s).
-- **Groups of parts have their own limits of errors** (`seeds.h`): 1000 letters with 200 errors 760 -> 106 ms, 100 letters with 10 errors and the index twice as fast.
 
 ## Next (at most 10)
 - On a processor with slow gathers (`gather_data_sampling` says "Mitigation"): does the measurement in `word_filter_delay` lead to the right choices? `tools/sweep.py` with the portable build and avx2,avx512.
