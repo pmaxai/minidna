@@ -103,9 +103,9 @@ static Shape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k,
     return best;
 }
 
-double scan_seeds_time(const Genome *g, const Query *q, int64_t n, int64_t k, double limit) {
+double scan_seeds_time(const Genome *g, const Query *q, int64_t n, int64_t k, double limit, Shape *shape) {
     double time;
-    choose_shape(g, q, n, k, cpu_level(), limit, &time);
+    *shape = choose_shape(g, q, n, k, cpu_level(), limit, &time);
     return time;
 }
 
@@ -203,13 +203,13 @@ static void look_for(const Genome *g, const Query *q, int64_t n, const SearchOpt
 
 void scan_seeds(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows) {
     int cpu = cpu_level();
-    double time;
-    /* a little more than the time that is known, or the same shape would not be found again */
-    Shape shape = choose_shape(g, q, n, o->k, cpu, o->expected > 0 ? o->expected * 1.001 + 1 : INFINITY, &time);
+    double time = 0;
+    Shape shape = {o->words.letters, o->words.step, false};
+    if (!o->words.known) shape = choose_shape(g, q, n, o->k, cpu, INFINITY, &time);
     bool given = shape_given(&shape);
     Seeds seeds = {0};
     SeedCosts costs = {PER_WORD, PER_CANDIDATE[cpu], (double)g->letters / max64(shape.step, 1)};
-    trace("chose words of %d letters at every %d. position, %.3f ms expected", shape.letters, shape.step, time / 1e6);
+    trace("words of %d letters at every %d. position", shape.letters, shape.step);
     int64_t rest = 0; /* queries that are faster without seeds */
     Cut cut = {0};
     for (int64_t i = 0; i < n; i++) {

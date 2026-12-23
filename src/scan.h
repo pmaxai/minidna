@@ -2,6 +2,7 @@
 #ifndef SCAN_H
 #define SCAN_H
 #include "search.h"
+#include "seeds.h"
 
 void scan_seeds(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows);
 void scan_lanes(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows);
@@ -9,8 +10,8 @@ void scan_lanes(const Genome *g, const Query *q, int64_t n, const SearchOptions 
 double scan_lanes_time(const Genome *g, const Query *q, int64_t k);
 
 /* About how long scan_seeds will take, in nanoseconds on one thread; some
- * larger number if that is more than `limit`. */
-double scan_seeds_time(const Genome *g, const Query *q, int64_t n, int64_t k, double limit);
+ * larger number if that is more than `limit`. *shape: the words for that. */
+double scan_seeds_time(const Genome *g, const Query *q, int64_t n, int64_t k, double limit, Shape *shape);
 
 /* For few queries, on processors with AVX-512 VBMI (else its time is infinite). */
 void scan_triples(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows);

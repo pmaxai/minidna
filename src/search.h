@@ -17,7 +17,12 @@ typedef struct {
     bool no_starts;    /* leaves start at 0; faster, for counting */
     int threads;
     int64_t piece;     /* 0, or how many letters are worked on at once (for tests: many borders) */
-    double expected;   /* from one module to the next: how long the chosen method will take, in ns; 0: unknown */
+    /* From the choice of the method to scan_seeds: the words it was chosen for
+     * (seeds.h, Shape). Choosing again would take time, and could end differently. */
+    struct {
+        bool known;
+        int letters, step;
+    } words;
 } SearchOptions;
 
 typedef struct {

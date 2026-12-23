@@ -24,7 +24,7 @@ static void find_all(const Genome *g, const Query *q, int64_t n, const SearchOpt
 static const double SHORT = 25000;
 
 /* The scan that should be fastest for these queries, and its time. */
-static FindFn fastest(const Genome *g, const Query *q, int64_t n, int64_t k, double *time) {
+static FindFn fastest(const Genome *g, const Query *q, int64_t n, int64_t k, double *time, Shape *shape) {
     double least = 0;
     for (int64_t i = 0; i < n && least < SHORT; i++) least += scan_lanes_time(g, &q[i], k);
     if (least < SHORT) {
@@ -35,20 +35,25 @@ static FindFn fastest(const Genome *g, const Query *q, int64_t n, int64_t k, dou
     *time = scan_nibbles_time(g, q, n, k);
     double triples = scan_triples_time(g, q, n, k);
     if (triples < *time) *time = triples, best = scan_triples;
-    double seeds = scan_seeds_time(g, q, n, k, *time);
+    double seeds = scan_seeds_time(g, q, n, k, *time, shape);
     if (seeds < *time) *time = seeds, best = scan_seeds;
     return best;
 }
 
 static void find_fastest(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows) {
     SearchOptions known = *o;
-    FindFn find = fastest(g, q, n, o->k, &known.expected);
+    Shape shape = {0};
+    double time;
+    FindFn find = fastest(g, q, n, o->k, &time, &shape);
+    trace("%.3f ms expected", time / 1e6);
+    known.words.known = find == scan_seeds, known.words.letters = shape.letters, known.words.step = shape.step;
     find(g, q, n, &known, windows);
 }
 
 static double fastest_time(const Genome *g, const Query *q, int64_t n, int64_t k) {
     double time;
-    fastest(g, q, n, k, &time);
+    Shape shape;
+    fastest(g, q, n, k, &time, &shape);
     return time;
 }
 
