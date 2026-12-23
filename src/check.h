@@ -26,12 +26,7 @@ void survivors_add(Survivors *s, uint32_t query, int64_t lo, int64_t hi);
 /* Moves the survivors of all threads into the windows of their queries and frees the lists. */
 void survivors_collect(Survivors *s, int threads, Windows *windows);
 
-typedef struct {
-    Seed seed; /* the word only for `doubt` */
-    int64_t pos;
-} Candidate;
-
-enum { CHECK_BUFFER = 256 };
+enum { CHECK_BUFFER = 256, CHECK_ROOM = CHECK_BUFFER + 16 }; /* places that wait; more room, for writing before looking */
 
 typedef struct {
     const Genome *g;
@@ -46,7 +41,9 @@ typedef struct {
     bool doubt;    /* the places come from an index: is the word really there? */
     bool wrong;    /* it was not */
     int waiting;
-    Candidate wait[CHECK_BUFFER + 1]; /* one more for writing before looking */
+    SeedRef ref[CHECK_ROOM];   /* what may be there, */
+    int64_t pos[CHECK_ROOM];   /* and where its word begins */
+    uint32_t word[CHECK_ROOM]; /* only for `doubt` */
 } Checker;
 
 /* All candidates come from these seeds, which stay until checkers_finish. */
@@ -60,7 +57,7 @@ void checker_flush(Checker *c); /* at the end of the piece */
 /* The word of the seed stands at pos: but only if `really`, which costs no branch. */
 static inline void checker_add_if(Checker *c, bool really, Seed seed, int64_t pos) {
     if (c->waiting == CHECK_BUFFER) checker_flush(c);
-    c->wait[c->waiting] = (Candidate){seed, pos};
+    c->ref[c->waiting] = seed.ref, c->pos[c->waiting] = pos, c->word[c->waiting] = seed.word;
     c->waiting += really;
 }
 static inline void checker_add(Checker *c, Seed seed, int64_t pos) { checker_add_if(c, true, seed, pos); }

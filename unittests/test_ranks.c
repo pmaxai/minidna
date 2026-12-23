@@ -40,7 +40,7 @@ static bool test(int letters, int n, int kinds) {
         for (int i = 0; i < n; i++) count[i] = 0, here += s[i].word == word_at(packed, place, letters);
         if (here >= CHECK_BUFFER) continue;
         ranks_look_up(&r, &c, packed, 0, &place, 1);
-        for (int i = 0; i < c.waiting; i++) count[c.wait[i].seed.ref.part]++, right &= c.wait[i].pos == place && c.wait[i].seed.ref.letters == (uint32_t)letters;
+        for (int i = 0; i < c.waiting; i++) count[c.ref[i].part]++, right &= c.pos[i] == place && c.ref[i].letters == (uint32_t)letters;
         for (int i = 0; i < n; i++) right &= count[i] == (s[i].word == word_at(packed, place, letters));
     }
     ranks_free(&r);

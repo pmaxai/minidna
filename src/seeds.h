@@ -28,7 +28,8 @@
 enum { SEED_MOST_EXACT = 29 /* as many as genome_letters29 loads */, SEED_MAX_LETTERS = 16, SEED_MAX_ERRORS = 3, SEED_MAX_PARTS = 256, SEED_MAX_STEP = 64 };
 
 /* What a word belongs to. Small, because there may be millions: what is the same
- * for all words of a part is in PartInfo and Section. */
+ * for all words of a part is in PartInfo and Section. ranks.c and check.c also
+ * take it apart as a number, the first field in the lowest bits. */
 typedef struct {
     uint32_t part : 19;   /* number of the part, among those of all queries */
     uint32_t offset : 6;  /* the word begins so many letters behind the beginning of the part, if there are no errors before it */

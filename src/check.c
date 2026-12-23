@@ -2,6 +2,7 @@
 #include "check.h"
 #include "rows.h"
 #include "util.h"
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -38,9 +39,9 @@ void survivors_add(Survivors *s, uint32_t query, int64_t lo, int64_t hi) {
     else survivors_push(s, query, (Window){lo, hi});
 }
 
-static Window place(const Checker *c, const Candidate *x, const Query *q) {
-    const PartInfo *s = &c->seeds->part[x->seed.ref.part];
-    int64_t start = x->pos - x->seed.ref.offset - s->start, before = s->before == ALL_ERRORS ? c->k : s->before, after = s->after == ALL_ERRORS ? c->k : s->after;
+static Window place(const Checker *c, SeedRef ref, int64_t pos, const Query *q) {
+    const PartInfo *s = &c->seeds->part[ref.part];
+    int64_t start = pos - ref.offset - s->start, before = s->before == ALL_ERRORS ? c->k : s->before, after = s->after == ALL_ERRORS ? c->k : s->after;
     return (Window){max64(start - before, 0), min64(start + q->m + after, c->g->letters)};
 }
 
@@ -82,15 +83,15 @@ static void compare_batch(Checker *c, Batch *b) {
 
 /* Puts a candidate with its window into a batch. Of a long query only the block
  * of the seed's part is compared. */
-static void compare_later(Checker *c, Batch *b, const Candidate *x, const Query *q, const Block *block, Window whole) {
+static void compare_later(Checker *c, Batch *b, SeedRef ref, int64_t pos, const Query *q, const Block *block, Window whole) {
     int i = b->used++;
-    b->query[i] = c->seeds->section[x->seed.ref.part].query;
+    b->query[i] = c->seeds->section[ref.part].query;
     b->whole[i] = whole;
     Window w = whole;
     b->errors[i] = c->k;
     b->rows[i] = &q->rows;
     if (block) {
-        int64_t start = x->pos - x->seed.ref.offset - c->seeds->part[x->seed.ref.part].start + block->from;
+        int64_t start = pos - ref.offset - c->seeds->part[ref.part].start + block->from;
         b->rows[i] = &block->rows;
         b->errors[i] = block->errors;
         w = (Window){max64(start - block->errors, whole.lo), min64(start + block->rows.m + block->errors, whole.hi)};
@@ -115,48 +116,113 @@ static void drop_most(Checker *c) {
         int lanes = 0;
         uint32_t reach = 0; /* the most letters of text that one of them needs */
         for (int i = from; i < waiting && i < from + SECTION_LANES; i++) {
-            const Candidate x = c->wait[i];
-            const SeedRef s = x.seed.ref;
-            if (doubt && (x.seed.word ^ (uint32_t)genome_letters29(packed, x.pos)) << (32 - 2 * s.letters)) c->wrong = true;
+            const SeedRef s = c->ref[i];
+            const int64_t pos = c->pos[i];
+            if (doubt && (c->word[i] ^ (uint32_t)genome_letters29(packed, pos)) << (32 - 2 * s.letters)) c->wrong = true;
             const Section *section = &sections[s.part];
-            const PartInfo *part = &c->seeds->part[s.part];
-            bool stays = !part->exact || exact_part_there(&c->q[section->query], part, s, packed, x.pos);
-            int64_t at = x.pos - s.offset + section->from;
+            bool stays = !section->exact || exact_part_there(&c->q[section->query], &c->seeds->part[s.part], s, packed, pos);
+            int64_t at = pos - s.offset + section->from;
             if (!section->m || at < 0 || at > letters) section = &any, at = 0;
             else reach = section->m + section->errors > reach ? section->m + section->errors : reach;
             match[lanes] = section->match;
             text[lanes] = genome_letters29(packed, at);
             m[lanes] = section->m;
             errors[lanes] = (uint16_t)(section->errors - (section->errors ? s.errors : 0));
-            c->wait[from + lanes] = x;
+            c->ref[from + lanes] = s, c->pos[from + lanes] = pos;
             lanes += stays; /* no branch: it can't be guessed */
         }
         uint32_t may = ~0u;
         if (reach) may = sections_compare(match, text, m, errors, (int)reach + SEED_MAX_ERRORS, c->level);
         for (int i = 0; i < lanes; i++) {
-            c->wait[kept] = c->wait[from + i];
+            c->ref[kept] = c->ref[from + i], c->pos[kept] = c->pos[from + i];
             kept += may >> i & 1;
         }
     }
     c->waiting = kept;
 }
 
+#if defined(__x86_64__)
+#include <immintrin.h>
+/* The same with everything that belongs to 8 places loaded at once. */
+__attribute__((target("avx512f,avx512bw,avx512dq,avx512vl"))) static void drop_most_avx512(Checker *c) {
+    _Static_assert(sizeof(Section) == 16 && offsetof(Section, from) == 8 && offsetof(Section, m) == 14 && offsetof(Section, errors) == 15, "taken apart here");
+    const Section *sections = c->seeds->section;
+    const uint8_t *packed = c->g->packed;
+    const __m512i zero = _mm512_setzero_si512(), low8 = _mm512_set1_epi64(255), three = _mm512_set1_epi64(3), letters = _mm512_set1_epi64(c->g->letters);
+    int kept = 0, waiting = c->waiting;
+    for (int from = 0; from < waiting; from += SECTION_LANES) {
+        uint64_t match[SECTION_LANES], text[SECTION_LANES];
+        uint16_t m[SECTION_LANES] = {0}, errors[SECTION_LANES] = {0};
+        __m512i reach = zero;
+        uint32_t stays = waiting - from < SECTION_LANES ? (1u << (waiting - from)) - 1 : ~0u, exact = 0;
+        /* what is behind the last place is looked at, too: it has to be a place that exists */
+        for (int i = waiting; i < from + SECTION_LANES && i < (waiting + 7) / 8 * 8; i++) c->ref[i] = c->ref[from], c->pos[i] = c->pos[from];
+        for (int i = 0; i < SECTION_LANES; i += 8) {
+            if (from + i >= waiting) {
+                _mm512_storeu_si512(match + i, zero), _mm512_storeu_si512(text + i, zero);
+                continue;
+            }
+            __m512i ref = _mm512_cvtepu32_epi64(_mm256_loadu_si256((const __m256i *)(const void *)(c->ref + from + i)));
+            __m512i two = _mm512_slli_epi64(_mm512_and_si512(ref, _mm512_set1_epi64(SEEDS_MOST_PARTS - 1)), 1); /* numbers of 8 bytes per section */
+            __m512i first = _mm512_i64gather_epi64(two, sections, 8), rest = _mm512_i64gather_epi64(two, (const char *)sections + 8, 8);
+            __m512i many = _mm512_and_si512(_mm512_srli_epi64(rest, 48), low8), most = _mm512_srli_epi64(rest, 56);
+            __m512i offset = _mm512_and_si512(_mm512_srli_epi64(ref, 19), _mm512_set1_epi64(63));
+            __m512i begin = _mm512_srai_epi64(_mm512_slli_epi64(rest, 32), 32);
+            __m512i at = _mm512_add_epi64(_mm512_sub_epi64(_mm512_loadu_si512(c->pos + from + i), offset), begin);
+            exact |= (uint32_t)_mm512_movepi64_mask(_mm512_slli_epi64(rest, 16)) << i;
+            /* a section that finds itself everywhere, where there is none or it would be outside of the genome */
+            __mmask8 any = _mm512_testn_epi64_mask(many, many) | _mm512_cmplt_epi64_mask(at, zero) | _mm512_cmpgt_epi64_mask(at, letters);
+            first = _mm512_mask_set1_epi64(first, any, -1), many = _mm512_mask_set1_epi64(many, any, 1);
+            most = _mm512_mask_mov_epi64(most, any, zero), at = _mm512_mask_mov_epi64(at, any, zero);
+            reach = _mm512_max_epu64(reach, _mm512_maskz_add_epi64((__mmask8)~any, many, most));
+            most = _mm512_mask_sub_epi64(most, _mm512_test_epi64_mask(most, most), most, _mm512_srli_epi64(ref, 30));
+            __m512i there = _mm512_i64gather_epi64(_mm512_srli_epi64(at, 2), packed, 1);
+            _mm512_storeu_si512(match + i, first);
+            _mm512_storeu_si512(text + i, _mm512_srlv_epi64(there, _mm512_slli_epi64(_mm512_and_si512(at, three), 1)));
+            _mm_storeu_si128((__m128i *)(void *)(m + i), _mm512_cvtepi64_epi16(many));
+            _mm_storeu_si128((__m128i *)(void *)(errors + i), _mm512_cvtepi64_epi16(most));
+        }
+        for (exact &= stays; exact; exact &= exact - 1) {
+            int i = from + __builtin_ctz(exact);
+            const SeedRef s = c->ref[i];
+            if (!exact_part_there(&c->q[sections[s.part].query], &c->seeds->part[s.part], s, packed, c->pos[i])) stays &= ~(1u << (i - from));
+        }
+        int far = (int)_mm512_reduce_max_epu64(reach);
+        if (far && stays) stays &= sections_compare(match, text, m, errors, far + SEED_MAX_ERRORS, c->level);
+        for (int i = 0; i < SECTION_LANES && from + i < waiting; i += 8) {
+            __mmask8 stay = (__mmask8)(stays >> i);
+            __m256i ref = _mm256_loadu_si256((const __m256i *)(const void *)(c->ref + from + i));
+            __m512i pos = _mm512_loadu_si512(c->pos + from + i);
+            _mm256_storeu_si256((__m256i *)(void *)(c->ref + kept), _mm256_maskz_compress_epi32(stay, ref));
+            _mm512_storeu_si512(c->pos + kept, _mm512_maskz_compress_epi64(stay, pos));
+            kept += __builtin_popcount(stay);
+        }
+    }
+    c->waiting = kept;
+}
+#endif
+
 void checker_flush(Checker *c) {
-    drop_most(c);
+#if defined(__x86_64__)
+    if (c->level >= 3 && !c->doubt) drop_most_avx512(c);
+    else
+#endif
+        drop_most(c);
     Batch small = {.lanes = 16}, large = {.lanes = 8};
     for (int n = 0; n < c->waiting; n++) {
-        const Candidate *x = &c->wait[n];
-        uint32_t query = c->seeds->section[x->seed.ref.part].query;
+        const SeedRef ref = c->ref[n];
+        const int64_t pos = c->pos[n];
+        uint32_t query = c->seeds->section[ref.part].query;
         const Query *q = &c->q[query];
-        Window w = place(c, x, q);
+        Window w = place(c, ref, pos, q);
         if (w.hi - w.lo < q->m - c->k || known(c, query, w)) continue;
-        const Block *block = q->words > 1 ? &c->seeds->block[x->seed.ref.part] : NULL;
+        const Block *block = q->words > 1 ? &c->seeds->block[ref.part] : NULL;
         c->spent[query] += block ? block->rows.m + 2 * block->errors : q->m + 2 * c->k;
         if (c->spent[query] > (c->to - c->from) * 4) { /* comparing many at once is about 4 times as fast */
             survive(c, query, (Window){max64(c->from - q->m - c->k, 0), min64(c->to + q->m + c->k, c->g->letters)});
             continue;
         }
-        compare_later(c, (block ? block->rows.m : q->m) <= 32 ? &small : &large, x, q, block, w);
+        compare_later(c, (block ? block->rows.m : q->m) <= 32 ? &small : &large, ref, pos, q, block, w);
     }
     compare_batch(c, &small);
     compare_batch(c, &large);

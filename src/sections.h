@@ -15,7 +15,7 @@ typedef struct {
     uint64_t match; /* 16 bits each for A, C, G, T: which letters of the section are that,
                        the last one on top, ones below the first */
     int32_t from;   /* the text to look at begins this far behind the query's start */
-    uint16_t query;
+    uint16_t query : 15, exact : 1; /* exact: PartInfo.exact is not 0 */
     uint8_t m;      /* letters; 0: no section, too few letters for so many errors */
     uint8_t errors; /* that may be in there and in the part together */
 } Section;

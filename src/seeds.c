@@ -380,7 +380,8 @@ void seeds_list(Seeds *out, const Query *q, uint32_t index, int64_t k, Cut cut, 
         *section = (Section){0};
         if (p[i].errors || p[i].len <= SEED_MAX_LETTERS)
             *section = section_make(q, p[i].start, p[i].start + p[i].len, p[i].errors, pair->start, pair->start + pair->len, pair->errors);
-        section->query = (uint16_t)index;
+        section->query = index & 0x7fff;
+        section->exact = !p[i].errors && p[i].plain;
         section->from -= p[i].start;
         out->part[first + i] = (PartInfo){
             .start = p[i].start,
