@@ -59,7 +59,9 @@ void checker_flush(Checker *c); /* at the end of the piece */
 static inline void checker_add(Checker *c, const Seed *seed, int64_t pos) {
     if (c->waiting == CHECK_BUFFER) checker_flush(c);
     int64_t at = pos - seed->at - c->k;
-    __builtin_prefetch(c->g->packed + (at > 0 ? at / 4 : 0));
+    const uint8_t *text = c->g->packed + (at > 0 ? at / 4 : 0);
+    __builtin_prefetch(text);
+    __builtin_prefetch(text + 15); /* what a query of 32 letters needs may go on in the next cache line */
     c->wait[c->waiting++] = (Candidate){seed, pos};
 }
 
