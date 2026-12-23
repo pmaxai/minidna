@@ -6,7 +6,7 @@
 #include <string.h>
 
 void checker_init(Checker *c, const Genome *g, const Query *q, int64_t n, int64_t k, const Seeds *seeds) {
-    *c = (Checker){.g = g, .q = q, .n = n, .k = k, .level = cpu_level(), .section = seeds->section, .parts = seeds->parts};
+    *c = (Checker){.g = g, .q = q, .n = n, .k = k, .level = cpu_level(), .seeds = seeds};
     c->last = xmalloc((size_t)n * sizeof *c->last);
     c->spent = xmalloc((size_t)n * sizeof *c->spent);
 }
@@ -61,7 +61,6 @@ typedef struct {
     int64_t longest;
     uint32_t query[16];
     const Rows *rows[16];
-    Rows section[16]; /* room for those that are part of a long query */
     int64_t at[16];
     Window whole[16]; /* what survives if the rows are found */
 } Batch;
@@ -78,20 +77,8 @@ static void compare_batch(Checker *c, Batch *b) {
     b->longest = 0;
 }
 
-/* 64 letters of a longer query from letter `from` on. */
-static Rows section(const Query *q, int64_t from) {
-    Rows r = {.m = SECTION};
-    int64_t w = from / 64;
-    int shift = (int)(from % 64);
-    for (int code = 0; code < 4; code++) {
-        const uint64_t *eq = q->eq + code * q->words + w;
-        r.high[code] = shift ? eq[0] >> shift | eq[1] << (64 - shift) : eq[0];
-    }
-    return r;
-}
-
 /* Puts a candidate with its window into a batch. Where a long query matches with
- * k errors, any section of it does, too; so only one around the seed is compared. */
+ * k errors, any section of it does, too; so only one next to the seed is compared. */
 static void compare_later(Checker *c, Batch *b, const Candidate *x, const Query *q, Window whole) {
     int i = b->used++;
     b->query[i] = x->seed->query;
@@ -100,10 +87,9 @@ static void compare_later(Checker *c, Batch *b, const Candidate *x, const Query 
     if (q->words == 1) {
         b->rows[i] = &q->rows;
     } else {
-        int64_t from = min64(max64(x->seed->at + x->seed->letters / 2 - SECTION / 2, 0), q->m - SECTION), start = x->pos - x->seed->at + from;
-        b->section[i] = section(q, from);
-        b->rows[i] = i && b->query[i - 1] == b->query[i] && !memcmp(&b->section[i], &b->section[i - 1], sizeof(Rows)) ? b->rows[i - 1]
-                                                                                                                      : &b->section[i];
+        const LongSection *section = &c->seeds->whole[x->seed->query * c->seeds->parts + x->seed->part];
+        int64_t start = x->pos - x->seed->at + section->from;
+        b->rows[i] = &section->rows;
         w = (Window){max64(start - c->k, whole.lo), min64(start + SECTION + c->k, whole.hi)};
     }
     b->at[i] = w.lo;
@@ -118,8 +104,8 @@ static void drop_most(Checker *c) {
     uint64_t match[SECTION_LANES] = {0}, text[SECTION_LANES] = {0};
     uint16_t m[SECTION_LANES] = {0};
     const uint8_t *packed = c->g->packed;
-    const Section *sections = c->section;
-    const int64_t parts = c->parts, letters = c->g->letters;
+    const Section *sections = c->seeds->section;
+    const int64_t parts = c->seeds->parts, letters = c->g->letters;
     const bool doubt = c->doubt;
     int kept = 0, waiting = c->waiting, text_letters = section_text(c->k);
     for (int from = 0; from < waiting; from += SECTION_LANES) {

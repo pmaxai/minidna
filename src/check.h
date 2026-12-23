@@ -38,8 +38,7 @@ typedef struct {
     const Query *q;
     int64_t n, k;
     int level; /* cpu_level() */
-    const Section *section; /* of the seeds */
-    int64_t parts;
+    const Seeds *seeds;
     Survivors found;
     int32_t *last; /* per query: its newest survivor since checker_begin, or -1 */
     int64_t *spent; /* per query: letters compared since checker_begin */

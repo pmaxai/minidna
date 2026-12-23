@@ -31,12 +31,26 @@ typedef struct {
 } Seed;
 enum { ALL_ERRORS = 255 };
 
-/* The caller frees both arrays with seeds_free. */
+/* Queries longer than 64 letters are checked by comparing a section of 64. With
+ * more than a third as many errors too much would be found by chance. */
+enum { SECTION = 64, SECTION_MOST_ERRORS = 20 };
+
+/* 64 letters of a longer query. */
+typedef struct {
+    Rows rows;
+    int64_t from; /* its letter that they begin with */
+} LongSection;
+
+/* For part p of query i there is section[i * parts + p], if k <= SECTIONS_MOST_ERRORS, and for queries
+ * longer than 64 letters whole[i * parts + p], if k <= SECTION_MOST_ERRORS; else these are NULL or empty.
+ * The caller frees the arrays with seeds_free. */
 typedef struct {
     Seed *s;
     int64_t count, cap;
-    Section *section; /* next to part p of query i: section[i * parts + p]; NULL if there are none */
-    int64_t parts, sections, section_cap;
+    int64_t parts;
+    Section *section;
+    LongSection *whole;
+    int64_t sections, section_cap, wholes, whole_cap; /* in these arrays */
 } Seeds;
 
 typedef struct {
@@ -64,10 +78,6 @@ typedef struct {
     int letters, step;
     bool open;
 } Shape;
-
-/* Queries longer than 64 letters are checked by comparing a section of 64. With
- * more than a third as many errors too much would be found by chance. */
-enum { SECTION = 64, SECTION_MOST_ERRORS = 20 };
 
 /* The time for checking a place, as a multiple of that for 23 letters and 3 errors. */
 double seeds_check_time(const Query *q, int64_t k);

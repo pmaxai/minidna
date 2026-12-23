@@ -16,7 +16,7 @@ enum {
     CHUNK = 1 << 21,       /* letters per task */
     BLOCK = BUCKETS_MOST_PLACES, /* positions filtered at once */
     MIN_LETTERS = 6,
-    MIN_BITS = 13, MAX_BITS = 24,
+    MIN_BITS = 13, LARGE_BITS = 23, MAX_BITS = 24,
 };
 
 /* Nanoseconds, measured on one processor with tools/words.sh; only their
@@ -111,8 +111,8 @@ double scan_seeds_time(const Genome *g, const Query *q, int64_t n, int64_t k, do
 
 /* --- the table ------------------------------------------------------------ */
 static Table make_table(const Seeds *s, int letters) {
-    int bits = MIN_BITS;
-    while (bits < MAX_BITS && s->count << 5 > 1ll << bits) bits++;
+    int bits = MIN_BITS; /* 32 per word, but only 16 where the table is larger than half of the second cache */
+    while (bits < MAX_BITS && s->count << (bits < LARGE_BITS ? 5 : 4) > 1ll << bits) bits++;
     Table t = {buckets_make(s->s, s->count, bits > 12 + 4 ? bits - 4 : 12), xcalloc((size_t)1 << (bits - 5), 4), 32 - bits, false};
     double count = (double)s->count, marked = 1 - exp(-2 * count / (double)(1ll << bits)); /* share of the bits */
     t.often = marked * marked + count / word_count(letters) > .01;
