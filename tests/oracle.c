@@ -1,7 +1,8 @@
 /* The reference search: slow, simple, and right by construction. It defines
  * the answers of SPEC.md "What a hit is". Agents never change this file, and
  * nothing in src/ may use it or copy its results.
- *   oracle GENOME.fa PATTERNS.fa K all|best fwd|both iupac|plain            */
+ *   oracle GENOME.fa PATTERNS.fa K all|best fwd|both iupac|plain [START END]
+ * START and END: so many first and last letters must match exactly.          */
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,15 +46,22 @@ static char comp(char c) {
 }
 /* cost[e], start[e]: the least edit distance of the pattern to any text
  * piece that ends at e, and the largest start among the pieces with it. */
-static void dp(const char *p, long m, const Rec *t, long *cost, long *start) {
+static void dp(const char *p, long m, long es, long ee, const Rec *t, long *cost, long *start) {
+    const long never = 1L << 40; /* row i = i letters of the pattern used */
     long *d = xr(NULL, (size_t)(m + 1) * sizeof *d), *s = xr(NULL, (size_t)(m + 1) * sizeof *s);
-    for (long i = 0; i <= m; i++) d[i] = i, s[i] = 0;
-    cost[0] = m; start[0] = 0;
+    for (long i = 0; i <= m; i++) d[i] = es || i > m - ee ? (i ? never : 0) : i, s[i] = 0;
+    cost[0] = d[m]; start[0] = 0;
     for (long j = 1; j <= t->n; j++) {
         long dg = d[0], sg = s[0]; d[0] = 0; s[0] = j;
         for (long i = 1; i <= m; i++) {
             long c1 = dg + !match(p[i - 1], t->s[j - 1]), c2 = d[i] + 1, c3 = d[i - 1] + 1;
+            if (i <= es || i > m - ee) { /* an exact letter: only a match will do */
+                if (c1 != dg) c1 = never;
+                c3 = never;
+                if (i < es || i > m - ee || (i == es && es == m - ee)) c2 = never;
+            }
             long b = c1 < c2 ? c1 : c2; if (c3 < b) b = c3;
+            if (b > never) b = never;
             long st = -1;
             if (c1 == b && sg > st) st = sg;
             if (c2 == b && s[i] > st) st = s[i];
@@ -75,12 +83,13 @@ static void best(long *cost, long n, long k) {
     }
 }
 int main(int argc, char **argv) {
-    if (argc != 7) return 2;
+    if (argc != 7 && argc != 9) return 2;
+    long es = argc == 9 ? atol(argv[7]) : 0, ee = argc == 9 ? atol(argv[8]) : 0;
     Fa g = load(argv[1]), q = load(argv[2]); long k = atol(argv[3]);
     int all = !strcmp(argv[4], "all"), both = !strcmp(argv[5], "both"), iu = !strcmp(argv[6], "iupac");
     for (long i = 0; i < q.n; i++) {
         Rec *p = &q.r[i];
-        if (p->n < 1 || k < 0 || k >= p->n) return 2;
+        if (p->n < 1 || k < 0 || es < 0 || ee < 0 || k >= p->n - es - ee) return 2;
         for (long x = 0; x < p->n; x++) if (!strchr(iu ? "ACGTRYSWKMBDHVN" : "ACGT", p->s[x])) return 2;
     }
     for (long i = 0; i < q.n; i++) {
@@ -89,7 +98,7 @@ int main(int argc, char **argv) {
         for (long r = 0; r < g.n; r++) {
             const Rec *t = &g.r[r]; size_t z = (size_t)(t->n + 1) * sizeof(long);
             long *c[2] = {xr(NULL, z), xr(NULL, z)}, *s[2] = {xr(NULL, z), xr(NULL, z)};
-            for (int d = 0; d <= both; d++) { dp(d ? rc : p, m, t, c[d], s[d]); if (!all) best(c[d], t->n, k); }
+            for (int d = 0; d <= both; d++) { dp(d ? rc : p, m, d ? ee : es, d ? es : ee, t, c[d], s[d]); if (!all) best(c[d], t->n, k); }
             for (long e = 0; e <= t->n; e++) for (int d = 0; d <= both; d++) if (c[d][e] <= k)
                 printf("%s\t%s\t%ld\t%ld\t%c\t%ld\n", q.r[i].id, t->id, s[d][e], e, "+-"[d], c[d][e]);
             free(c[0]); free(c[1]); free(s[0]); free(s[1]);

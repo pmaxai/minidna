@@ -51,18 +51,18 @@ class T:
         if p.returncode != code: raise Fail(f"exit code {p.returncode}, wanted {code}: {args}\n{err[:500]}")
         if code and not err.startswith("error: "): raise Fail("no 'error: …' line on stderr: " + err[:200])
         return p.stdout.decode()
-    def want(s, g, p, k, mode="best", strands="both", kind="plain"):
-        return subprocess.run([s.oracle, g, p, str(k), mode, strands, kind], capture_output=True, check=True).stdout.decode()
+    def want(s, g, p, k, mode="best", strands="both", kind="plain", exact=(0, 0)):
+        return subprocess.run([s.oracle, g, p, str(k), mode, strands, kind, *map(str, exact)], capture_output=True, check=True).stdout.decode()
     def same(s, got, want, note=""):
         if got == want: return
         a, b = got.splitlines(), want.splitlines()
         i = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
         raise Fail(f"{note} line {i + 1}: got {a[i:i + 1]}, wanted {b[i:i + 1]} ({len(a)} lines, wanted {len(b)})")
-    def search(s, g, p, k, r, plain_genome=None, extra=(), kind="plain"):
+    def search(s, g, p, k, r, plain_genome=None, extra=(), kind="plain", exact=(0, 0)):
         """one search in a random mode, against the oracle"""
         al, fw = r.random() < .5, r.random() < .3
         o = ["-k", k, "-f", p, *(["--all"] if al else []), *(["--forward-only"] if fw else []), *extra]
-        w = s.want(plain_genome or g, p, k, "all" if al else "best", "fwd" if fw else "both", kind)
+        w = s.want(plain_genome or g, p, k, "all" if al else "best", "fwd" if fw else "both", kind, exact)
         s.same(s.run("search", *o, g), w, " ".join(map(str, o)))
         return w
 
@@ -242,7 +242,44 @@ def stage9(q):
             p = subprocess.run([t.bin, "search", "-p", "ACGT", t.write("x", bytes(r.randrange(256) for _ in range(r.randrange(400))))], capture_output=True, timeout=60, env=t.env)
             if p.returncode not in (0, 2) or b"Sanitizer" in p.stderr or b"runtime error" in p.stderr: raise Fail(f"exit code {p.returncode}")
     yield "random_bytes", f
-STAGES = [stage1, stage2, stage3, stage4, stage5, stage6, stage7, stage8, stage9]
+def stage10(q):
+    """--exact-start, --exact-end: letters that must match, such as the NGG of a CRISPR guide"""
+    def opts(a, b): return ([*(["--exact-start", a] if a else []), *(["--exact-end", b] if b else [])])
+    for i in range(30 if q else 150):
+        def f(t, r):
+            m = r.choice([4, 12, 23, 24, 40, 64, 65, 100, 200]); a, b = r.choice([(0, 3), (4, 0), (0, 1), (2, 2), (3, 5), (0, m // 2), (m // 2, 0), (0, m - 1)])
+            a, b = min(a, m - 1), min(b, m - 1 - min(a, m - 1)); iu = r.random() < .6
+            g, p, k = case(t, r, (m, m), (0, min(6, m - a - b - 1)), recs=r.randint(1, 3), pats=r.randint(1, 4), n=1500, iupac=iu)
+            p = [(x, y[:m]) for x, y in p]; k = min(k, m - a - b - 1)
+            g = [(x, "".join("N" if r.random() < .003 else c for c in s)) for x, s in g]
+            fa = t.fasta("g.fa", g); o = [*opts(a, b), *(["--iupac"] if iu else []), "--threads", r.randint(1, 3)]; x = fa
+            if r.random() < .7: _, x = packed(t, g, *(["--index"] if r.random() < .5 else []))
+            t.search(x, t.fasta("p.fa", p), k, r, plain_genome=fa, extra=o, kind="iupac" if iu else "plain", exact=(a, b))
+        yield f"exact_{i}", f
+    for i in range(4 if q else 15):
+        def f(t, r):  # guides with NGG behind them (Cas9) or TTTV before them (Cas12a)
+            fa, p, s, k = t.path("g.fa"), t.path("p.fa"), r.randrange(10 ** 6), r.randint(1, 4)
+            with open(fa, "w") as o: subprocess.run([t.tmp + "/gen", "genome", str(s), "200000", "3"], stdout=o, check=True)
+            with open(p, "w") as o: subprocess.run([t.tmp + "/gen", "patterns", str(s), "8", "20", str(k), fa], stdout=o, check=True)
+            cas9 = r.random() < .5; L = open(p).read().split()
+            seqs = [x for x in L if set(x) <= set("ACGT") and len(x) >= 15]
+            pf = t.fasta("guides.fa", [(f"q{n}", x + "NGG" if cas9 else "TTTV" + x) for n, x in enumerate(seqs)]); ex = (0, 3) if cas9 else (4, 0)
+            _, x = packed(t, [(b.split("\n")[0].split()[0], "".join(b.split("\n")[1:])) for b in open(fa).read().split(">")[1:]], *(["--index"] if i % 2 else []))
+            t.search(x, pf, k, r, plain_genome=fa, extra=[*opts(*ex), "--iupac"], kind="iupac", exact=ex)
+        yield f"guides_{i}", f
+    for i in range(5 if q else 20):
+        def f(t, r):
+            g, p, k = case(t, r, (12, 60), (0, 5), recs=2, pats=2, n=1500); a, b = r.choice([(0, 3), (4, 0), (2, 3)]); fa, pf = t.fasta("g.fa", g), t.fasta("p.fa", p)
+            out = [x.split("\t") for x in t.run("search", "--align", *opts(a, b), "-k", k, "-f", pf, fa).splitlines()]
+            t.same("".join("\t".join(x[:6]) + "\n" for x in out), t.want(fa, pf, k, exact=(a, b)))
+            for x in out:
+                pt = dict(p)[x[0]]; c = "".join(n * int(z) for z, n in re.findall(r"(\d+)(.)", x[6])); l, h = (a, b) if x[4] == "+" else (b, a)
+                if replay(x[6], pt if x[4] == "+" else rc(pt), dict(g)[x[1]][int(x[2]):int(x[3])]) != int(x[5]) or c[:l] != "=" * l or c[len(c) - h:] != "=" * h: raise Fail(f"wrong alignment: {x}")
+        yield f"align_{i}", f
+    for name, a in dict(k_too_big=["--exact-end", 3, "-k", 5, "-p", "ACGTACGT"], all_exact=["--exact-start", 4, "--exact-end", 4, "-p", "ACGTACGT"],
+                        negative=["--exact-end", -1, "-p", "ACGTACGT"], word=["--exact-start", "x", "-p", "ACGTACGT"]).items():
+        yield "error_" + name, lambda t, r, a=a: t.run("search", *a, t.fasta("g.fa", [("c", "ACGTACGTACGT")]), code=2)
+STAGES = [stage1, stage2, stage3, stage4, stage5, stage6, stage7, stage8, stage9, stage10]
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--quick", action="store_true"); ap.add_argument("--check", action="store_true")

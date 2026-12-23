@@ -31,14 +31,16 @@ A **pattern** P of length m is searched in every **record** (sequence) of the ge
 - `start` is the largest s for which the piece [s, e) has the distance cost(e).
 - **Both strands:** the minus strand is searched by looking for the reverse complement of P in the record as written, so its positions also count along the record.
 - **`--all`** reports every hit. **Without it** (the default), each unbroken run of neighbouring hit ends, per record and strand, is reported once: the end with the smallest cost, and the first of those.
+- **Exact letters:** `--exact-start S` and `--exact-end E` say that the first S and the last E letters of every pattern allow no error: each has to match its own letter of the genome, one beside the other. Only the free letters between them may have errors, and k must be smaller than their number. cost(e) then only looks at pieces that begin and end with matching exact letters. The rule belongs to the pattern, so on the minus strand it applies to the reverse complement, the other way round. Everything else (`start`, `--all`, runs, order) stays as it is. For a CRISPR guide with its NGG this is `--iupac --exact-end 3`, for Cas12a with TTTV in front `--iupac --exact-start 4`.
 - Order: by pattern (as given), record (as in the file), end, then `+` before `-`.
 
-`tests/oracle.c` computes exactly this. It was compared with Edlib and Sassy.
+`tests/oracle.c` computes exactly this. It was compared with Edlib and Sassy, and for exact letters with `sassy crispr` and a brute-force search.
 
 ## Command line
 
 ```
 minidna search [-k N] [--all] [--forward-only] [--count] [--threads N] [--iupac] [--align]
+               [--exact-start N] [--exact-end N]
                (-p LETTERS | -f PATTERNS.fa)...  GENOME
 minidna pack [--index] GENOME.fa -o FILE.mdna
 minidna info GENOME
@@ -64,6 +66,7 @@ GENOME is a FASTA file or a packed `.mdna` file, recognised by its content. k is
 | 7 | `--align`: a seventh column with the alignment | CIGAR along the record as written: `=` same, `X` changed, `I` only in the pattern, `D` only in the genome; any alignment with the right cost is fine |
 | 8 | `shell`: one search per line, `LETTERS [K]` | see below |
 | 9 | Damaged and random files | a checksum or careful checks; never a crash, even in the checking build |
+| 10 | `--exact-start`, `--exact-end` | letters that must match, such as the NGG of a CRISPR guide; also in the library (`exact_start`, `exact_end` in `minidna_options`) and with `--align` |
 
 **shell** loads the genome once and then reads lines from stdin, until `quit` or the end. Queries are called q1, q2, … (only valid ones count). It prints the hits like `search`, then `# 3 hits, 0.42 ms` (`1 hit`), and flushes. A bad line gives `# error: …` and the shell goes on; empty lines are ignored. On a terminal it also shows a prompt and the found letters with the differences in colour: this is where people *feel* how fast minidna is.
 
@@ -79,12 +82,13 @@ Measured with `python3 tests/bench.py`, one thread, forward strand, `--all`; the
 | S4 | 10 times faster than Sassy on `batch-23-k3` per pattern | packed file, scan |
 | S5 | `read-100-k4` under 1 ms per pattern, `guide-23-k3` 20 times faster than Sassy | index |
 | S6 | `--human`: search and pack within 8 GB of memory; `read-100-k4` under 5 ms per pattern | index |
+| S7 | 61 guides of `tools/human.py` with `--exact-end 3`: with 3 to 5 errors at least twice as fast as without the rule, and never slower | packed file, scan |
 
 An index may use up to 2 bytes per letter; smaller is better. Building it for 100 million letters should take under 30 seconds on 2 cores. These numbers are targets, not promises: if one turns out impossible, say why in `EXPERIMENTS.md`, with measurements.
 
 ## Afterwards: the library and minidb
 
-When stages 1–9 pass and S1–S3 are reached: `./build.sh lib` makes `libminidna.a` with one public header, `src/minidna.h` (open a genome from a file or from memory, search with a callback per hit, close; no global state, no `exit`, no printing). It is the base for `dna_match()` in minidb. The change in minidb itself is not part of this repository.
+When stages 1–10 pass and S1–S3 are reached: `./build.sh lib` makes `libminidna.a` with one public header, `src/minidna.h` (open a genome from a file or from memory, search with a callback per hit, close; no global state, no `exit`, no printing). It is the base for `dna_match()` in minidb. The change in minidb itself is not part of this repository.
 
 ## Build and checks
 
