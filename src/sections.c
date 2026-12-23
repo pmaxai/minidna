@@ -50,7 +50,57 @@ typedef uint32_t (*CompareFn)(const uint64_t *match, const uint64_t *text, const
     }
 COMPILE_FOR(compare_plain, )
 #if defined(__x86_64__)
-COMPILE_FOR(compare_avx2, __attribute__((target("avx2,bmi2"))))
+
+/* The same in two vectors of 32 bytes, which take their steps in turns: gcc
+ * makes slow code of longer ones, and one alone would mostly wait. */
+#include <immintrin.h>
+typedef uint16_t Half __attribute__((vector_size(32)));
+typedef struct {
+    Half a, for_one, for_two, for_both, pv, mv, cost, found;
+    __m256i letters[4];
+} HalfSet;
+#define AVX2 __attribute__((target("avx2,bmi2")))
+AVX2 ALWAYS_INLINE void half_begin(HalfSet *x, const uint64_t *match, const uint64_t *text, const uint16_t *m, const uint16_t *errors) {
+    const Half zero = {0};
+    __m256i mask[4];
+    Half count, most;
+    columns_avx2(match, mask), columns_avx2(text, x->letters);
+    memcpy(&count, m, sizeof count), memcpy(&most, errors, sizeof most);
+    x->a = (Half)mask[0];
+    x->for_one = x->a ^ (Half)mask[1], x->for_two = x->a ^ (Half)mask[2], x->for_both = x->for_one ^ (Half)mask[2] ^ (Half)mask[3];
+    /* the upper m bits: AVX2 can't shift 16-bit numbers by different amounts, so both bytes come from tables by m - 1 */
+    const __m256i high = _mm256_broadcastsi128_si256(_mm_setr_epi8(-128, -64, -32, -16, -8, -4, -2, -1, -1, -1, -1, -1, -1, -1, -1, -1));
+    const __m256i low = _mm256_broadcastsi128_si256(_mm_setr_epi8(0, 0, 0, 0, 0, 0, 0, 0, -128, -64, -32, -16, -8, -4, -2, -1));
+    __m256i row = (__m256i)(count - 1);
+    x->pv = (Half)_mm256_shuffle_epi8(high, row) << 8 | ((Half)_mm256_shuffle_epi8(low, row) & 255);
+    x->mv = x->found = zero;
+    x->cost = count - most - 1; /* top bit: found */
+}
+
+AVX2 ALWAYS_INLINE void half_step(HalfSet *x, Half *text) {
+    Half pv = x->pv, mv = x->mv, one = -(*text & 1), two = -(*text >> 1 & 1);
+    Half e = x->a ^ (x->for_one & one) ^ (x->for_two & two) ^ (x->for_both & one & two), xv = e | mv;
+    Half xh = (((e & pv) + pv) ^ pv) | e;
+    Half ph = mv | ~(xh | pv), mh = pv & xh;
+    x->cost += (ph >> 15) - (mh >> 15);
+    x->found |= x->cost;
+    ph += ph;
+    x->pv = (mh + mh) | ~(xv | ph);
+    x->mv = ph & xv;
+    *text >>= 2;
+}
+
+AVX2 static uint32_t compare_avx2(const uint64_t *match, const uint64_t *text, const uint16_t *m, const uint16_t *errors, int n) {
+    HalfSet p, q;
+    half_begin(&p, match, text, m, errors);
+    half_begin(&q, match + 16, text + 16, m + 16, errors + 16);
+    for (int from = 0; from < n; from += 8) {
+        Half now = (Half)p.letters[from / 8], other = (Half)q.letters[from / 8];
+        for (int j = from; j < n && j < from + 8; j++) half_step(&p, &now), half_step(&q, &other);
+    }
+    /* the pack puts the middle quarters in the wrong order */
+    return (uint32_t)_mm256_movemask_epi8(_mm256_permute4x64_epi64(_mm256_packs_epi16((__m256i)p.found, (__m256i)q.found), 0xd8));
+}
 
 /* The same with fewer steps, masks picked by mask registers as in rows.c. No
  * arrays with an alignment here: see word_filter.c. */

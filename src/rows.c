@@ -6,20 +6,42 @@
 
 #define ALWAYS_INLINE static inline __attribute__((always_inline))
 
+#define VEC 64
 #define WORD uint32_t
-#define SIGNED int32_t
 #define LANES 16
-#define NAME(x) narrow_##x /* up to 32 letters */
+#define NAME(x) narrow64_##x /* up to 32 letters */
 #include "rows_template.h"
+#undef VEC
 #undef WORD
-#undef SIGNED
 #undef LANES
 #undef NAME
+#define VEC 64
 #define WORD uint64_t
-#define SIGNED int64_t
 #define LANES 8
-#define NAME(x) wide_##x /* up to 64 letters */
+#define NAME(x) wide64_##x /* up to 64 letters */
 #include "rows_template.h"
+#undef VEC
+#undef WORD
+#undef LANES
+#undef NAME
+#define VEC 32
+#define WORD uint32_t
+#define LANES 16
+#define NAME(x) narrow32_##x
+#include "rows_template.h"
+#undef VEC
+#undef WORD
+#undef LANES
+#undef NAME
+#define VEC 32
+#define WORD uint64_t
+#define LANES 8
+#define NAME(x) wide32_##x
+#include "rows_template.h"
+#undef VEC
+#undef WORD
+#undef LANES
+#undef NAME
 
 typedef uint32_t (*CompareFn)(const Rows *const *r, const int64_t *at, const int64_t *errors, int64_t n, const uint8_t *packed);
 #define COMPILE_ONE(NAME, TARGET, LAYOUT, ALIKE)                                                                       \
@@ -27,17 +49,17 @@ typedef uint32_t (*CompareFn)(const Rows *const *r, const int64_t *at, const int
         return LAYOUT(r, at, errors, n, packed, ALIKE);                                                           \
     }
 /* compare_<processor>[8 lanes?][all rows the same?] */
-#define COMPILE_FOR(SUFFIX, TARGET)                                                                                    \
-    COMPILE_ONE(narrow_##SUFFIX, TARGET, narrow_compare, false)                                                                \
-    COMPILE_ONE(narrow_alike_##SUFFIX, TARGET, narrow_compare, true)                                                           \
-    COMPILE_ONE(wide_##SUFFIX, TARGET, wide_compare, false)                                                                    \
-    COMPILE_ONE(wide_alike_##SUFFIX, TARGET, wide_compare, true)                                                               \
+#define COMPILE_FOR(SUFFIX, TARGET, VEC)                                                                                   \
+    COMPILE_ONE(narrow_##SUFFIX, TARGET, narrow##VEC##_compare, false)                                                                \
+    COMPILE_ONE(narrow_alike_##SUFFIX, TARGET, narrow##VEC##_compare, true)                                                           \
+    COMPILE_ONE(wide_##SUFFIX, TARGET, wide##VEC##_compare, false)                                                                    \
+    COMPILE_ONE(wide_alike_##SUFFIX, TARGET, wide##VEC##_compare, true)                                                               \
     static const CompareFn compare_##SUFFIX[2][2] = {{narrow_##SUFFIX, narrow_alike_##SUFFIX},                         \
                                                      {wide_##SUFFIX, wide_alike_##SUFFIX}};
-COMPILE_FOR(plain, )
+COMPILE_FOR(plain, , 64)
 #if defined(__x86_64__)
-COMPILE_FOR(avx2, __attribute__((target("avx2,bmi2"))))
-COMPILE_FOR(avx512, __attribute__((target("avx512f,avx512bw,avx512dq,avx512vl,bmi2"))))
+COMPILE_FOR(avx2, __attribute__((target("avx2,bmi2,popcnt"))), 32)
+COMPILE_FOR(avx512, __attribute__((target("avx512f,avx512bw,avx512dq,avx512vl,bmi2,popcnt"))), 64)
 
 /* --- level 4 --------------------------------------------------------------- */
 /* The same with fewer steps: masks picked by mask registers, or by a shuffle
