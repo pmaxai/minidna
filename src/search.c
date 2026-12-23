@@ -1,5 +1,6 @@
 /* Chooses the scan method and runs both steps for batches of patterns. */
 #include "search.h"
+#include "scan.h"
 #include "util.h"
 #include <stdlib.h>
 #include <string.h>
@@ -23,6 +24,7 @@ static const struct {
     const char *name;
     FindFn find;
 } methods[] = {
+    {"seeds", scan_seeds},
     {"myers64", find_all},
 };
 enum { METHODS = sizeof methods / sizeof *methods };

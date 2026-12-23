@@ -6,16 +6,18 @@
 
 void query_make(Query *q, const Pattern *p, int64_t number, int strand) {
     int64_t m = p->len, words = (m + 63) / 64;
-    *q = (Query){.pattern = number, .strand = strand, .m = m, .words = words};
+    *q = (Query){.pattern = number, .strand = strand, .m = m, .words = words, .plain = true};
     q->set = xmalloc((size_t)m);
     q->eq = xcalloc((size_t)words * 10, sizeof *q->eq);
     q->back = q->eq + words * 5;
     for (int64_t i = 0; i < m; i++) q->set[i] = strand ? complement_set(p->set[m - 1 - i]) : p->set[i];
-    for (int64_t i = 0; i < m; i++)
+    for (int64_t i = 0; i < m; i++) {
+        if (q->set[i] & (q->set[i] - 1)) q->plain = false;
         for (int c = 0; c < 4; c++) {
             if (q->set[i] >> c & 1) q->eq[c * words + i / 64] |= 1ull << (i % 64);
             if (q->set[m - 1 - i] >> c & 1) q->back[c * words + i / 64] |= 1ull << (i % 64);
         }
+    }
 }
 
 void query_free(Query *q) {

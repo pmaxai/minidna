@@ -1,0 +1,55 @@
+/* Seeds: short words of the genome that must appear near every hit.
+ *
+ * A query with at most k errors is cut into parts, and the errors are shared
+ * out: if part i may have e_i errors and the (e_i + 1) add up to k + 1, then
+ * in every hit at least one part i has no more than e_i errors (the pigeonhole
+ * principle; Navarro & Raffinot 2002 call it "partitioning into exact and less
+ * strict searching"). So near every hit the genome holds a word of `q` letters
+ * that is the beginning of such a part with at most e_i errors. All these
+ * words are listed; only where one of them stands can be a hit.
+ *
+ * Only words at positions divisible by `step` are looked at: then the words
+ * have to be listed for each of the `step` offsets inside the part, but only
+ * every step-th position of the genome has to be read (or indexed). */
+#ifndef SEEDS_H
+#define SEEDS_H
+#include "query.h"
+
+enum { SEED_MAX_LETTERS = 16, SEED_MAX_ERRORS = 2, SEED_MAX_PARTS = 256, SEED_MAX_STEP = 64 };
+
+typedef struct {
+    uint32_t word;  /* q letters, 2 bits each, the first one lowest */
+    uint32_t query; /* index */
+    int32_t at;     /* the word's place in the query (+- errors): hits start near position - at */
+    uint8_t left, len; /* len > 0: the letters [at - left, at - left + len) of the query must stand there exactly */
+} Seed;
+
+typedef struct {
+    Seed *s;
+    int64_t count, cap;
+} Seeds;
+
+typedef struct {
+    int32_t start, len, errors;
+} Part;
+
+/* How to cut one query. parts = 0: seeds don't help this query. */
+typedef struct {
+    int parts;
+    double words; /* how many words that makes, about */
+} Cut;
+
+/* What the steps cost, in nanoseconds. */
+typedef struct {
+    double per_word;      /* listing it and putting it into the table */
+    double per_candidate; /* checking a place where a word was found, for a query up to 64 letters */
+    double positions;     /* how many positions are looked at */
+} SeedCosts;
+
+/* The best cut for words of q letters at every step-th position. *cost gets the expected
+ * time for this query, without looking at the positions. */
+Cut seeds_cut(const Query *q, int64_t k, int letters, int step, const SeedCosts *c, double *cost);
+
+/* Appends the words of a query. */
+void seeds_list(Seeds *out, const Query *q, uint32_t index, int64_t k, Cut cut, int letters, int step);
+#endif

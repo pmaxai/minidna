@@ -61,6 +61,9 @@ static char *make_fasta(int64_t n, char *text) {
     return fa;
 }
 
+static const char *const scans[] = {"seeds", "myers64"}, *const cpus[] = {"plain", "avx2", "best"};
+enum { SCANS = sizeof scans / sizeof *scans };
+
 int main(void) {
     int bad = 0;
     for (int round = 0; round < 300 && !bad; round++) {
@@ -76,17 +79,20 @@ int main(void) {
             for (int64_t j = 0; j < m; j++) q[j] = text[at + j] == 'N' || !below(15) ? "ACGT"[below(4)] : text[at + j];
             if (!patterns_add(&ps, "q", q, m, false)) return 1;
         }
+        setenv("MINIDNA_SCAN", "myers64", 1);
         SearchOptions o = {.k = below(5) ? below(min64(m, 6)) : below(m), .all = below(2), .threads = 1};
         List want = {0};
         search(&g, &ps, &o, collect, &want);
         for (int t = 0; t < 4; t++) {
             List got = {0};
             SearchOptions p = o;
+            const char *scan = scans[below(SCANS)], *cpu = cpus[below(3)];
+            setenv("MINIDNA_SCAN", scan, 1), setenv("MINIDNA_CPU", cpu, 1);
             p.piece = 1 + below(t % 2 ? 20 : 400);
             p.threads = 1 + (int)below(3);
             search(&g, &ps, &p, collect, &got);
             if (!same(&want, &got)) {
-                printf("round %d: m %lld k %lld all %d piece %lld: %lld hits, wanted %lld\n", round, (long long)m,
+                printf("%s %s round %d: m %lld k %lld all %d piece %lld: %lld hits, wanted %lld\n", scan, cpu, round, (long long)m,
                        (long long)o.k, o.all, (long long)p.piece, (long long)got.n, (long long)want.n);
                 bad = 1;
             }

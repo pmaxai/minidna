@@ -1,0 +1,136 @@
+/* See seeds.h. */
+#include "seeds.h"
+#include "util.h"
+#include <math.h>
+#include <string.h>
+
+/* --- cutting -------------------------------------------------------------- */
+/* Shares k + 1 "errors + 1" out among the parts as evenly as possible. Parts
+ * that may have more errors get more letters, so all are about as rare. */
+static void make_parts(int64_t m, int64_t k, int parts, Part *p) {
+    static const double extra[SEED_MAX_ERRORS + 1] = {0, 3, 5.5}; /* letters an allowed error is worth */
+    int64_t each = (k + 1) / parts, rest = (k + 1) % parts;
+    double total = 0;
+    for (int i = 0; i < parts; i++) {
+        p[i].errors = (int32_t)(each + (i < rest) - 1);
+        total += extra[p[i].errors];
+    }
+    double base = ((double)m - total) / parts, end = 0;
+    if (base < 1) base = (double)m / parts, total = 0;
+    for (int i = 0; i < parts; i++) {
+        p[i].start = i ? p[i - 1].start + p[i - 1].len : 0;
+        end += base + (total > 0 ? extra[p[i].errors] : 0);
+        p[i].len = (int32_t)((i == parts - 1 ? m : (int64_t)(end + .5)) - p[i].start);
+    }
+}
+
+/* About how many words a part gives at one offset: `len` letters are left of it. */
+static double count_words(int letters, int64_t len, int errors) {
+    if (len <= 0) return ldexp(1, 2 * letters);
+    double inside = (double)min64(letters, len), free_tail = ldexp(1, (int)(2 * (letters - inside)));
+    if (errors == 0) return free_tail;
+    double one = 1 + (len == letters ? 8.2 : 6) * inside;
+    return errors == 1 ? one * free_tail : (.36 * one * one + one) * free_tail;
+}
+
+/* Letters like N in the query multiply the words. */
+static double count_choices(const Query *q, const Part *p, int offset, int letters) {
+    double n = 1;
+    int64_t end = min64(p->start + offset + letters, p->start + p->len);
+    for (int64_t i = p->start + offset; i < end; i++) n *= __builtin_popcount(q->set[i]);
+    return n;
+}
+
+Cut seeds_cut(const Query *q, int64_t k, int letters, int step, const SeedCosts *c, double *cost) {
+    Cut best = {0};
+    *cost = INFINITY;
+    /* a query longer than 64 letters is checked by verify.c */
+    double check = c->per_candidate * (q->words == 1 ? 1 : 1 + .03 * (double)((q->m + 2 * k) * q->words));
+    double found = ldexp(c->positions, -2 * letters); /* of one word, by chance */
+    int64_t most = min64(min64(k + 1, SEED_MAX_PARTS), q->m);
+    for (int64_t parts = (k + 1 + SEED_MAX_ERRORS) / (SEED_MAX_ERRORS + 1); parts <= most; parts++) {
+        Part p[SEED_MAX_PARTS];
+        make_parts(q->m, k, (int)parts, p);
+        double words = 0, sure = 0;
+        for (int i = 0; i < parts; i++) {
+            if (p[i].len < letters + step - 4) words = INFINITY;
+            if (p[i].errors && step + letters + p[i].errors > 60) words = INFINITY;
+            double mine = 0;
+            for (int o = 0; o < step && words < 1e6; o++)
+                mine += count_words(letters, p[i].len - o, p[i].errors) * (q->plain ? 1 : count_choices(q, &p[i], o, letters));
+            words += mine;
+            /* further letters of an exact part are compared before the real check */
+            if (!p[i].errors && q->plain) sure += mine * (1 - ldexp(1, (int)(-2 * max64(0, min64(p[i].len, 32) - letters))));
+        }
+        if (!(words < 1e6)) continue;
+        double time = words * c->per_word + found * ((words - sure) * check + sure * 8);
+        if (time < *cost) *cost = time, best = (Cut){(int)parts, words};
+    }
+    return best;
+}
+
+/* --- listing -------------------------------------------------------------- */
+typedef struct {
+    Seeds *out;
+    Seed seed;
+    const uint8_t *set; /* of the part */
+    uint64_t match[4];  /* bit i: letter i of the part matches */
+    uint64_t end;       /* the bit behind the last letter: everything goes from there on */
+    int errors, letters;
+} Lister;
+
+/* state[d]: bit i is set when the first i letters of the part can stand before
+ * here with d errors. An automaton as in Wu & Manber (CACM 1992), walked
+ * through for every word that keeps it alive. */
+static void extend(Lister *l, const uint64_t *state, int depth, uint32_t word) {
+    if (depth == l->letters) {
+        l->out->s = grow(l->out->s, &l->out->cap, l->out->count + 1, sizeof(Seed));
+        Seed s = l->seed;
+        s.word = word;
+        l->out->s[l->out->count++] = s;
+        return;
+    }
+    for (uint32_t c = 0; c < 4; c++) {
+        uint64_t next[SEED_MAX_ERRORS + 1], alive = 0;
+        for (int d = 0; d <= l->errors; d++) {
+            next[d] = (state[d] & l->match[c]) << 1 | (state[d] & l->end);
+            /* An extra letter before the first letter is never needed: it counts as
+             * the previous part's, or the hit starts behind it. */
+            if (d) next[d] |= state[d - 1] << 1 | (state[d - 1] & ~1ull) | next[d - 1] << 1;
+            next[d] &= l->end * 2 - 1;
+            alive |= next[d];
+        }
+        if (alive) extend(l, next, depth + 1, word | c << (2 * depth));
+    }
+}
+
+static void list_part(Seeds *out, const Query *q, uint32_t index, const Part *p, int letters, int step) {
+    for (int o = 0; o < step; o++) {
+        Lister l = {.out = out, .errors = p->errors, .letters = letters, .seed = {.query = index, .at = p->start + o}};
+        /* without errors only the letters from the offset on are needed */
+        int from = p->errors ? 0 : (int)min64(o, p->len), len = (int)min64(p->len - from, 62);
+        l.set = q->set + p->start + from;
+        l.end = 1ull << len;
+        for (int i = 0; i < len; i++)
+            for (int c = 0; c < 4; c++)
+                if (l.set[i] >> c & 1) l.match[c] |= 1ull << i;
+        uint64_t state[SEED_MAX_ERRORS + 1] = {0};
+        for (int d = 0; d <= p->errors; d++)
+            for (int i = (int)max64(o - from - d, 0); i <= min64(o - from + d, len); i++)
+                if (i || o == from) state[d] |= 1ull << i;
+        if (!p->errors) {
+            int left = (int)min64(from, max64(0, 32 - letters));
+            l.seed.left = (uint8_t)left;
+            l.seed.len = (uint8_t)min64(32, p->len - from + left);
+            for (int i = 0; i < l.seed.len; i++)
+                if (l.set[i - left] & (l.set[i - left] - 1)) l.seed.len = 0;
+        }
+        extend(&l, state, 0, 0);
+    }
+}
+
+void seeds_list(Seeds *out, const Query *q, uint32_t index, int64_t k, Cut cut, int letters, int step) {
+    Part p[SEED_MAX_PARTS];
+    make_parts(q->m, k, cut.parts, p);
+    for (int i = 0; i < cut.parts; i++) list_part(out, q, index, &p[i], letters, step);
+}

@@ -12,6 +12,7 @@ typedef struct {
     int strand;      /* 0: +, 1: - */
     int64_t m;       /* letters */
     uint8_t *set;    /* per letter, see pattern.h */
+    bool plain;      /* only A, C, G, T: every set has one letter */
     int64_t words;   /* (m + 63) / 64 */
     uint64_t *eq;    /* eq[code * words + w], code 0-4; bit i: letter i matches */
     uint64_t *back;  /* the same for the query read backwards */
