@@ -11,6 +11,7 @@ typedef struct {
     Genome *g;
     uint8_t *packed;
     int64_t rec_cap, run_cap;
+    bool fast;         /* AVX2 is there */
     uint8_t code[256]; /* 0-3, OTHER or SPACE */
 } Parser;
 
@@ -45,24 +46,68 @@ static void add_letter(Parser *p, uint8_t c) {
     p->packed[n / 4] |= (uint8_t)(code << (n % 4 * 2));
 }
 
-static void add_line(Parser *p, const uint8_t *s, const uint8_t *e) {
-    while (s < e) {
-        while (s < e && p->g->letters % 4) add_letter(p, *s++);
-        int64_t n = p->g->letters;
-        while (e - s >= 4) {
-            uint8_t a = p->code[s[0]], b = p->code[s[1]], c = p->code[s[2]], d = p->code[s[3]];
-            if ((a | b | c | d) > 3) break;
-            p->packed[n / 4] = (uint8_t)(a | b << 2 | c << 4 | d << 6);
-            n += 4;
-            s += 4;
-        }
-        p->g->letters = n;
-        if (s < e) add_letter(p, *s++);
+/* Both read letters as long as nothing special comes, and return how far they got. */
+static const uint8_t *add_plain(Parser *p, const uint8_t *s, const uint8_t *end) {
+    int64_t n = p->g->letters;
+    for (; n % 4 == 0 && end - s >= 4; n += 4, s += 4) {
+        uint8_t a = p->code[s[0]], b = p->code[s[1]], c = p->code[s[2]], d = p->code[s[3]];
+        if ((a | b | c | d) > 3) break;
+        p->packed[n / 4] = (uint8_t)(a | b << 2 | c << 4 | d << 6);
     }
+    p->g->letters = n;
+    return s;
 }
 
-static void add_record(Parser *p, const uint8_t *s, const uint8_t *e) {
+#if defined(__x86_64__)
+#include <immintrin.h>
+/* 32 letters at once, and on to the next line by itself. */
+__attribute__((target("avx2,bmi"))) static const uint8_t *add_fast(Parser *p, const uint8_t *s, const uint8_t *end) {
+    /* the only right letter for each value of the lowest 4 bits */
+    const __m256i right = _mm256_setr_epi8(0, 'A', 0, 'C', 'T', 'U', 0, 'G', 0, 0, 0, 0, 0, 0, 0, 0,
+                                           0, 'A', 0, 'C', 'T', 'U', 0, 'G', 0, 0, 0, 0, 0, 0, 0, 0);
+    const __m256i low_bytes = _mm256_set1_epi32(0x0c080400);
+    int64_t letters = p->g->letters;
+    while (end - s >= 33) {
+        __m256i c = _mm256_loadu_si256((const __m256i *)s), upper = _mm256_and_si256(c, _mm256_set1_epi8((char)0xdf));
+        __m256i want = _mm256_shuffle_epi8(right, _mm256_and_si256(c, _mm256_set1_epi8(15)));
+        uint32_t bad = ~(uint32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(upper, want));
+        int n = bad ? __builtin_ctz(bad) : 32;
+        /* bits 1 and 2 of the letter give A C T G = 0 1 2 3; then swap the last two */
+        __m256i x = _mm256_and_si256(_mm256_srli_epi16(c, 1), _mm256_set1_epi8(3));
+        x = _mm256_xor_si256(x, _mm256_and_si256(_mm256_srli_epi16(x, 1), _mm256_set1_epi8(1)));
+        x = _mm256_maddubs_epi16(x, _mm256_set1_epi16(0x0401));
+        x = _mm256_madd_epi16(x, _mm256_set1_epi32(0x00100001));
+        x = _mm256_shuffle_epi8(x, low_bytes);
+        uint64_t w = (uint32_t)_mm256_extract_epi32(x, 0) | (uint64_t)(uint32_t)_mm256_extract_epi32(x, 4) << 32;
+        if (n < 32) w &= (1ull << 2 * n) - 1;
+        uint8_t *to = p->packed + letters / 4;
+        int shift = (int)(letters % 4) * 2;
+        /* behind the last letter everything is still zero */
+        uint64_t moved = *to | w << shift;
+        memcpy(to, &moved, 8);
+        if (shift) to[8] = (uint8_t)(w >> (64 - shift));
+        if (!bad) { /* a branch of its own, so that the processor can go ahead */
+            letters += 32;
+            s += 32;
+            continue;
+        }
+        letters += n;
+        s += n;
+        if (*s++ != '\n' || *s == '>') {
+            if (s[-1] != '\n') s--;
+            break;
+        }
+    }
+    p->g->letters = letters;
+    return s;
+}
+#endif
+
+/* Reads a header line behind its '>' and returns the next line. */
+static const uint8_t *add_record(Parser *p, const uint8_t *s, const uint8_t *end) {
     Genome *g = p->g;
+    const uint8_t *e = memchr(s, '\n', (size_t)(end - s));
+    if (!e) e = end;
     int64_t n = 0;
     while (s + n < e && p->code[s[n]] != SPACE) n++;
     g->rec = grow(g->rec, &p->rec_cap, g->records + 1, sizeof *g->rec);
@@ -70,27 +115,32 @@ static void add_record(Parser *p, const uint8_t *s, const uint8_t *e) {
     *r = (Record){xmalloc((size_t)n + 1), g->letters, 0};
     memcpy(r->name, s, (size_t)n);
     r->name[n] = 0;
+    return e < end ? e + 1 : end;
 }
 
 bool fasta_parse(Genome *g, const char *data, int64_t size, const char *path) {
-    Parser p = {.g = g};
+    Parser p = {.g = g, .fast = cpu_level() >= 2};
     fill_codes(p.code);
     /* every letter takes at least a byte in the file; untouched pages cost nothing */
     p.packed = xcalloc(1, (size_t)(size / 4 + 1 + PACKED_PAD));
     g->packed = p.packed;
-    const uint8_t *s = (const uint8_t *)data, *end = s + size;
+    const uint8_t *start = (const uint8_t *)data, *s = start, *end = s + size;
     while (s < end) {
-        const uint8_t *e = memchr(s, '\n', (size_t)(end - s));
-        if (!e) e = end;
-        if (*s == '>') {
-            if (g->records) g->rec[g->records - 1].len = g->letters - g->rec[g->records - 1].start;
-            add_record(&p, s + 1, e);
-        } else {
-            add_line(&p, s, e);
-            if (!g->records && g->letters) return fail("%s is not a FASTA file (it must start with '>')", path);
+        if (*s == '>' && (s == start || s[-1] == '\n')) {
+            s = add_record(&p, s + 1, end);
+            continue;
         }
-        s = e + 1;
+        if (!g->records && p.code[*s] != SPACE) return fail("%s is not a FASTA file (it must start with '>')", path);
+        const uint8_t *before = s;
+#if defined(__x86_64__)
+        s = p.fast ? add_fast(&p, s, end) : add_plain(&p, s, end);
+#else
+        s = add_plain(&p, s, end);
+#endif
+        if (s == before) /* something special: often many in a row */
+            do add_letter(&p, *s++);
+            while (s < end && *s == s[-1] && *s != '>');
     }
-    if (g->records) g->rec[g->records - 1].len = g->letters - g->rec[g->records - 1].start;
+    for (int64_t i = 0; i < g->records; i++) g->rec[i].len = (i + 1 < g->records ? g->rec[i + 1].start : g->letters) - g->rec[i].start;
     return true;
 }
