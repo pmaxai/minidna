@@ -160,7 +160,7 @@ Section section_make(const Query *q, int64_t start, int64_t end, int errors, int
         for (int c = 0; c < 4; c++)
             if (set >> c & 1) s.match |= 1ull << (16 * c + SECTION_LETTERS - m + i);
     }
-    if (saying <= k || chance_of(saying, k) > MOST) return (Section){0};
+    if (saying <= k - errors || chance_of(saying, k - errors) > MOST) return (Section){0}; /* for words with all errors */
     /* Up to there the text may have shifted by the errors in the part, or by k. */
     s.from = (int32_t)(first - (behind ? errors : k));
     s.m = (uint8_t)m, s.errors = (uint8_t)k;

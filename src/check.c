@@ -123,7 +123,7 @@ static void drop_most(Checker *c) {
             match[lanes] = section->match;
             text[lanes] = genome_letters29(packed, at);
             m[lanes] = section->m;
-            errors[lanes] = section->errors;
+            errors[lanes] = (uint16_t)(section->errors - (section->errors ? s->errors : 0));
             c->wait[from + lanes] = x;
             lanes += stays; /* no branch: it can't be guessed */
         }

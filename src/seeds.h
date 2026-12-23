@@ -13,7 +13,9 @@
  * part with no more than its own. So a place where a word stands is only
  * interesting if its whole group fits (after Myers 1994, "A sublinear algorithm
  * for approximate keyword searching"). Here two or three neighbouring parts
- * are a pair, and pairs of together up to 64 letters a block.
+ * are a pair, and pairs of together up to 64 letters a block. And a word tells
+ * how many errors its part has at least: the rest of the pair may only have
+ * what is left of the limit. Most words have as many errors as they may.
  *
  * Only words at positions divisible by `step` are looked at: then the words
  * have to be listed for each of the `step` offsets inside the part, but only
@@ -32,7 +34,8 @@ typedef struct {
         uint32_t next; /* in ranks.h, where the place of a seed tells its word: another seed for it, or 0 */
     };
     int32_t at;     /* the word's place in the query, if there are no errors before it */
-    uint32_t part : 27;   /* number of the part, among those of all queries */
+    uint32_t part : 25;   /* number of the part, among those of all queries */
+    uint32_t errors : 2;  /* that the part has at least where this word stands */
     uint32_t letters : 5; /* in the word, 1 to 16 */
     uint8_t before, after; /* a hit starts at most `before` letters before position - at, and ends at
                               most `after` letters behind position - at + m; ALL_ERRORS stands for k */

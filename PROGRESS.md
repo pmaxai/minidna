@@ -16,6 +16,8 @@ Benchmarks: README.md, perf/results.csv; `tools/compare.py` for a wider comparis
 None. Pick from "Next".
 
 ## Done (latest 10, newest first)
+- **A word's own errors are taken off the limit of the letters next to it** (`Seed.errors`): searches with many errors up to twice as fast (300 patterns of 100 letters 20 errors 4.3 -> 2.2 s).
+- `ranks.c`: words looked up by rank instead of a hash: 1000 guides 285 -> 254 ms, with 4 errors 5.1 -> 3.1 s.
 - Seed scan: no second pass over the genome for a few hundred words left over: 1000 guides 309 -> 276 ms.
 - Checking places with AVX2 (`sections.c`, `rows_template.h`): two short vectors in turns, 1000 guides 415 -> 376 ms, 60 letters 5 errors 587 -> 498.
 - `costs.c` with vectors of the processor's own size: verifying with AVX2 40 -> 33 ms.
@@ -24,13 +26,10 @@ None. Pick from "Next".
 - **`wave.c`: neighbouring blocks of one long query in a vector**: 10,000 letters, 1000 letters 40 errors 167 -> 84 us. Edlib is no longer faster anywhere in `tools/compare.py`.
 - An exact table of pairs of words for the seed scan: one load for two positions, 200 guides 95 -> 75 ms.
 - Choosing the parts of long queries with many errors takes a third of the time.
-- `lanes`: 32 at once for up to 16 letters; costs of places measured again, expected and real time now agree within about 25%.
-- Several passes when there are very many words (1000 patterns with 4 errors: 6.1 -> 3.2 s).
 
 ## Next (at most 10)
 - On a processor with slow gathers (`gather_data_sampling` says "Mitigation"): does the measurement in `word_filter_delay` lead to the right choices? `tools/sweep.py` with the portable build and avx2,avx512.
 - 100 letters with 25 errors is the case with the smallest lead over Sassy (2 times). `seeds` and `lanes` take about the same time there.
-- With AVX2 `buckets_look_up` is now a third of the time for 1000 guides (gprof, portable build).
 - 1000 letters 200 errors in 10,000: two thirds of the time are the starts of 278 hits (`starts.c`).
 - `guide-23-k3` with the index on 3.1 billion letters: 37 ms per pattern, limited by 4 KB pages (EXPERIMENTS.md, "Pages limit the index").
 - ARM: never tested; `nibbles` could use `vqtbl1q_u8` there, `triples` `vqtbl4q_u8`.

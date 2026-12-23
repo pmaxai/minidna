@@ -11,12 +11,12 @@ static int64_t below(int64_t n) {
     return (int64_t)(seed % (uint64_t)n);
 }
 
-enum { MOST = 60, TEXT = 24 };
+enum { MOST = 60, TEXT = 29 };
 
 int main(void) {
     int64_t hits = 0, all = 0;
     for (int round = 0; round < 20000; round++) {
-        int k = (int)below(SECTIONS_MOST_ERRORS + 1), n = 24;
+        int k = (int)below(SECTIONS_MOST_ERRORS + 1), n = TEXT;
         uint64_t match[SECTION_LANES], text[SECTION_LANES];
         uint16_t m[SECTION_LANES], errors[SECTION_LANES];
         uint32_t want = 0;
@@ -27,7 +27,7 @@ int main(void) {
             for (int j = 0; j < length; j++) set[j] = (uint8_t)(below(20) ? 1 << below(4) : 1 + below(15));
             Query q;
             query_make(&q, &(Pattern){"x", length, set}, 0, 0);
-            int in_part = (int)below(3), lo = (int)below(start + 1), hi = end + (int)below(length - end + 1);
+            int in_part = (int)below(k < 2 ? k + 1 : 3), lo = (int)below(start + 1), hi = end + (int)below(length - end + 1);
             Section s = section_make(&q, start, end, in_part, lo, hi, k);
             if (!s.m) { /* finds itself everywhere */
                 s = (Section){.match = ~0ull, .m = 1};

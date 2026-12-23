@@ -82,7 +82,8 @@ static void make_groups(int64_t m, const Part *p, int parts, Groups *g) {
  * pass a comparison of a block or the whole query, and then verify.c. */
 static double check_time(const SeedCosts *c, const Query *q, int64_t k, const Part *p, const Part *pair, const Part *block) {
     int64_t next = min64(max64(p->start - pair->start, pair->start + pair->len - p->start - p->len), SECTION_LETTERS);
-    double passes = pair->errors <= SECTIONS_MOST_ERRORS && next > pair->errors ? chance_of(next, pair->errors) : 1;
+    int64_t errors_left = pair->errors - p->errors; /* most words have as many errors as their part may have */
+    double passes = pair->errors <= SECTIONS_MOST_ERRORS && next > errors_left ? chance_of(next, errors_left) : 1;
     if (passes > .2) passes = 1;
     int64_t m = q->words == 1 ? q->m : min64(block->len, SECTION), errors = q->words == 1 ? k : block->errors;
     double rows = c->per_compare * (.25 + .75 * (double)(m + 2 * errors) / 29 * (m <= 32 ? 1 : 2));
@@ -202,12 +203,13 @@ typedef struct {
     bool open; /* see Shape */
 } Lister;
 
-static void add_seed(Lister *l, uint32_t word, int letters) {
+static void add_seed(Lister *l, uint32_t word, int letters, int errors) {
     if (l->out->count == l->out->cap) l->out->s = grow(l->out->s, &l->out->cap, l->out->count + 1, sizeof(Seed));
     Seed *s = &l->out->s[l->out->count++];
     *s = l->seed;
     s->word = word;
     s->letters = letters & 31;
+    s->errors = errors & 3;
 }
 
 /* All errors are used up and the word stands right before letter i of the
@@ -223,7 +225,7 @@ static void follow(Lister *l, int i, int depth, uint32_t word) {
         for (; set & (set - 1); set &= set - 1) follow(l, i + 1, depth + 1, word | (uint32_t)__builtin_ctz(set) << (2 * depth));
         word |= (uint32_t)__builtin_ctz(set) << (2 * depth);
     }
-    add_seed(l, word, depth);
+    add_seed(l, word, depth, l->errors);
 }
 
 /* The same if it may stand before any of the letters in `state`. */
@@ -233,7 +235,7 @@ static void follow_all(Lister *l, uint64_t state, int depth, uint32_t word) {
         return;
     }
     if (depth == l->letters || (l->open && (state & l->end))) {
-        add_seed(l, word, depth);
+        add_seed(l, word, depth, l->errors);
         return;
     }
     for (uint32_t c = 0; c < 4; c++) {
@@ -246,18 +248,20 @@ static void follow_all(Lister *l, uint64_t state, int depth, uint32_t word) {
  * here with d errors. An automaton as in Wu & Manber (CACM 1992), walked
  * through for every word that keeps it alive. */
 static void extend(Lister *l, const uint64_t *state, int depth, uint32_t word) {
+    int least = 0;
+    while (least < l->errors && !state[least]) least++;
     if (depth == l->letters) {
-        add_seed(l, word, depth);
+        add_seed(l, word, depth, least);
         return;
     }
-    uint64_t fewer = 0; /* with errors left */
-    for (int d = 0; d < l->errors; d++) fewer |= state[d];
-    if (!fewer) {
+    if (least == l->errors) { /* all are used up */
         follow_all(l, state[l->errors], depth, word);
         return;
     }
-    if (l->open && ((state[l->errors] | fewer) & l->end)) { /* through the part: every letter fits from here on */
-        add_seed(l, word, depth);
+    uint64_t any = 0;
+    for (int d = least; d <= l->errors; d++) any |= state[d];
+    if (l->open && (any & l->end)) { /* through the part: every letter fits from here on */
+        add_seed(l, word, depth, least);
         return;
     }
     for (uint32_t c = 0; c < 4; c++) {
@@ -277,7 +281,7 @@ static void extend(Lister *l, const uint64_t *state, int depth, uint32_t word) {
 static void list_part(Seeds *out, const Query *q, const Part *p, int64_t number, Shape s) {
     int letters = s.letters;
     for (int o = 0; o < s.step; o++) {
-        Lister l = {.out = out, .errors = p->errors, .letters = letters, .seed = {.at = p->start + o, .part = (uint32_t)number & 0x7ffffff}, .open = s.open};
+        Lister l = {.out = out, .errors = p->errors, .letters = letters, .seed = {.at = p->start + o, .part = (uint32_t)number & 0x1ffffff}, .open = s.open};
         /* no letters before the first part, so no errors there either; the same behind the last one */
         l.seed.before = (uint8_t)(p->start ? ALL_ERRORS : p->errors);
         l.seed.after = (uint8_t)(p->start + p->len < q->m ? ALL_ERRORS : p->errors);

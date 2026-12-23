@@ -18,7 +18,7 @@ A search has two steps:
 | `scan_few.c`, `triple_filter.c`, `nibble_filter.c`, `word_groups.c` | scan methods `triples` and `nibbles`: seeds of few patterns, found up to 64 bytes at a time; sharing words out among groups |
 | `scan_myers.c`, `lanes_layouts.h`, `lanes_template.h` | scan method `lanes`: Myers' algorithm on 4 to 64 parts of the genome at once |
 | `index.c`, `find_index.c` | building the index; finding windows with it |
-| `buckets.c` | the seeds sorted by hash: which ones stand at a place |
+| `buckets.c`, `ranks.c` | which seeds stand at a place: sorted by hash; or, for many short words, found by rank |
 | `check.c`, `sections.c`, `rows.c` | collects places where a word was found; compares a few letters next to it, 32 places at a time; then the query, 8 or 16 at a time |
 | `verify.c`, `wave.c`, `costs.c`, `starts.c`, `align.c` | step 2; costs in one window, for long queries; in several small ones at once; the starts of neighbouring hits; alignments |
 | `minidna.c`, `minidna.h` | the library: open a file, memory or many short texts; search with a callback; close; prepared patterns |
@@ -43,6 +43,8 @@ For tests and measurements: `MINIDNA_CPU=plain`, `sse`, `avx2` or `avx512` (with
 - **Seeds instead of comparing everything.** If k errors are shared out over parts, one part has few. For 23 letters and 3 errors, one half has at most 1 error; that leaves about 150 of the 4 million words of 11 letters, so nearly the whole genome is skipped after one table lookup. If the parts are longer than the words, only every 2nd to 64th position has to be read.
 - **A cost model picks the word length, step and parts** (`choose_shape`), with nanoseconds measured by `tools/words.sh`. How fast the processor gathers differs too much for a fixed number, so that is measured in a microsecond. Mistakes there cost time, not hits.
 - **Groups of parts have to fit, too.** The errors that a part may have leave a limit for every group of neighbouring parts as well, and in every hit one part and all groups around it stay below theirs. So a place where a word stands is only interesting if its pair of parts fits (`sections.c` looks at up to 16 letters of it) and then its block of up to 64 letters (`rows.c`). These limits are far lower than k: 4 parts with 11 errors have pairs with 5. That makes seeds the fastest way even for 1000 letters with 200 errors.
+- **A word says how many errors it has.** Nearly all listed words use up the errors that their part may have, so the other letters of the pair may only have the rest: 3 instead of 5 for 100 letters with 25 errors, which 1 of 40 places passes instead of nearly all (`Seed.errors`).
+- **A bit for every possible word.** For words of up to 12 letters that takes at most 2 MB, and counting the bits before one gives the number of its seed (`ranks.c`). So nothing has to be compared.
 - **Few letters first.** Nearly every place where a word stands does so by chance, and 8 to 16 letters next to it show that. They fit into 16 bits, so 32 places are compared at once, and only 1 of 30 needs the whole query.
 - **No branches where nothing can be guessed.** Whether a filter finds something, how many seeds a bucket holds, whether a position is divisible by 4: each wrong guess costs as much as 20-40 simple steps. So results are written down first and counted afterwards.
 - **One load for two positions.** The words at two neighbouring positions share all but their outer letters, so an entry for the shared ones answers for both (`word_filter.h`). Memory is what the scan for many patterns waits for.
