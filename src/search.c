@@ -20,14 +20,15 @@ static void find_all(const Genome *g, const Query *q, int64_t n, const SearchOpt
     for (int64_t i = 0; i < n; i++) windows_add(&windows[i], 0, g->letters);
 }
 
-/* Nanoseconds: before that the other methods are not even ready to begin. */
-static const double SHORT = 25000;
+/* Nanoseconds: before that the other methods are not even ready to begin. With
+ * many errors there are many ways to cut the queries, and choosing takes longer. */
+static double ready_after(int64_t k) { return 25000 + 500 * (double)min64(k, 200); }
 
 /* The scan that should be fastest for these queries, and its time. */
 static FindFn fastest(const Genome *g, const Query *q, int64_t n, int64_t k, double *time, Shape *shape) {
-    double least = 0;
-    for (int64_t i = 0; i < n && least < SHORT; i++) least += scan_lanes_time(g, &q[i], k);
-    if (least < SHORT) {
+    double least = 0, ready = ready_after(k);
+    for (int64_t i = 0; i < n && least < ready; i++) least += scan_lanes_time(g, &q[i], k);
+    if (least < ready) {
         *time = least;
         return scan_lanes;
     }
