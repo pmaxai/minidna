@@ -27,9 +27,12 @@ static const double PER_WORD = 55;
 static const double FIXED = 30000; /* choosing, and the tables: a short genome is done before that */
 static const double PER_PLACE[CPU_LEVELS] = {54, 54, 36, 27, 23}, PER_COMPARE[CPU_LEVELS] = {36, 36, 24, 18, 15};
 static const double SECOND_CACHE = 130000; /* with more words the table and the seeds don't fit in there */
-/* More words are looked for in several passes: otherwise memory is too slow for them. */
-static const double MOST_WORDS = 1500000;
-static double passes_for(double words) { return ceil(fmax(words, 1) / MOST_WORDS); }
+/* More words are looked for in several passes: otherwise memory is too slow for them. Those found by rank need the
+ * least of it, and with anchors every pass has to find these again. */
+static double passes_for(double words, Shape s) {
+    double most = s.anchored ? 6e6 : s.letters <= RANKS_MOST_LETTERS ? 3e6 : 1.5e6;
+    return ceil(fmax(words, 1) / most);
+}
 /* Larger tables of pairs don't fit into the second cache. */
 static bool use_pairs(int letters, int step) { return step <= 2 && letters >= step && pair_table_size(letters, step) <= 1 << 20; }
 
@@ -137,9 +140,10 @@ static void try_shape(Choice *b, Shape s, double fewest) {
         if (cut.parts) time += cost, words += cut.words, more += cut.anchor_words;
         else time += b->other[i];
     }
-    double passes = passes_for((words + more) / b->share), each = words / b->share / passes;
+    double passes = passes_for((words + more) / b->share, s), each = words / b->share / passes;
+    time += always * (passes - 1) * b->share;
     if (s.letters) {
-        time += (positions * per_position(s.letters, s.step, each, b->cpu, b->delay) + always) * passes * b->share - least;
+        time += (positions * per_position(s.letters, s.step, each, b->cpu, b->delay) * passes + always) * b->share - least;
         if (use_pairs(s.letters, s.step)) time += .1 * (double)pair_table_size(s.letters, s.step) * passes * b->share; /* emptying the table */
         /* the seed of a candidate then has to be loaded first */
         if (each > SECOND_CACHE)
@@ -309,7 +313,7 @@ void scan_seeds(const Genome *g, const Query *q, int64_t n, const SearchOptions 
         words += cut[i].words + cut[i].anchor_words;
         if (!cut[i].parts) scan_lanes(g, &q[i], 1, o, &windows[i]), rest++;
     }
-    double passes = passes_for(words), each = words / passes; /* per pass */
+    double passes = passes_for(words, shape), each = words / passes; /* per pass */
     trace("%.0f words in passes of %.0f, %lld queries scanned without", words, each, (long long)rest);
     for (int64_t from = 0, to; from < n; from = to) {
         /* the last pass takes everything that is left: a few words more cost less than one more pass */

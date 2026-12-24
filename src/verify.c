@@ -40,7 +40,8 @@ typedef struct {
     int64_t count, cap;
     uint8_t *code;
     int32_t *cost;
-    int64_t code_cap, cost_cap;
+    int32_t *len; /* with exact letters: the lengths that belong to the costs */
+    int64_t code_cap, cost_cap, len_cap;
     Starts starts;
 } Workspace;
 
@@ -58,7 +59,9 @@ static void add_found(Workspace *w, const Round *r, const CostTask *t, int64_t f
     w->f = grow(w->f, &w->cap, w->count + n, sizeof *w->f);
     Found *f = w->f + w->count;
     for (int64_t i = 0; i < n; i++) f[i] = (Found){from + j + i + 1, 0, t->cost[j + i]};
-    if (!r->o->no_starts) starts_find(&w->starts, t->q, t->text, j, n, t->cost + j, &f->len, sizeof *f / sizeof f->len);
+    if (query_has_exact(t->q)) {
+        for (int64_t i = 0; i < n; i++) f[i].len = w->len[j + i];
+    } else if (!r->o->no_starts) starts_find(&w->starts, t->q, t->text, j, n, t->cost + j, &f->len, sizeof *f / sizeof f->len);
     w->count += n;
 }
 
@@ -67,7 +70,10 @@ static void collect(const Round *r, Slice *s, const CostTask *t, int worker) {
     Workspace *w = &r->ws[worker];
     const int32_t *cost = t->cost;
     int64_t n = t->any ? t->n : 0, skip = s->a - s->from, k = r->o->k;
-    if (n && query_has_exact(t->q)) starts_apply_exact(&w->starts, t->q, t->text, skip, n, k, t->cost);
+    if (n && query_has_exact(t->q)) {
+        w->len = grow(w->len, &w->len_cap, n, sizeof *w->len);
+        starts_apply_exact(&w->starts, t->q, t->text, skip, n, k, t->cost, w->len);
+    }
     s->worker = worker;
     s->first = w->count;
     s->open_left = n > skip && cost[skip] <= k;
@@ -305,6 +311,7 @@ void verify(const Genome *g, const Query *q, int64_t n, const Windows *windows, 
         xfree(r.ws[i].f);
         xfree(r.ws[i].code);
         xfree(r.ws[i].cost);
+        xfree(r.ws[i].len);
         starts_free(&r.ws[i].starts);
     }
     xfree(r.ws);

@@ -8,7 +8,7 @@ Last run: unfinished: run 7 is working (see "Current task")
 
 ## Status
 stage1 155/155 | stage2 123/123 | stage3 105/105 | stage4 104/104 | stage5 104/104 | stage6 100/100 | stage7 100/100 | stage8 20/20 | stage9 201/201 | stage10 189/189
-Goals: S1, S2, S3, S4, S6 reached; S7 (new, 2026-12-23): twice as fast with 4 errors, 1.7 times with 5, not with 3 (EXPERIMENTS.md, "Goal S7"). S5 reached on synth100m; on ecoli impossible for a new process per run (EXPERIMENTS.md, "Goal S5").
+Goals: S1, S2, S3, S4, S6 reached; S7: twice as fast with 4 errors, 1.4 times with 5, not with 3 (EXPERIMENTS.md, "Goal S7"). S5 reached on synth100m; on ecoli impossible for a new process per run (EXPERIMENTS.md, "Goal S5").
 Library: `./build.sh lib`, `src/minidna.h`, done.
 Benchmarks: README.md, perf/results.csv; `tools/compare.py` for a wider comparison with the rivals.
 
@@ -16,6 +16,7 @@ Benchmarks: README.md, perf/results.csv; `tools/compare.py` for a wider comparis
 None. Pick from "Next".
 
 ## Done (latest 10, newest first)
+- Fewer passes over the genome with very many words: 61 guides with NGG, 5 errors in 3.1 billion letters 13 -> 9.9 s.
 - Lists and tables of the seed scan on all threads; `seeds.c` split into `cuts.c` (cutting, cost model) and `seeds.c` (listing).
 - Words before their part in the scan, too (`choose_skip_plain`): 200 patterns of 20 letters 2 errors in 3.1 billion letters 2.37 -> 1.82 s.
 - Exact letters in `minidna_search_letters` without the slow way: 2.3 -> 0.23 us for 30 letters.
@@ -25,10 +26,9 @@ None. Pick from "Next".
 - **Stage 10: `--exact-start`, `--exact-end`** (`starts.c`: the band of costs and starts, where a start is only free behind the exact letters; also in the library and with `--align`).
 - The first look at places loads with gathers (AVX-512), seeds take 8 or 4 bytes instead of 16: 1000 guides 209 -> 192 ms and 39 -> 32 MB.
 - Patterns with N and the like are cut better: 61 guides with NGG, 4 errors 302 -> 189 ms.
-- **Parts with up to 3 errors**: searches with 27-30% errors 2-3 times as fast (1000 letters 270 errors 887 -> 364 ms, 100 letters 28 errors 240 -> 95).
 
 ## Next (at most 10)
-- `--exact-end` with 5 errors is 1.7 times as fast as without, the goal is 2 (EXPERIMENTS.md, "Goal S7").
+- `--exact-end` with 5 errors is 1.4 times as fast as without, the goal is 2 (EXPERIMENTS.md, "Goal S7").
 - 1000 patterns with 4 errors take 4 passes; if both strands of a pattern were cut the same way, one table of words that are the smaller of themselves and their reverse complement would halve that (only an idea, perhaps 15-20%).
 - On a processor with slow gathers (`gather_data_sampling` says "Mitigation"): does the measurement in `word_filter_delay` lead to the right choices? `tools/sweep.py` with the portable build and avx2,avx512.
 - 1000 letters 200 errors in 10,000: two thirds of the time are the starts of 278 hits (`starts.c`); Edlib is 1.2 times faster there on some machines.

@@ -125,8 +125,8 @@ static bool make_first_row(Starts *s, const Query *q, const uint8_t *text, int64
 }
 
 /* Up to n ends together; how many, or 0 if this is not the way for them. Either their costs are known and
- * the lengths wanted (len[i * stride]), or `known` is NULL and the costs are wanted: cost[i] becomes more
- * than k where there is none up to that. */
+ * the lengths wanted (len[i * stride]), or `known` is NULL and the costs are wanted, too: cost[i] becomes more
+ * than k where there is none up to that, and its length means nothing. */
 static int64_t find_some(Starts *s, const Query *q, const uint8_t *text, int64_t first, int64_t n, const int32_t *known, int32_t *len,
                          int64_t stride, int64_t k, int32_t *cost) {
     const bool exact = query_has_exact(q);
@@ -178,7 +178,7 @@ static int64_t find_some(Starts *s, const Query *q, const uint8_t *text, int64_t
             found = x;
         } else found = s->out[at];
         if (!known) cost[i] = (int32_t)(found >> bits);
-        else len[i * stride] = (int32_t)(q->exact_start + m + d - (b.width - 1 - (found & (b.one - 1))) + q->exact_end);
+        len[i * stride] = (int32_t)(q->exact_start + m + d - (b.width - 1 - (found & (b.one - 1))) + q->exact_end);
     }
     return n;
 }
@@ -227,7 +227,7 @@ void starts_find(Starts *s, const Query *q, const uint8_t *text, int64_t first, 
     }
 }
 
-void starts_apply_exact(Starts *s, const Query *q, const uint8_t *text, int64_t from, int64_t n, int64_t k, int32_t *cost) {
+void starts_apply_exact(Starts *s, const Query *q, const uint8_t *text, int64_t from, int64_t n, int64_t k, int32_t *cost, int32_t *len) {
     const uint8_t *last = q->set + q->m - q->exact_end;
     for (int64_t i = from; i < n;) {
         if (cost[i] <= k && !matches(last, q->exact_end, text, i + 1)) cost[i] = (int32_t)k + 1;
@@ -238,9 +238,8 @@ void starts_apply_exact(Starts *s, const Query *q, const uint8_t *text, int64_t 
         int64_t first = i, done;
         for (i++; i < n && cost[i] <= k && matches(last, q->exact_end, text, i + 1);) i++;
         for (; first < i; first += done) {
-            int32_t unused;
-            done = s->level ? find_some(s, q, text, first, i - first, NULL, NULL, 0, k, cost + first) : 0;
-            if (!done) cost[first] = starts_one(q, text, first + 1, k, &unused), done = 1;
+            done = s->level ? find_some(s, q, text, first, i - first, NULL, len + first, 1, k, cost + first) : 0;
+            if (!done) cost[first] = starts_one(q, text, first + 1, k, &len[first]), done = 1;
         }
     }
 }
