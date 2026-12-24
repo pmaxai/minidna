@@ -183,15 +183,15 @@ static int64_t find_some(Starts *s, const Query *q, const uint8_t *text, int64_t
     return n;
 }
 
-/* One end of a query with exact letters, letter by letter from its end to its start: the cost, more than k
- * if there is none up to that, and the length of the shortest piece with it. */
-static int32_t find_one(const Query *q, const uint8_t *text, int64_t end, int64_t k, int32_t *len) {
+/* Letter by letter from the end to the start. */
+int32_t starts_one(const Query *q, const uint8_t *text, int64_t end, int64_t k, int32_t *len) {
     const uint8_t *set = free_letters(q);
     int64_t m = free_count(q), width = 2 * k + 1;
     int32_t far = (int32_t)k + 1, best = far;
+    if (!matches(q->set + q->m - q->exact_end, q->exact_end, text, end)) return far;
     end -= q->exact_end;
     /* cost[k + j - i]: of the last i free letters against the j letters of text before `end` */
-    int32_t *cost = xmalloc((size_t)width * sizeof *cost);
+    int32_t few[2 * STARTS_FEW + 1], *cost = k <= STARTS_FEW ? few : xmalloc((size_t)width * sizeof *cost);
     for (int64_t x = 0; x < width; x++) cost[x] = x < k || x - k > end ? far : (int32_t)(x - k);
     for (int64_t i = 1; i <= m; i++)
         for (int64_t x = 0; x < width; x++) {
@@ -210,7 +210,7 @@ static int32_t find_one(const Query *q, const uint8_t *text, int64_t end, int64_
         best = cost[x];
         *len = (int32_t)(q->exact_start + j + q->exact_end);
     }
-    xfree(cost);
+    if (cost != few) xfree(cost);
     return best;
 }
 
@@ -219,7 +219,7 @@ void starts_find(Starts *s, const Query *q, const uint8_t *text, int64_t first, 
     for (int64_t i = 0; i < n;) {
         int64_t done = s->level ? find_some(s, q, text, first + i, n - i, cost + i, len + i * stride, stride, 0, NULL) : 0;
         if (!done) {
-            if (query_has_exact(q)) find_one(q, text, first + i + 1, cost[i], &len[i * stride]);
+            if (query_has_exact(q)) starts_one(q, text, first + i + 1, cost[i], &len[i * stride]);
             else len[i * stride] = (int32_t)query_length(q, text, first + i + 1, cost[i]);
             done = 1;
         }
@@ -240,7 +240,7 @@ void starts_apply_exact(Starts *s, const Query *q, const uint8_t *text, int64_t 
         for (; first < i; first += done) {
             int32_t unused;
             done = s->level ? find_some(s, q, text, first, i - first, NULL, NULL, 0, k, cost + first) : 0;
-            if (!done) cost[first] = find_one(q, text, first + 1, k, &unused), done = 1;
+            if (!done) cost[first] = starts_one(q, text, first + 1, k, &unused), done = 1;
         }
     }
 }

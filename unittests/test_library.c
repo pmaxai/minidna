@@ -212,6 +212,11 @@ static void test_prepared(void) {
             if (!below(15)) at += below(3) - 1;
         }
         minidna_options o = {.errors = below(m < 9 ? m : 9), .all = below(2), .forward_only = below(2)};
+        if (below(2)) { /* exact letters, with errors only between them */
+            int between = m - (int)o.errors - 1;
+            o.exact_start = below(2) ? below(between + 1) % 7 : 0;
+            o.exact_end = below(2) ? below(between - (int)o.exact_start + 1) % 9 : 0;
+        }
         List want = {.most = below(3) ? -1 : 2}, got = want;
         minidna *g = minidna_open_letters(text, (size_t)n, error, sizeof error);
         minidna_result a = minidna_search(g, pattern, m, &o, take, &want, error, sizeof error);

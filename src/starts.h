@@ -32,5 +32,9 @@ void starts_find(Starts *s, const Query *q, const uint8_t *text, int64_t first, 
  * the rule: cost[from..n) becomes more than k where no piece with matching exact letters ends that has
  * at most k errors between them. starts_find then finds the starts that belong to these. */
 void starts_apply_exact(Starts *s, const Query *q, const uint8_t *text, int64_t from, int64_t n, int64_t k, int32_t *cost);
+/* The same for one end of a query with exact letters: the cost of the best piece that follows their rule and
+ * ends right before text[end], or more than k; *len gets the length of the shortest one with it. */
+int32_t starts_one(const Query *q, const uint8_t *text, int64_t end, int64_t k, int32_t *len);
+enum { STARTS_FEW = 64 }; /* up to so many errors it allocates nothing */
 void starts_free(Starts *s);
 #endif

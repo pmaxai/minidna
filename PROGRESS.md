@@ -13,9 +13,10 @@ Library: `./build.sh lib`, `src/minidna.h`, done.
 Benchmarks: README.md, perf/results.csv; `tools/compare.py` for a wider comparison with the rivals.
 
 ## Current task
-Exact letters in short texts (`text.c`).
+Words before their part for the seed scan, too (steps of 2 and more).
 
 ## Done (latest 10, newest first)
+- Exact letters in `minidna_search_letters` without the slow way: 2.3 -> 0.23 us for 30 letters.
 - **Enough exact letters are looked for alone** (`Cut.exact_only`): patterns with 8 to 20 of them 4 to 30 times as fast, with and without index.
 - **Index: words may begin before their part** (`choose_skip_open`): 61 guides with 2 errors in 3.1 billion letters 878 -> 180 ms, one guide with 4 errors 530 -> 150. `MINIDNA_INDEX=always` for tests.
 - **Words next to exact letters are only looked up where these stand** (`anchors.c`): 61 guides with NGG in 3.1 billion letters, 4 errors 5.3 -> 2.5 s, 5 errors 18.2 -> 10.3.
@@ -25,11 +26,9 @@ Exact letters in short texts (`text.c`).
 - **Parts with up to 3 errors**: searches with 27-30% errors 2-3 times as fast (1000 letters 270 errors 887 -> 364 ms, 100 letters 28 errors 240 -> 95).
 - **A word's own errors are taken off the limit of the letters next to it** (`Seed.errors`): searches with many errors up to twice as fast (300 patterns of 100 letters 20 errors 4.3 -> 2.2 s).
 - `ranks.c`: words looked up by rank instead of a hash: 1000 guides 285 -> 254 ms, with 4 errors 5.1 -> 3.1 s.
-- Seed scan: no second pass over the genome for a few hundred words left over: 1000 guides 309 -> 276 ms.
 
 ## Next (at most 10)
 - `--exact-end` with 5 errors is 1.7 times as fast as without, the goal is 2 (EXPERIMENTS.md, "Goal S7").
-- `minidna_search_letters` with exact letters takes the slow way (`text.c`).
 - 1000 patterns with 4 errors take 4 passes; if both strands of a pattern were cut the same way, one table of words that are the smaller of themselves and their reverse complement would halve that (only an idea, perhaps 15-20%).
 - On a processor with slow gathers (`gather_data_sampling` says "Mitigation"): does the measurement in `word_filter_delay` lead to the right choices? `tools/sweep.py` with the portable build and avx2,avx512.
 - 1000 letters 200 errors in 10,000: two thirds of the time are the starts of 278 hits (`starts.c`); Edlib is 1.2 times faster there on some machines.
