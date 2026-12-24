@@ -8,26 +8,26 @@ The goal is to be the fastest exact search of its kind on an ordinary computer, 
 
 All ten stages of [SPEC.md](SPEC.md) pass their public tests (1201 of 1201): scan, packed files, seed index, IUPAC letters, alignments, shell, damaged files, exact letters such as the NGG of CRISPR guides. In every benchmark that Sassy also runs, minidna gives exactly the same hits.
 
-Milliseconds per pattern, one thread, forward strand, all hits (2 cores, Intel Xeon @ 2.10GHz with AVX-512 and its byte permutations (VBMI); `python3 tests/bench.py`). minidna is timed from start to exit, the others for the search alone; Edlib only finds the best places, the other two all of them. The machine is shared, so single numbers can be a third too high.
+Milliseconds per pattern, one thread, forward strand, all hits (2 cores, Intel Xeon @ 2.10GHz with AVX-512 and its byte permutations (VBMI); `python3 tests/bench.py`). minidna is timed from start to exit, the others for the search alone; Edlib only finds the best places, the other two all of them. The machine is shared and was not quiet this time, so single numbers can be a third too high, those of Edlib even more.
 
 | Genome | Pattern | minidna, FASTA | packed | index | Edlib | Sassy |
 |---|---|---|---|---|---|---|
-| *E. coli*, 4.9 million letters | 23 letters, 3 errors | 0.63 | 0.31 | 0.30 | 34 | 4.06 |
-| | 100 letters, 4 errors | 0.34 | 0.23 | 0.22 | 35 | 4.01 |
-| | 1000 letters, 40 errors | 1.26 | 0.52 | 0.45 | 51 | 16.0 |
-| | 200 patterns of 23 letters, 3 errors | 0.07 | 0.04 | 0.04 | | 3.94 |
-| synthetic, 100 million letters | 23 letters, 3 errors | 4.96 | 2.03 | 0.61 | 688 | 170 |
-| | 100 letters, 4 errors | 3.29 | 0.57 | 0.28 | 707 | 232 |
-| | 1000 letters, 40 errors | 11.3 | 2.10 | 0.94 | 1624 | 266 |
-| | 200 patterns of 23 letters, 3 errors | 0.41 | 0.26 | 0.29 | | |
+| *E. coli*, 4.9 million letters | 23 letters, 3 errors | 0.46 | 0.28 | 0.41 | 50 | 4.23 |
+| | 100 letters, 4 errors | 0.32 | 0.19 | 0.14 | 67 | 5.96 |
+| | 1000 letters, 40 errors | 1.02 | 0.60 | 0.76 | 49 | 13.7 |
+| | 200 patterns of 23 letters, 3 errors | 0.06 | 0.04 | 0.06 | | 5.60 |
+| synthetic, 100 million letters | 23 letters, 3 errors | 4.51 | 2.03 | 0.53 | 1050 | 174 |
+| | 100 letters, 4 errors | 3.32 | 0.77 | 0.25 | 765 | 234 |
+| | 1000 letters, 40 errors | 7.87 | 2.11 | 0.55 | 1084 | 273 |
+| | 200 patterns of 23 letters, 3 errors | 0.36 | 0.27 | 0.27 | | |
 
-The rows without a number of patterns use 10 patterns (4 for 1000 letters), and minidna answers them all in one pass while the others take one after the other. With a single pattern in the packed 100 million letters, minidna needs 5.3 ms for 23 letters and 3.8 ms for 100 letters (1.6 and 1.0 ms with the index, from start to exit), Sassy 164 and 220 ms. Without VBMI a single pattern takes up to twice as long, with only AVX2 up to three times.
+The rows without a number of patterns use 10 patterns (4 for 1000 letters), and minidna answers them all in one pass while the others take one after the other. Without VBMI a single pattern takes up to twice as long, with only AVX2 up to three times.
 
 A synthetic genome as large as the human one (3.1 billion letters) works on a computer with 8 GB of memory. Packing it with the index takes 18 seconds and 4 GB of memory; the file has 0.78 GB for the letters and 3.4 GB for the index. Once the file is in the system's cache, finding 10 patterns of 100 letters with up to 4 errors takes about 0.01 seconds, and 10 patterns of 23 letters with 3 errors 0.08 seconds (0.7 seconds without the index).
 
-Guides with their NGG (`--iupac --exact-end 3`), 61 at once on both strands in 3.1 billion synthetic letters, one thread: 1.3 seconds with 3 errors, 2.9 with 4, 12 with 5; with an index 0.17 seconds with 2 errors and 0.7 with 3. Patterns of which 8 or more letters must match exactly are found in the time that these letters take, however many errors the rest may have.
+Guides with their NGG (`--iupac --exact-end 3`), 61 at once on both strands in 3.1 billion synthetic letters, one thread: 1.3 seconds with 3 errors, 2.6 with 4, 10 with 5; with an index 0.17 seconds with 2 errors and 0.7 with 3. Patterns of which 8 or more letters must match exactly are found in the time that these letters take, however many errors the rest may have.
 
-Many errors are fast, too: in 100 million letters, both strands, one pattern of 1000 letters with up to 200 errors takes 0.07 seconds, with 270 errors 0.4, one of 100 letters with 25 errors 0.06. `python3 tools/compare.py` compares minidna with Sassy, Edlib and Python on your own computer, for ten kinds of search in three genomes, with every tool holding the genome in memory. On this machine minidna without an index is the fastest in 28 of the 30, up to 190 times (100 guides at once in 100 million letters, against Sassy). In a text of only 10,000 letters it is level with Sassy for 100 letters with 4 errors, and 1.2 times slower than Edlib for 1000 letters with 200 errors, where Edlib only finds the best places.
+Many errors are fast, too: in 100 million letters, both strands, one pattern of 1000 letters with up to 200 errors takes 0.07 seconds, with 270 errors 0.4, one of 100 letters with 25 errors 0.06. `python3 tools/compare.py` compares minidna with Sassy, Edlib and Python on your own computer, for ten kinds of search in three genomes, with every tool holding the genome in memory. On this machine minidna without an index is the fastest in 28 or 29 of the 30, depending on the run, up to 217 times (100 guides at once in 100 million letters, against Sassy). Only for 1000 letters in a text of only 10,000 letters is it level with Edlib, which only finds the best places. One search with an index takes about 0.02 milliseconds for 100 letters with 4 errors in *E. coli*, with the genome already in memory.
 
 ## Quick start
 

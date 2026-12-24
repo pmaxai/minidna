@@ -43,3 +43,13 @@
 - **Design:** still fits. Short texts have a proper way of their own now: no windows, everything exact at once.
 - **Would teach most next:** other processors (AMD, slow gathers, ARM).
 - **Plan:** (1) sweep on whatever processor comes next, (2) `buckets_look_up` with AVX2, (3) 100 letters with 25 errors, (4) starts of long queries with many errors.
+
+## Run 6
+2026-12-23, after 11 commits. Deep checks clean: all tests in both builds, 20 random seeds in both, 16 minutes of fuzzing (59,000 runs, 35,000 compared), about 9,000 comparisons with the program of run 5 on 90 million hits, no data races.
+- **Helped most:** looking at the trace of a large search instead of the usual benchmarks: a whole second pass for 313 words had been there since run 4. And asking what is already known but not used: a word tells how many errors its part has, an exact letter where a hit can be. Both gave more than any faster loop.
+- **Wasted time:** two versions of the rank lookup with gathers (slower: 8 loads wait for the slowest one, and nothing is fetched ahead), and smaller seeds for speed (they only save memory). Each time the caches were blamed before the loops had been measured. A sweep over 90 shapes with 5 errors ran into the time limit.
+- **Failures that came back:** cost models. A cheaper step makes old estimates wrong elsewhere (the quick estimate for many parts, the index in genomes larger than the caches). Comparing expected and real time for 16 kinds of search after each change found all of them.
+- **Design:** `seeds.c` (473 lines) and `scan_seeds.c` (327) hold most of the ideas; the next larger one should first move the cutting out of `seeds.c`.
+- `main` got commits from another session during this run (tools/human.py; stage 10 in SPEC.md and tests/). Fetch before every push, and read SPEC.md again when it changed.
+- **Would teach most next:** `tools/human.py` on a real genome (not from here: it downloads), and a processor without AVX-512.
+- **Plan:** (1) exact letters in the index and in short texts, (2) 5 errors with the rule, (3) one pass for both strands of a batch, (4) starts of long queries with many errors.
