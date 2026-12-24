@@ -3,6 +3,7 @@
 #include "output.h"
 #include "util.h"
 #include <stdlib.h>
+#include <string.h>
 
 void printer_free(Printer *p) {
     xfree(p->cigar.text);
@@ -34,20 +35,35 @@ static void print_letters(Printer *p, const Pattern *q, const Hit *h) {
     out_str("\x1b[0m\n");
 }
 
+/* A line for each hit, up to the cost; `line` has room for that behind the names. */
+static char *print_columns(char *line, const Hit *h) {
+    line = out_digits(line, (uint64_t)h->start);
+    *line++ = '\t';
+    line = out_digits(line, (uint64_t)h->end);
+    *line++ = '\t', *line++ = h->strand ? '-' : '+', *line++ = '\t';
+    return out_digits(line, (uint64_t)h->cost);
+}
+
 void print_hits(void *printer, int64_t pattern, const Hit *h, int64_t n) {
     Printer *p = printer;
     const Pattern *q = &p->patterns->p[pattern];
     p->hits += n;
+    enum { COLUMNS = 80 }; /* more than three numbers and what stands between them */
+    const size_t name = strlen(q->name);
+    size_t record = 0;
     for (int64_t i = 0; i < n; i++) {
-        out_str(q->name);
-        out_char('\t');
-        out_str(p->g->rec[h[i].record].name);
-        out_char('\t');
-        out_int(h[i].start);
-        out_char('\t');
-        out_int(h[i].end);
-        out_str(h[i].strand ? "\t-\t" : "\t+\t");
-        out_int(h[i].cost);
+        const char *in = p->g->rec[h[i].record].name;
+        if (!i || h[i].record != h[i - 1].record) record = strlen(in);
+        char *line = out_room(name + record + COLUMNS);
+        if (line) {
+            memcpy(line, q->name, name), line += name, *line++ = '\t';
+            memcpy(line, in, record), line += record, *line++ = '\t';
+        } else { /* very long names */
+            out_bytes(q->name, name), out_char('\t');
+            out_bytes(in, record), out_char('\t');
+            line = out_room(COLUMNS);
+        }
+        out_until(print_columns(line, &h[i]));
         if (p->align) {
             out_char('\t');
             out_str(cigar_of(p, q, &h[i]));
