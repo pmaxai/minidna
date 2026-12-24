@@ -113,7 +113,9 @@ typedef struct {
     double other[SAMPLE]; /* the time for each with scan_letters */
     int64_t sample, k;
     double share; /* of all queries: one pass serves all */
-    double letters, delay, anchors[2];
+    double letters, anchors[2];
+    double delay; /* see word_filter_delay; 0 until it is measured */
+    bool measured;
     int cpu;
     Shape best;
     double best_time; /* for the sample */
@@ -150,7 +152,15 @@ static void try_shape(Choice *b, Shape s, double fewest) {
         if (each > SECOND_CACHE)
             time += positions * words / word_count(s.letters) * (s.letters <= RANKS_MOST_LETTERS ? 1 : 5) * log2(each / SECOND_CACHE);
     }
-    if (time < b->best_time) b->best_time = time, b->best = s;
+    if (time >= b->best_time) return;
+    if (!b->measured) { /* that takes several microseconds, and a delay only makes it worse: not before a shape would win without it */
+        b->measured = true, b->delay = word_filter_delay(b->cpu);
+        if (b->delay > 0) {
+            try_shape(b, s, fewest);
+            return;
+        }
+    }
+    b->best_time = time, b->best = s;
 }
 
 /* The fastest shape for these queries, and its time; step 0: none is faster
@@ -164,7 +174,6 @@ static Shape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k,
     if (*expected < FIXED) return c.best;
     c.best_time = fmin(all, limit * c.share) - FIXED * c.share;
     if (c.best_time <= 0) return c.best;
-    c.delay = word_filter_delay(cpu);
     enum { FIRST_ANCHORED = 9 };
     int most_anchored = 0;
     if (query_has_exact(&q[0])) {
