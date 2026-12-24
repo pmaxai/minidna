@@ -38,7 +38,7 @@ static double word_count(int letters) { return (double)(1ull << 2 * letters); }
 /* For looking at one position; `delay`: see word_filter_delay. */
 static double per_position(int letters, int step, double words, int cpu, double delay) {
     if (use_pairs(letters, step)) { /* one load for two positions */
-        static const double base[CPU_LEVELS] = {1.1, 1.1, .24, .2, .2}, more[CPU_LEVELS] = {.05, .05, .025, .045, .045};
+        static const double base[CPU_LEVELS] = {1.1, 1.1, .27, .26, .26}, more[CPU_LEVELS] = {.05, .05, .02, .03, .03};
         double larger = fmax(0, log2((double)pair_table_size(letters, step) / 65536)), share = words / (double)(1ull << 2 * letters);
         return base[cpu] + more[cpu] * larger + (cpu == 2 ? fmin(.2, 30 * share) : 0) + delay / 2;
     }

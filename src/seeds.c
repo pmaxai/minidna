@@ -3,6 +3,7 @@
 #include "genome.h"
 #include "util.h"
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* --- cutting -------------------------------------------------------------- */
@@ -66,6 +67,15 @@ static int choose_skip_open(const Query *q, const Part *p, Shape s) {
     return skip;
 }
 
+/* The same for words filled up with any letters, and a part without letters like N. At some offsets word and part
+ * lie one inside the other. Each further one, on either side, leaves one letter less that says something, so they
+ * are shared out evenly. */
+static int choose_skip_plain(int64_t len, Shape s) {
+    int64_t first = min64(len - s.letters, 0), best = llabs(len - s.letters) + 1;
+    int64_t skip = first < 0 && s.step <= best ? 1 - s.step : first - max64(s.step - best, 0) / 2;
+    return (int)max64(skip, 1 - s.letters); /* at least one letter of the part */
+}
+
 /* Where the words of a part begin: behind letters like N if there is room,
  * because those multiply the words. */
 static int choose_skip(const Query *q, const Part *p, Shape s) {
@@ -104,7 +114,7 @@ static void cut_region(const Query *q, int64_t from, int64_t to, int64_t k, int 
         p[i].len = (int32_t)(at - p[i].start);
         p[i].plain = q->plain || is_plain(q, &p[i]);
         if (s.open && i && p[i].plain && p[i - 1].plain && p[i].len == p[i - 1].len && p[i].errors == p[i - 1].errors) p[i].skip = p[i - 1].skip;
-        else p[i].skip = s.open ? choose_skip_open(q, &p[i], s) : p[i].plain ? 0 : choose_skip(q, &p[i], s);
+        else p[i].skip = s.open ? choose_skip_open(q, &p[i], s) : p[i].plain ? choose_skip_plain(p[i].len, s) : choose_skip(q, &p[i], s);
     }
 }
 
@@ -243,13 +253,14 @@ static double cut_time(const Query *q, int64_t k, Cut try, int least, Shape s, c
             continue;
         }
         if (now->len < least || (now->errors && step + letters + now->errors > 60)) return INFINITY;
+        const int skip = now->part ? now->part->skip : choose_skip_plain(now->len, s);
+        if (skip + step - 1 + now->errors >= now->len) return INFINITY; /* some words would hold nothing of the part */
         double mine = 0, mine_listed = 0;
         if (i && (!now->part || (now->part->plain && now[-1].part->plain && !now[-1].part->anchored)) && now->len == now[-1].len && now->errors == now[-1].errors) {
             mine = kind[i - 1].words, mine_listed = kind[i - 1].listed;
         } else {
-            int skip = now->part ? now->part->skip : 0;
             for (int o = skip; o < skip + step && listed + mine_listed < 1e6; o++) {
-                double tail, n = now->part ? words_at(q, now->part, o, letters, &tail) : count_words(letters, now->len - o, now->errors, &tail);
+                double tail, n = words_at(q, now->part ? now->part : &(Part){.len = (int32_t)now->len, .errors = now->errors, .plain = true}, o, letters, &tail);
                 mine += n * tail;
                 mine_listed += s.open ? n : n * tail;
             }
@@ -274,7 +285,7 @@ static double cut_time(const Query *q, int64_t k, Cut try, int least, Shape s, c
 static void try_parts(const Query *q, int64_t k, int64_t m, int64_t rest, Cut with, Shape s, const SeedCosts *c, double *cost, Cut *best) {
     int letters = s.letters, step = s.step;
     /* a shorter part would give too many words, or too many places for them */
-    int least = s.open ? (letters < 6 ? letters : 6) : (letters > 4 ? letters - 4 : 0) + step;
+    int least = s.open ? (letters < 6 ? letters : 6) : (letters > 4 ? letters - 4 : 0) + (step + 1) / 2;
     if (query_has_exact(q) && !with.anchor_letters && exact_letters(q) >= least) {
         double time = cut_time(q, k, (Cut){.parts = 1, .exact_only = true}, least, s, c, *cost, best);
         if (time < *cost) *cost = time;

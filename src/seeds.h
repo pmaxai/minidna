@@ -21,8 +21,7 @@
  * have to be listed for each of the `step` offsets inside the part, but only
  * every step-th position of the genome has to be read (or indexed).
  *
- * Open words (Shape.open, for the index) may also begin before their part, with
- * any letters there. At an offset inside the part some of its letters are
+ * Words may also begin before their part, with any letters there. At an offset inside the part some of its letters are
  * missing in the word, and each of them makes 4 times as many places; a letter
  * before the part only makes 4 times as many words.
  *
