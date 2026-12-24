@@ -63,3 +63,14 @@
 - **Design:** the public tests hardly ever reach the index, because their genomes are small. `MINIDNA_INDEX=always` closes that; it found a word without letters at once. `scan_seeds.c` and `cuts.c` (330 lines each) are fine.
 - **Would teach most next:** a real genome with `tools/human.py`, more than two threads, a processor with a small third cache (this one has 260 MB; the 6 million words per pass were only measured here).
 - **Plan:** (1) words per pass on a smaller cache, (2) one pass for both strands of a batch, (3) places by chance in genomes with repeats (a sample of the genome's words), (4) next letters of a word in the free bits of the index, for long parts, (5) 5 errors with the rule.
+
+## Run 8
+2026-12-24, run 8, after 8 commits. Deep checks clean: all tests in both builds, 13 random seeds in the fast and 10 in the checking build, 20 minutes of fuzzing (50,000 runs, 29,000 compared), 354 random searches compared with the program of run 7 (147 million hits), no data races.
+- **Helped most:** asking when seeds stop saying anything (more words than there are different ones), and turning the question round for that case. A small simulation before any code told that the plain bound was too weak and that prices for shifts make it 20 times as sharp; it took minutes, and the first version of the method was right and 2.6 times as fast.
+- **Also:** another processor again. It showed slow gathers for the first time, and that the cost model charged them in full.
+- **Wasted time:** `bounds` with four words, built before its pass rate was measured with the real, coarser units; the simulation had finer ones. Two commands that ran into the time limit.
+- **Failures that came back:** none in the hits that were released. `test_search.c` found the one wrong step (prices for queries that have ended) before it was committed, with patterns of 5 letters that nobody would measure.
+- **Tools rot silently:** `tools/words.sh` had printed nonsense since a trace message was reworded. A tool that reads the trace has to match whole lines.
+- **Design:** fits. `scan_bounds.c` has two ways to list places (exact letters, every n-th letter) and one way to look at them.
+- **Would teach most next:** a real genome with `tools/human.py`; more than two threads; VBMI with `bounds`.
+- **Plan:** (1) comparing from the exact letters, (2) verify for very many hits, (3) `bounds` on level 4, (4) one pass for both strands of a batch, (5) a sample of the genome's words for the cost model.
