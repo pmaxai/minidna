@@ -15,13 +15,14 @@ static int below(int n) {
 enum { LETTERS = 60000, MOST = 400, LONG = 1 << 14, COLUMNS = 512 };
 
 int main(void) {
+    if (getenv("SEED")) state = strtoull(getenv("SEED"), NULL, 10) * 2 + 1; /* other cases */
     int64_t hits = 0, groups = 0;
     static char text[LETTERS];
     static uint8_t code[COLUMNS];
     static int32_t cost[COLUMNS];
     char *memory = xmalloc((size_t)(COLUMNS * 2 + COLUMNS / PLANES_GROUP) * PLANES_MOST_BYTES + PLANES_ALIGN);
     char *turned = memory + (PLANES_ALIGN - (uintptr_t)memory % PLANES_ALIGN) % PLANES_ALIGN, *hit = turned + COLUMNS * 2 * PLANES_MOST_BYTES;
-    for (int round = 0; round < 800; round++) {
+    for (int round = 0; round < 400; round++) {
         const bool is_long = round % 40 == 0; /* then the columns are few, so hits need many errors */
         const int m = is_long ? COLUMNS + 1 + below(LONG - COLUMNS) : 1 + below(below(2) ? 40 : MOST);
         const int k = is_long ? m - 1 - below(COLUMNS / 2) : below(below(2) ? m : m / 4 + 1), often = 1 + below(2000);

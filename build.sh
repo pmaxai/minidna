@@ -44,16 +44,16 @@ threads)
     ;;
 unit)
     compile build/check "$COMMON $SANITIZE"
-    status=0
     LIB=$(ls build/check/*.o | grep -v '/main\.o$')
-    for t in unittests/test_*.c; do
-        [ -e "$t" ] || continue
-        name=$(basename "$t" .c)
-        # shellcheck disable=SC2086
-        $CC $COMMON $SANITIZE -o "build/$name" "$t" $LIB $LIBS
-        if "./build/$name"; then echo "ok   $name"; else echo "FAIL $name"; status=1; fi
-    done
-    exit $status
+    export CC FLAGS="$COMMON $SANITIZE" LIB LIBS
+    # a test per core at a time; what it prints stays together. SEED=n: other random cases in some
+    ls unittests/test_*.c | xargs -P "$JOBS" -I{} sh -c '
+        name=$(basename "$1" .c)
+        result=FAIL
+        if $CC $FLAGS -o "build/$name" "$1" $LIB $LIBS >"build/$name.log" 2>&1 && "./build/$name" >>"build/$name.log" 2>&1; then result="ok  "; fi
+        { cat "build/$name.log"; echo "$result $name"; } >"build/$name.all"
+        cat "build/$name.all"
+        [ "$result" != FAIL ]' _ {} || exit 1
     ;;
 "" | fast)
     # What this compiler takes without a complaint on this processor (clang

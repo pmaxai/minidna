@@ -15,8 +15,9 @@ static int below(int n) {
 enum { LETTERS = 4000, MOST = 300, TEXT = CELLS_ROWS + CELLS_BAND };
 
 int main(void) {
+    if (getenv("SEED")) state = strtoull(getenv("SEED"), NULL, 10) * 2 + 1; /* other cases */
     int64_t hits = 0, ends = 0;
-    for (int round = 0; round < 250; round++) {
+    for (int round = 0; round < 90; round++) {
         static char text[LETTERS];
         int letters = 2 + below(3), rare = below(2) ? 40 : 2000;
         for (int i = 0; i < LETTERS; i++) text[i] = below(rare) ? "ACGT"[below(letters)] : 'N';

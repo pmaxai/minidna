@@ -6,7 +6,7 @@
 ./build.sh                          # ./minidna, for this processor
 ./build.sh check                    # ./minidna-check, with address and undefined-behaviour sanitizers
 ./build.sh lib                      # ./libminidna.a, header src/minidna.h; link with -lpthread -lm
-./build.sh unit                     # unittests/test_*.c
+./build.sh unit                     # unittests/test_*.c, a test per core at a time; SEED=5 in front: other random cases in some
 python3 tests/run.py                # all public tests (--quick, --check, --seed random, --stage N)
 tools/fuzz.sh 600                   # random and damaged input against ./minidna-check, also comparing methods
 tools/setup.sh                      # gets the rivals and the E. coli genome
@@ -24,7 +24,7 @@ python3 tests/bench.py              # benchmarks (--quick, --only NAME, --no-riv
 - `unittests/test_ranks.c` and `test_anchors.c` compare `ranks.c` and `anchors.c` with looking at every seed and every place.
 - `unittests/test_bounds.c` compares `bounds.c` with the real costs: a place where a query fits must never be ruled out.
 - `unittests/test_align.c` tests random alignments, also those that need the divide-and-conquer path.
-- `unittests/test_library.c` tests `minidna.h`, also with memory running out at every possible block (`limit_memory`, only in the checking build).
+- `unittests/test_library.c` stops searches with many hits anywhere, while other threads still work, and tests the rest of `minidna.h`, also with memory running out at every possible block (`limit_memory`, only in the checking build).
 - gcc 13 aligns arrays wrongly for AVX-512 in the checking build (GCC bug 110027). Code with AVX-512 intrinsics therefore builds its constants without arrays on the stack.
 
 ## Measure
