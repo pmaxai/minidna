@@ -5,6 +5,7 @@
  * and taking the minimum keeps the right start on its own. */
 #include "starts.h"
 #include "util.h"
+#include <math.h>
 #include <string.h>
 
 enum {
@@ -124,6 +125,15 @@ static bool make_first_row(Starts *s, const Query *q, const uint8_t *text, int64
     return any;
 }
 
+/* Whether a band is worth it for n ends, else they go one by one (query_length). In nanoseconds per row of the
+ * query: one by one takes longer for more errors, as more blocks can hold them; a band has all of its diagonals. */
+static bool band_pays_off(const Query *q, int64_t n, int64_t k, int64_t width, int lanes, bool wide) {
+    const int bytes = lanes * (wide ? 4 : 2);
+    const double vectors = (double)width / 2 / lanes;
+    const double band = bytes == 64 ? 5 + 5 * vectors : bytes == 32 ? 6 + 2.7 * vectors : 3 + 3 * vectors;
+    return n * q->words >= 3 && band < (double)n * fmin(3.5 * (double)q->words, 10 + 0.065 * (double)k);
+}
+
 /* Up to n ends together; how many, or 0 if this is not the way for them. Either their costs are known and
  * the lengths wanted (len[i * stride]), or `known` is NULL and the costs are wanted, too: cost[i] becomes more
  * than k where there is none up to that, and its length means nothing. */
@@ -145,7 +155,10 @@ static int64_t find_some(Starts *s, const Query *q, const uint8_t *text, int64_t
         if (b.n * q->words >= 3 || (exact && b.n > 0)) {
             run = choose_band(s->level, wide, b.n + 2 * k, &b.width, &lanes);
             bits = 64 - __builtin_clzll((uint64_t)b.width - 1);
-            if ((k + 3) << bits <= (wide ? INT32_MAX : INT16_MAX)) break;
+            if ((k + 3) << bits <= (wide ? INT32_MAX : INT16_MAX)) {
+                if (!exact && !band_pays_off(q, b.n, k, b.width, lanes, wide)) return 0;
+                break;
+            }
         } else if (b.n == n) return 0;
         if (wide || s->level < 2) return 0;
     }

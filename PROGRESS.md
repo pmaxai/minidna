@@ -16,6 +16,7 @@ Benchmarks: README.md, perf/results.csv; `tools/compare.py` for a wider comparis
 None. Pick from "Next".
 
 ## Done (latest 10, newest first)
+- Starts of single hits of long queries without the band: 60 reads of 5000 letters 8% errors, best hits, verifying 65 -> 34 ms.
 - Library, one text at a time (`text.c`): patterns of up to 1024 letters have the quick look, too, by sections, and exact costs are only computed where it found something: 100 letters 4 errors, texts of 200 letters without a hit 4.9 -> 0.36 us; 23 letters 3 errors, 2000 letters with a hit 11 -> 3.2.
 - With an index, too, cuts that cannot win are left out early: 100,000 letters, 1000 letters 40 errors 135 -> 95 us; 10,000 letters, 1000 letters 200 errors 318 -> 258.
 - Unit tests: one per core at a time, shorter, other cases with SEED: 3:50 -> 1:48 minutes.
