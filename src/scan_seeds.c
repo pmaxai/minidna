@@ -25,7 +25,7 @@ enum {
  * proportions matter. The arrays go by cpu_level(). */
 static const double PER_WORD = 55;
 static const double FIXED = 30000; /* choosing, and the tables: a short genome is done before that */
-static const double PER_PLACE[CPU_LEVELS] = {54, 54, 36, 27, 23}, PER_COMPARE[CPU_LEVELS] = {36, 36, 24, 18, 15};
+static const double PER_PLACE[CPU_LEVELS] = {54, 54, 36, 27, 18}, PER_COMPARE[CPU_LEVELS] = {36, 36, 24, 18, 15};
 static const double SECOND_CACHE = 130000; /* with more words the table and the seeds don't fit in there */
 /* More words are looked for in several passes: otherwise memory is too slow for them. Those found by rank need the
  * least of it, and with anchors every pass has to find these again. */

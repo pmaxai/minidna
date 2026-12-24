@@ -29,6 +29,7 @@ typedef struct {
 typedef struct {
     int letters; /* per word */
     int step;
+    bool again; /* with a second look */
 } BoundsShape;
 
 typedef struct {
@@ -88,10 +89,9 @@ static void look_with(const Scan *c, const Group *group, bool right, int64_t fro
     int64_t i = 0;
     for (; right && i < n && from + place[i] < LEAST_FROM; i++)
         for (int x = 0; x < group->count; x++) compare_later(c, batch, group->query[x], from + place[i], found);
-    int64_t before = right ? BOUNDS_WORDS * group->bounds.letters : 0;
     for (int64_t some; i < n; i += some) {
         some = min64(n - i, BLOCK);
-        int64_t left = bounds_look(&group->bounds, c->g->packed, from - before, place + i, some, c->level, may);
+        int64_t left = bounds_look(&group->bounds, c->g->packed, from, place + i, some, c->level, may);
         for (int64_t j = 0; j < left; j++)
             for (uint64_t x = may[j].queries; x; x &= x - 1) compare_later(c, batch, group->query[__builtin_ctzll(x)], from + may[j].place, found);
     }
@@ -131,37 +131,46 @@ static void do_chunk(void *ctx, int64_t task, int worker) {
 
 /* --- how long it takes ---------------------------------------------------- */
 /* Nanoseconds, by cpu_level(): finding the exact letters, per letter of the genome; looking at a place, by letters per
- * word and queries per group; comparing one query; and per byte of the tables for making
+ * word and queries per group, and once more; comparing one query; and per byte of the tables for making
  * them. With several groups their tables have to be loaded into the second cache again and again. */
 static const double FIND[CPU_LEVELS] = {.34, .34, .21, .14, .07};
 static const double LOOK[2][3][CPU_LEVELS] = {{{5.2, 3.3, 3.3, 3.6, 3.6}, {9, 5.3, 3.3, 3.5, 3.5}, {17, 8.4, 5.1, 3.7, 3.7}},
                                               {{5.8, 3.7, 3.7, 3.9, 3.9}, {9.7, 6.2, 4.5, 4.7, 4.7}, {15, 8.7, 6, 5.5, 5.5}}};
+static const double LOOK_AGAIN[3][CPU_LEVELS] = {{6.3, 3.7, 3.6, 3.7, 3.7}, {11, 5.8, 4, 4, 4}, {17.5, 9, 7, 6, 6}};
 static const double COMPARE[CPU_LEVELS] = {48, 48, 32, 22, 20}, MAKE[CPU_LEVELS] = {2.3, 2.3, 1.4, 1, 1}, AGAIN[2] = {1.25, 1.6}, FIXED = 40000;
 
-/* Looking at so many places, with `count` queries of which `passes` pass on average. */
-static double places_time(double places, int64_t count, double passes, BoundsShape s) {
+/* How many of the queries pass at a place, on average: after one look, and at last. */
+typedef struct {
+    double first, last;
+} Passes;
+
+/* Looking at so many places with `count` queries. */
+static double places_time(double places, int64_t count, Passes passes, BoundsShape s) {
     int level = cpu_level();
     /* in real genomes more pass than in random ones, which hardly matters if there are few places */
-    double time = places * passes * COMPARE[level] * (s.step ? 1.35 : 1), again = count > BOUNDS_QUERIES && !s.step ? AGAIN[s.letters - BOUNDS_LEAST_LETTERS] : 1;
-    for (; count > 0; count -= BOUNDS_QUERIES) {
-        int size = count <= 16 ? 0 : count <= 32 ? 1 : 2;
+    double time = places * passes.last * COMPARE[level], again = count > BOUNDS_QUERIES && !s.step ? AGAIN[s.letters - BOUNDS_LEAST_LETTERS] : 1;
+    for (int64_t left = count; left > 0; left -= BOUNDS_QUERIES) {
+        int size = left <= 16 ? 0 : left <= 32 ? 1 : 2;
         time += places * again * LOOK[s.letters - BOUNDS_LEAST_LETTERS][size][level];
-        time += (double)((size_t)BOUNDS_WORDS * 16 << size << 2 * s.letters) * MAKE[level];
+        time += (double)bounds_size(16 << size, s.letters, s.again) * MAKE[level];
+        if (s.again) time += places * again * (1 - exp(-passes.first * (double)min64(left, BOUNDS_QUERIES) / (double)count)) * LOOK_AGAIN[size][level];
     }
     return time;
 }
 
 static double time_with(const Genome *g, const Query *q, int64_t n, int64_t k, BoundsShape s) {
     int64_t count[2] = {0, 0};
-    double passes[2] = {0, 0}, last = 0, time = FIXED;
+    double time = FIXED;
+    Passes passes[2] = {{0}}, now = {0};
     for (int64_t i = 0; i < n; i++) {
         if (!i || !seeds_alike(&q[i], &q[i - 1])) {
             double letters = 0;
             for (int64_t j = q[i].exact_start; j < q[i].m - q[i].exact_end; j++) letters += letter_weight(&q[i], j);
-            last = bounds_guess(letters, k, s.letters, s.step ? s.step - 1 : 0);
+            now.first = bounds_guess(letters, k, s.letters, s.step ? s.step - 1 : 0, false);
+            now.last = s.again ? bounds_guess(letters, k, s.letters, s.step ? s.step - 1 : 0, true) : now.first;
         }
         int side = !s.step && q[i].anchor.right;
-        count[side]++, passes[side] += last;
+        count[side]++, passes[side].first += now.first, passes[side].last += now.last;
     }
     if (s.step) return time + places_time((double)g->letters / s.step, count[0], passes[0], s);
     for (int side = 0; side < 2; side++)
@@ -171,7 +180,7 @@ static double time_with(const Genome *g, const Query *q, int64_t n, int64_t k, B
 
 /* The fastest shape. letters = 0: these queries can't be found this way. */
 static BoundsShape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k, double *time) {
-    static const BoundsShape shapes[] = {{6, 1}, {7, 1}, {6, 2}, {7, 2}, {6, 4}, {7, 4}};
+    static const int steps[] = {1, 2, 4};
     BoundsShape best = {0};
     *time = INFINITY;
     if (k > BOUNDS_MOST_ERRORS) return best;
@@ -181,8 +190,8 @@ static BoundsShape choose_shape(const Genome *g, const Query *q, int64_t n, int6
         if (q[i].m > 32) return best;
         shortest = min64(shortest, q[i].m);
     }
-    for (size_t i = 0; i < sizeof shapes / sizeof *shapes; i++) {
-        BoundsShape s = shapes[i];
+    for (int i = 0; i < 12; i++) {
+        BoundsShape s = {BOUNDS_LEAST_LETTERS + i % 2, steps[i / 4], i / 2 % 2};
         if (exact && s.step > 1) break;
         if (exact) s.step = 0;
         if (s.step > shortest - k) break; /* a hit has to reach over one of the places */
@@ -205,15 +214,17 @@ static void make_tables(void *ctx, int64_t task, int worker) {
     Group *group = task < c->groups[0] ? &c->group[0][task] : &c->group[1][task - c->groups[0]];
     const Query *q[BOUNDS_QUERIES];
     for (int i = 0; i < group->count; i++) q[i] = &c->q[group->query[i]];
-    group->bounds = bounds_make(q, group->count, c->k, c->shape.letters, c->shape.step ? c->shape.step - 1 : 0, c->level);
+    group->bounds = bounds_make(q, group->count, c->k, c->shape.letters, c->shape.step ? c->shape.step - 1 : 0, c->shape.again, c->level);
 }
 
-/* For tests and measurements: MINIDNA_WORDS=LETTERS,STEP, if that is possible here. */
+/* For tests and measurements: MINIDNA_WORDS=LETTERS,STEP[,0], if that is possible here; 0: without the second look. */
 static BoundsShape given_or(BoundsShape chosen, const Query *q, int64_t n, int64_t k) {
     const char *given = setting("MINIDNA_WORDS");
     BoundsShape s;
-    if (!given || sscanf(given, "%d,%d", &s.letters, &s.step) < 2 || s.letters < BOUNDS_LEAST_LETTERS || s.letters > BOUNDS_MOST_LETTERS) return chosen;
-    if (!chosen.step) return (BoundsShape){s.letters, 0};
+    int again = 1;
+    if (!given || sscanf(given, "%d,%d,%d", &s.letters, &s.step, &again) < 2 || s.letters < BOUNDS_LEAST_LETTERS || s.letters > BOUNDS_MOST_LETTERS) return chosen;
+    s.again = again;
+    if (!chosen.step) return (BoundsShape){s.letters, 0, s.again};
     for (int64_t i = 0; i < n; i++)
         if (s.step > q[i].m - k) return chosen;
     return s.step == 1 || s.step == 2 || s.step == 4 ? s : chosen;
@@ -239,7 +250,7 @@ void scan_bounds(const Genome *g, const Query *q, int64_t n, const SearchOptions
         }
     }
     run_tasks(o->threads, c.groups[0] + c.groups[1], make_tables, &c);
-    trace("bounds: words of %d letters at every %d. position, tables for %lld + %lld groups", shape.letters, shape.step, (long long)c.groups[0], (long long)c.groups[1]);
+    trace("bounds: words of %d letters at every %d. position, %s, tables for %lld + %lld groups", shape.letters, shape.step, shape.again ? "two looks" : "one look", (long long)c.groups[0], (long long)c.groups[1]);
     c.chunk = o->piece ? (o->piece + 63) / 64 * 64 : !shape.step && max64(c.groups[0], c.groups[1]) > 1 ? LONG_CHUNK : CHUNK;
     c.found = xcalloc((size_t)o->threads, sizeof *c.found);
     run_tasks(o->threads, (g->letters + c.chunk - 1) / c.chunk, do_chunk, &c);

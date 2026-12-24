@@ -72,12 +72,12 @@ int main(void) {
         static bool fits[PLACES][QUERIES];
         for (int p = 0; p < PLACES; p++)
             for (int i = 0; i < n; i++) fits[p][i] = real_cost(&q[i], place[p], slack) <= k;
-        for (int letters = BOUNDS_LEAST_LETTERS; letters <= BOUNDS_MOST_LETTERS; letters++) {
+        for (int letters = BOUNDS_LEAST_LETTERS; letters <= BOUNDS_MOST_LETTERS; letters++) for (int again = 0; again < 2; again++) {
             uint64_t want[PLACES] = {0};
             for (int level = 0; level <= cpu_level(); level++) {
-                Bounds b = bounds_make(list, n, k, letters, slack, level);
+                Bounds b = bounds_make(list, n, k, letters, slack, again, level);
                 BoundsFound found[PLACES + 1];
-                int64_t count = bounds_look(&b, packed, right ? -BOUNDS_WORDS * letters : 0, place, PLACES, level, found);
+                int64_t count = bounds_look(&b, packed, 0, place, PLACES, level, found);
                 uint64_t got[PLACES] = {0};
                 for (int64_t i = 0; i < count; i++) got[(found[i].place - FIRST) / APART] = found[i].queries;
                 if (!level) memcpy(want, got, sizeof want);
