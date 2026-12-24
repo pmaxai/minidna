@@ -45,7 +45,7 @@ None. Pick from "Next".
 None. `tests/bench.py --human` needs more memory than this machine has (EXPERIMENTS.md, "Goal S6").
 
 ## Reflection (latest only; older ones in docs/history.md)
-2026-12-24, run 10, after 9 commits and 2 merged branches. Deep checks clean: all tests in both builds, 10 or more random seeds in each build, clang, 12 minutes of fuzzing (28,000 runs, 16,000 compared), no wrong hit in what was merged; `tools/compare.py` faster in all 30 searches, `tools/sweep.py` `auto` behind in 3 of 61 cases by up to 19%.
+2026-12-24, run 10, after 9 commits and 2 merged branches. Deep checks clean: all tests in both builds, 10 or more random seeds in each build, clang, 19 minutes of fuzzing (46,000 runs, 27,000 compared), no wrong hit in what was merged; `tools/compare.py` faster in all 30 searches, `tools/sweep.py` `auto` behind in 1 of 61 cases by 22%.
 - **Helped most:** counting steps per cell before writing code. Myers' algorithm on 32 lanes does 26 cells per step, one bit per lane 70; a prototype of 40 lines confirmed it in ten minutes. The oldest way (compute everything) is now faster than seeds for many errors.
 - **Also:** asking what is in a number. "Verified" contained 18 ms of printing; the time of `planes` for one pattern was half loading from memory.
 - **Wasted time:** three commands that ran into the time limit (the unit tests take 3.5 minutes now, all tests in both builds 5).
