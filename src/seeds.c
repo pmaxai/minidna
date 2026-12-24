@@ -128,25 +128,82 @@ static void list_anchored(Seeds *out, const Query *q, const Part *p, int64_t num
 /* Up to how many letters before the part its words begin. */
 static int ahead_of(const Part *p) { return p->skip < 0 ? -p->skip : 0; }
 
+/* The words that begin at offset o of the part, with any errors that it may have. */
+static void list_offset(Seeds *out, const Query *q, const Part *p, SeedRef ref, int o, Shape s) {
+    Lister l = {.out = out, .ref = ref, .errors = p->errors, .letters = s.letters, .open = s.open};
+    int before = o < 0 ? -o : 0; /* letters of the word that stand before the part */
+    /* without errors only the letters from the offset on are needed */
+    int inside = o + before, from = p->errors ? 0 : (int)min64(inside, p->len), len = (int)min64(p->len - from, 62);
+    l.set = q->set + p->start + from;
+    l.packed = q->plain ? q->packed : NULL;
+    l.at = p->start + from;
+    l.len = len;
+    set_masks(&l);
+    set_exact(&l, q, p->start + from);
+    uint64_t state[SEED_MAX_ERRORS + 1] = {0};
+    for (int d = 0; d <= p->errors; d++)
+        for (int i = (int)max64(inside - from - d, 0); i <= min64(inside - from + d, len); i++)
+            if (i || inside == from) state[d] |= 1ull << i;
+    for (uint32_t any = 0; any < 1u << 2 * before; any++) extend(&l, state, before, any);
+}
+
+/* The same words, but five times as fast, for one error and words inside of the part: the letters themselves, then with one of
+ * them changed, missing or followed by an extra one. Most words of most searches are of this kind. */
+static bool one_error_fits(const Query *q, const Part *p, int o, Shape s) {
+    return p->errors == 1 && q->plain && !query_has_exact(q) && !s.open && s.letters > 1 && o >= 0 && o + s.letters <= p->len;
+}
+
+/* Whether word and w differ in more than one letter; else it is listed already. */
+static inline bool is_new(uint32_t word, uint32_t w) {
+    uint32_t other = word ^ w;
+    other = (other | other >> 1) & 0x55555555u;
+    return (other & (other - 1)) != 0;
+}
+
+static void list_one_error(Seeds *out, const Query *q, const Part *p, SeedRef ref, int o, Shape s) {
+    const int n = s.letters;
+    const uint32_t mask = n == 16 ? ~0u : (1u << 2 * n) - 1;
+    const uint64_t text = genome_letters29(q->packed, p->start + o);
+    const uint32_t word = (uint32_t)text & mask;
+    out->s = grow(out->s, &out->cap, out->count + 1 + 3 * n + 4 * n + 4 * n + 1, sizeof(Seed));
+    Seed *to = out->s + out->count;
+    ref.letters = n & 31, ref.errors = 0;
+    *to++ = (Seed){word, ref};
+    ref.errors = 1;
+    for (int i = 0; i < n; i++)
+        for (uint32_t c = 1; c < 4; c++) *to++ = (Seed){word ^ c << 2 * i, ref};
+#define LETTER(x, i) ((uint32_t)((x) >> 2 * (i)) & 3)
+    /* No branches on the letters, which can't be guessed. An extra letter like the one before it is the same as one further
+     * in front, so only the first of those counts; before the part's first letter none is needed (see extend). */
+    const int first = o ? 0 : 1;
+    for (int i = first; i < n; i++) {
+        const uint32_t low = word & ((1u << 2 * i) - 1), high = (word ^ low) << 2, before = i > first ? LETTER(word, i - 1) : 4;
+        for (uint32_t c = 0; c < 4; c++) {
+            const uint32_t w = (low | c << 2 * i | high) & mask;
+            *to = (Seed){w, ref};
+            to += is_new(word, w) & (c != before);
+        }
+    }
+    /* If a letter is missing, the one behind the word gets into it: at the end of the part any. */
+    const bool any = o + n == p->len;
+    for (uint32_t c = 0; c < (any ? 4 : 1); c++) {
+        const uint64_t longer = any ? word | (uint64_t)c << 2 * n : text & ((1ull << (2 * n + 2)) - 1);
+        bool twos = true; /* from letter i on, each one is like the last but one: then an extra letter gives the same word */
+        for (int i = n - 1; i >= 0; i--) {
+            const uint32_t low = word & ((1u << 2 * i) - 1), w = low | ((uint32_t)(longer >> 2) & mask & ~((1u << 2 * i) - 1));
+            if (i + 1 < n) twos &= LETTER(longer, i + 2) == LETTER(longer, i);
+            *to = (Seed){w, ref};
+            to += is_new(word, w) & (LETTER(longer, i) != LETTER(longer, i + 1)) & !(twos & (i > 0 || o));
+        }
+    }
+#undef LETTER
+    out->count = to - out->s;
+}
+
 static void list_part(Seeds *out, const Query *q, const Part *p, int64_t number, Shape s) {
-    int letters = s.letters;
     for (int o = p->skip; o < p->skip + s.step; o++) {
-        Lister l = {.out = out, .errors = p->errors, .letters = letters, .open = s.open};
-        l.ref.part = (uint32_t)number & (SEEDS_MOST_PARTS - 1), l.ref.offset = (uint32_t)(o + ahead_of(p)) & 63;
-        int before = o < 0 ? -o : 0; /* letters of the word that stand before the part */
-        /* without errors only the letters from the offset on are needed */
-        int inside = o + before, from = p->errors ? 0 : (int)min64(inside, p->len), len = (int)min64(p->len - from, 62);
-        l.set = q->set + p->start + from;
-        l.packed = q->plain ? q->packed : NULL;
-        l.at = p->start + from;
-        l.len = len;
-        set_masks(&l);
-        set_exact(&l, q, p->start + from);
-        uint64_t state[SEED_MAX_ERRORS + 1] = {0};
-        for (int d = 0; d <= p->errors; d++)
-            for (int i = (int)max64(inside - from - d, 0); i <= min64(inside - from + d, len); i++)
-                if (i || inside == from) state[d] |= 1ull << i;
-        for (uint32_t any = 0; any < 1u << 2 * before; any++) extend(&l, state, before, any);
+        const SeedRef ref = {.part = (uint32_t)number & (SEEDS_MOST_PARTS - 1), .offset = (uint32_t)(o + ahead_of(p)) & 63};
+        (one_error_fits(q, p, o, s) ? list_one_error : list_offset)(out, q, p, ref, o, s);
     }
 }
 
@@ -241,7 +298,7 @@ static void join_share(void *ctx, int64_t task, int worker) {
 }
 
 void seeds_list_all(Seeds *out, Seeds *anchored, const Query *q, const Cut *cut, int64_t from, int64_t to, int64_t k, Shape s, int threads) {
-    enum { WORTH = 20000 }; /* words, which take about 0.4 ms */
+    enum { WORTH = 20000 /* words, which take about 0.4 ms */ };
     double words = 0;
     for (int64_t i = from; i < to; i++) words += cut[i].words + cut[i].anchor_words;
     if (threads < 2 || words < WORTH || to - from < 2) {

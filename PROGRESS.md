@@ -4,7 +4,7 @@ Updated: 2026-12-24 (run 12)
 ## Session
 Focus: speed and ideas | since: 2026-12-23
 Proposals: none waiting
-Last run: unfinished: run 12 goes on with the first point of "Next"
+Last run: finished (run 12)
 
 ## Status
 stage1 155/155 | stage2 123/123 | stage3 105/105 | stage4 104/104 | stage5 104/104 | stage6 100/100 | stage7 100/100 | stage8 20/20 | stage9 201/201 | stage10 189/189
@@ -16,6 +16,7 @@ Benchmarks: README.md, perf/results.csv; `tools/compare.py` for a wider comparis
 None. Pick from "Next".
 
 ## Done (latest 10, newest first)
+- Words with one error listed directly, many seeds sorted roughly before the table is made: 60 reads of 5000 letters 8% errors in *E. coli*, listing, table and scan 120 -> 77 ms.
 - Exact parts that their word holds completely are not compared again: *E. coli*, 300 reads of 1000 letters 120 errors, scan 335 -> 163 ms.
 - Starts of single hits of long queries without the band: 60 reads of 5000 letters 8% errors, best hits, verifying 65 -> 34 ms.
 - Library, one text at a time (`text.c`): patterns of up to 1024 letters have the quick look, too, by sections, and exact costs are only computed where it found something: 100 letters 4 errors, texts of 200 letters without a hit 4.9 -> 0.36 us; 23 letters 3 errors, 2000 letters with a hit 11 -> 3.2.
@@ -25,10 +26,9 @@ None. Pick from "Next".
 - Two threads: a new thread begins on another processor, and `planes` shares out queries, too: 10 million letters, 300 letters 80 errors 11.3 -> 6.6 ms, 6000 letters 1700 errors 197 -> 101.
 - Choosing a method for many errors takes a third of the time: 30,000 letters, 300 letters 60 errors with an index 259 -> 189 us.
 - `planes` for queries of up to 16384 letters: 10 million letters, 6000 letters 1700 errors 612 -> 199 ms. `lanes` stays: up to 4 times faster for long queries in short genomes.
-- In short genomes (up to 0.5 million letters) `planes` may use narrower vectors, and `nibbles` is no longer overcharged: 0.4 million letters in memory, 23 letters 3 errors 128 -> 59 us.
 
 ## Next (at most 10)
-- Reads of 1000 to 5000 letters with 8-15% errors, many at once: with 1 to 3 million words, listing them and building the table take 100 of 150 ms (60 reads of 5000 letters in *E. coli*). No tool of ours measures such reads yet; `tools/sweep.py` should.
+- Reads of 1000 to 5000 letters with 8-15% errors, many at once: making the table of 1 to 3 million words is now the largest of the three steps (30 to 50 ms, single-threaded sorting included). No tool of ours measures such reads yet; `tools/sweep.py` should.
 - `bounds` with the index: the places of exact letters are not in it, but the survivors of a first word could be; only an idea.
 - In `bounds`, comparing one query still costs about 20 ns. A hit begins right at the exact letters (or up to 3 letters before the place), so a band of 16 diagonals would do: 32 queries at once in 16-bit lanes instead of 16. Now only 1/3 to 1/5 as many are compared, so it would save less than before.
 - The numbers of `LOOK_AGAIN` for AVX2 and SSE come from this Xeon.
@@ -45,11 +45,11 @@ None. Pick from "Next".
 None. `tests/bench.py --human` needs more memory than this machine has (EXPERIMENTS.md, "Goal S6").
 
 ## Reflection (latest only; older ones in docs/history.md)
-2026-12-24, run 12, after 3 commits. Deep checks clean: all tests in both builds, 8 random seeds (3 in the checking build), clang (gcc-12 is not installed here), 16 minutes of fuzzing in four parts (39,000 runs, 23,000 compared).
+2026-12-24, run 12, after 4 commits. Deep checks clean: all tests in both builds, 8 random seeds (3 in the checking build), clang (gcc-12 is not installed here), 18 minutes of fuzzing in five parts (44,000 runs, 26,000 compared).
 - **Helped most:** kinds of search that no benchmark has: long reads with 8-15% errors, and only the best hits instead of `--all`. Two old rules were wrong for them, each measured only with short patterns.
 - **Expected against real time:** the trace prints both. Where they differed most (99 and 335 ms) the model was not wrong, the code did needless work. Look there first.
 - **Tests that cannot fail:** three wrong versions of `text.c`, made on purpose, showed that the random test of the library noticed none of the subtle mistakes. Now it has matches with exactly k errors, spread evenly or all on one side. One mutant (the end of the window without the k letters more) is still only found by a longer run with such cases.
 - **Wasted time:** little; single timings on this machine vary by up to 50%, so only medians of alternating runs count.
 - **Failures:** none, no wrong hit in any step.
 - **Would teach most next:** a machine with more than two threads, a real genome with `tools/human.py`, an AMD processor.
-- **Plan:** (1) reads with 8-15% errors in `tools/sweep.py`, (2) listing words and building the table for millions of words (100 of 150 ms for 60 reads of 5000 letters), (3) one pass for both strands of a batch, (4) next letters in the free bits of the index.
+- **Plan:** (1) reads with 8-15% errors in `tools/sweep.py`, (2) the table for millions of words, also on several threads, (3) one pass for both strands of a batch, (4) next letters in the free bits of the index.

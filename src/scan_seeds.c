@@ -202,7 +202,23 @@ double scan_seeds_time(const Genome *g, const Query *q, int64_t n, int64_t k, do
 }
 
 /* --- the table ------------------------------------------------------------ */
-static Table make_table(const Seeds *s, int letters, int step, int threads) {
+/* Puts seeds whose words end alike beside each other: those are neighbours in every table that goes by the word
+ * itself, so making one of many seeds then stays inside of the caches. */
+static void sort_roughly(Seeds *s, int letters) {
+    enum { GROUPS = 256 };
+    const int shift = 2 * letters - 8;
+    int64_t at[GROUPS] = {0}, before = 0;
+    for (int64_t i = 0; i < s->count; i++) at[s->s[i].word >> shift]++;
+    for (int g = 0; g < GROUPS; g++) before += at[g], at[g] = before - at[g];
+    Seed *sorted = xmalloc((size_t)s->count * sizeof *sorted);
+    for (int64_t i = 0; i < s->count; i++) sorted[at[s->s[i].word >> shift]++] = s->s[i];
+    xfree(s->s);
+    s->s = sorted, s->cap = s->count;
+}
+
+static Table make_table(Seeds *s, int letters, int step, int threads) {
+    enum { WORTH_SORTING = 500000 };
+    if (s->count > WORTH_SORTING && letters >= MIN_LETTERS && ranks_fit(s->count, letters)) sort_roughly(s, letters);
     int bits = MIN_BITS; /* 32 per word, but only 16 where the table is larger than half of the second cache */
     while (bits < MAX_BITS && s->count << (bits < LARGE_BITS ? 5 : 4) > 1ll << bits) bits++;
     Table t = {.ranked = ranks_fit(s->count, letters), .factor = WORD_HASH, .shift = 32 - bits, .shift_second = 27 - bits};
