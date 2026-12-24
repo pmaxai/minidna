@@ -200,10 +200,19 @@ static void list_one_error(Seeds *out, const Query *q, const Part *p, SeedRef re
     out->count = to - out->s;
 }
 
+/* Without errors there is one word at each offset inside of the part. */
+static bool one_word_fits(const Query *q, const Part *p, int o, Shape s) { return !p->errors && q->plain && o >= 0 && o + s.letters <= p->len; }
+
+static void list_one_word(Seeds *out, const Query *q, const Part *p, SeedRef ref, int o, Shape s) {
+    ref.letters = s.letters & 31;
+    out->s = grow(out->s, &out->cap, out->count + 1, sizeof *out->s);
+    out->s[out->count++] = (Seed){(uint32_t)(genome_letters29(q->packed, p->start + o) & ((1ull << 2 * s.letters) - 1)), ref};
+}
+
 static void list_part(Seeds *out, const Query *q, const Part *p, int64_t number, Shape s) {
     for (int o = p->skip; o < p->skip + s.step; o++) {
         const SeedRef ref = {.part = (uint32_t)number & (SEEDS_MOST_PARTS - 1), .offset = (uint32_t)(o + ahead_of(p)) & 63};
-        (one_error_fits(q, p, o, s) ? list_one_error : list_offset)(out, q, p, ref, o, s);
+        (one_word_fits(q, p, o, s) ? list_one_word : one_error_fits(q, p, o, s) ? list_one_error : list_offset)(out, q, p, ref, o, s);
     }
 }
 
@@ -219,6 +228,25 @@ static Block make_block(const Query *q, const Part *p, const Part *block) {
         b.rows.high[code] = m == 64 ? letters : letters << (64 - m) | ((1ull << (64 - m)) - 1);
     }
     return b;
+}
+
+/* Room for so many parts and words more, at once instead of bit by bit. */
+static void reserve(Seeds *out, int64_t parts, double words, bool blocks) {
+    parts += out->parts;
+    out->s = grow(out->s, &out->cap, out->count + (int64_t)words, sizeof *out->s);
+    out->section = grow(out->section, &out->section_cap, parts, sizeof *out->section);
+    out->part = grow(out->part, &out->part_cap, parts, sizeof *out->part);
+    if (blocks) out->block = grow(out->block, &out->block_cap, parts, sizeof *out->block);
+}
+
+static void reserve_for(Seeds *out, const Query *q, const Cut *cut, int64_t from, int64_t to) {
+    int64_t parts = 0, words = 1;
+    double listed = 0;
+    for (int64_t i = from; i < to; i++) {
+        parts += cut[i].parts, listed += cut[i].words;
+        if (cut[i].parts) words = max64(words, q[i].words);
+    }
+    if (parts) reserve(out, parts, listed, words > 1);
 }
 
 void seeds_list(Seeds *out, Seeds *anchored, const Query *q, uint32_t index, int64_t k, Cut cut, Shape s) {
@@ -276,8 +304,9 @@ static void list_share(void *ctx, int64_t task, int worker) {
     (void)worker;
     const Job *j = ctx;
     Seeds *list = j->share[task].list;
-    int64_t n = j->to - j->from, end = j->from + n * (task + 1) / j->shares;
-    for (int64_t i = j->from + n * task / j->shares; i < end; i++)
+    int64_t n = j->to - j->from, begin = j->from + n * task / j->shares, end = j->from + n * (task + 1) / j->shares;
+    reserve_for(list, j->q, j->cut, begin, end);
+    for (int64_t i = begin; i < end; i++)
         if (j->cut[i].parts) seeds_list(&list[0], &list[1], &j->q[i], (uint32_t)i, j->k, j->cut[i], j->shape);
 }
 
@@ -302,6 +331,7 @@ void seeds_list_all(Seeds *out, Seeds *anchored, const Query *q, const Cut *cut,
     double words = 0;
     for (int64_t i = from; i < to; i++) words += cut[i].words + cut[i].anchor_words;
     if (threads < 2 || words < WORTH || to - from < 2) {
+        reserve_for(out, q, cut, from, to);
         for (int64_t i = from; i < to; i++)
             if (cut[i].parts) seeds_list(out, anchored, &q[i], (uint32_t)i, k, cut[i], s);
         return;

@@ -153,13 +153,17 @@ Section section_make(const Query *q, int64_t start, int64_t end, int errors, int
     bool behind = hi - end >= start - lo;
     int64_t m = min64(behind ? hi - end : start - lo, SECTION_LETTERS), first = behind ? end : start - m;
     s.match = ((1ull << (SECTION_LETTERS - m)) - 1) * 0x0001000100010001ull; /* always matching keeps unused rows at 0 */
-    int saying = 0;
-    for (int64_t i = 0; i < m; i++) {
-        uint8_t set = q->set[first + i];
-        saying += !(set & (set - 1));
-        for (int c = 0; c < 4; c++)
-            if (set >> c & 1) s.match |= 1ull << (16 * c + SECTION_LETTERS - m + i);
+    /* Straight from the masks of the query: there may be hundreds of thousands of sections, and a loop over the
+     * letters can't guess any of them. */
+    uint64_t once = 0, twice = 0;
+    for (int c = 0; m && c < 4; c++) {
+        const uint64_t *eq = q->eq + c * q->words + first / 64;
+        const int shift = (int)(first % 64);
+        uint64_t letters = (eq[0] >> shift | (shift + m > 64 ? eq[1] << (64 - shift) : 0)) & ((1ull << m) - 1);
+        twice |= once & letters, once |= letters;
+        s.match |= letters << (16 * c + SECTION_LETTERS - m);
     }
+    const int saying = (int)m - __builtin_popcountll(twice);
     if (saying <= k - errors || chance_of(saying, k - errors) > MOST) return (Section){0}; /* for words with all errors */
     /* Up to there the text may have shifted by the errors in the part, or by k. */
     s.from = (int32_t)(first - (behind ? errors : k));

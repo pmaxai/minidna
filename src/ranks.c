@@ -5,6 +5,8 @@
 #include "word_filter.h"
 #include <string.h>
 
+enum { RANKS_TOGETHER = 256 }; /* places looked up at once: what is fetched ahead for them has to stay in the first cache */
+
 bool ranks_fit(int64_t n, int letters) {
     /* with few seeds, emptying and adding up the bits would take longer than the lookups;
      * the place of a list has 25 bits, and there may be twice as many entries as seeds */
@@ -148,11 +150,21 @@ void ranks_free(Ranks *r) {
     xfree(r->lists);
 }
 
+/* The number of places that wait in the checker, held here so that it can stay in a register: read back from memory
+ * for every place it would be most of the work. */
+static inline void add_if(Checker *c, int *waiting, bool really, SeedRef ref, int64_t pos) {
+    if (*waiting == CHECK_BUFFER) c->waiting = CHECK_BUFFER, checker_flush(c), *waiting = 0;
+    c->ref[*waiting] = ref, c->pos[*waiting] = pos;
+    __builtin_prefetch(&c->seeds->section[ref.part]);
+    *waiting += really;
+}
+
 /* As in buckets.c: the seeds are fetched ahead, and nothing branches on whether
- * there is one or a list of them. */
-void ranks_look_up(const Ranks *r, Checker *check, const uint8_t *packed, int64_t from, const uint32_t *place, int64_t n) {
-    uint32_t rank[RANKS_MOST_PLACES + 1], at[RANKS_MOST_PLACES + 1];
+ * there is one or a list of them, or on how long a list is. */
+static void look_up_some(const Ranks *r, Checker *check, const uint8_t *packed, int64_t from, const uint32_t *place, int64_t n) {
+    uint32_t rank[RANKS_TOGETHER + 1], at[RANKS_TOGETHER + 1];
     int64_t left = 0, lists = 0;
+    int waiting = check->waiting;
     for (int64_t i = 0; i < n; i++) {
         uint32_t w = (uint32_t)genome_letters29(packed, from + place[i]) & r->mask;
         rank[left] = rank_of(r, w), at[left] = place[i];
@@ -163,18 +175,27 @@ void ranks_look_up(const Ranks *r, Checker *check, const uint8_t *packed, int64_
         SeedRef s = r->seed[rank[i]];
         uint32_t p = at[i];
         bool list = s.letters == RANKS_LIST;
-        checker_add_if(check, !list, (Seed){0, s}, from + p);
+        add_if(check, &waiting, !list, s, from + p);
         rank[lists] = place_of(s), at[lists] = p; /* now for lists: where they begin */
         lists += list;
+        __builtin_prefetch(&r->lists[list ? place_of(s) : 0]);
     }
-    for (int64_t i = 0; i < lists; i++) {
-        const SeedRef *s = &r->lists[rank[i]];
-        bool more;
-        do {
-            Seed now = {0, *s++};
-            more = now.ref.letters != RANKS_END;
-            now.ref.letters = r->letters;
-            checker_add(check, now, from + at[i]);
-        } while (more);
+    while (lists) { /* one more seed of every list that is not at its end */
+        int64_t rest = 0;
+        for (int64_t i = 0; i < lists; i++) {
+            const uint32_t next = rank[i], p = at[i];
+            SeedRef s = r->lists[next];
+            const bool more = s.letters != RANKS_END;
+            s.letters = r->letters;
+            add_if(check, &waiting, true, s, from + p);
+            rank[rest] = next + 1, at[rest] = p;
+            rest += more;
+        }
+        lists = rest;
     }
+    check->waiting = waiting;
+}
+
+void ranks_look_up(const Ranks *r, Checker *check, const uint8_t *packed, int64_t from, const uint32_t *place, int64_t n) {
+    for (int64_t i = 0; i < n; i += RANKS_TOGETHER) look_up_some(r, check, packed, from, place + i, min64(n - i, RANKS_TOGETHER));
 }

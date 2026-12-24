@@ -1,6 +1,6 @@
 /* seeds_list_all makes the same lists on one thread and on several, for queries
- * of different lengths, with and without exact letters. And the quick way to list the words with one error
- * finds the same ones as the usual way, each once. */
+ * of different lengths, with and without exact letters. And the quick ways to list the words with no or one error
+ * find the same ones as the usual way, each once. */
 #define seeds_list own_seeds_list /* the functions of seeds.c that nobody else sees */
 #define seeds_list_all own_seeds_list_all
 #define seeds_free own_seeds_free
@@ -58,7 +58,7 @@ static int by_word(const void *a, const void *b) {
     return (x->word > y->word) - (x->word < y->word);
 }
 
-static bool test_one_error(void) {
+static bool test_quick_ways(void) {
     Seeds usual = {0}, quick = {0};
     int64_t words = 0;
     bool right = true;
@@ -70,19 +70,19 @@ static bool test_one_error(void) {
         Query q;
         if (!patterns_add(&ps, "p", letters, m, false)) return false;
         query_make(&q, &ps.p[0], 0, rand() % 2);
-        const Part p = {.start = start, .len = 3 + rand() % 17, .errors = 1, .plain = true};
+        const Part p = {.start = start, .len = 3 + rand() % 17, .errors = rand() % 4 > 0, .plain = true};
         const Shape s = {.letters = 2 + rand() % (min64(p.len, 16) - 1), .step = 1};
         const int o = rand() % 2 ? 0 : rand() % (p.len - s.letters + 1);
         const SeedRef ref = {.part = 77, .offset = (uint32_t)o & 63};
-        right = one_error_fits(&q, &p, o, s);
+        right = p.errors ? one_error_fits(&q, &p, o, s) : one_word_fits(&q, &p, o, s);
         usual.count = quick.count = 0;
         list_offset(&usual, &q, &p, ref, o, s);
-        list_one_error(&quick, &q, &p, ref, o, s);
+        (p.errors ? list_one_error : list_one_word)(&quick, &q, &p, ref, o, s);
         qsort(usual.s, (size_t)usual.count, sizeof(Seed), by_word);
         qsort(quick.s, (size_t)quick.count, sizeof(Seed), by_word);
         right &= same_list(&usual, &quick);
         words += usual.count;
-        if (!right) printf("%.*s, part %d + %d, offset %d, words of %d: %lld, %lld\n", m, letters, start, p.len, o, s.letters, (long long)usual.count, (long long)quick.count);
+        if (!right) printf("%.*s, %d errors, part %d + %d, offset %d, words of %d: %lld, %lld\n", m, letters, p.errors, start, p.len, o, s.letters, (long long)usual.count, (long long)quick.count);
         query_free(&q), patterns_free(&ps);
     }
     seeds_free(&usual), seeds_free(&quick);
@@ -93,6 +93,6 @@ int main(void) {
     bool right = test(3, 0, (Shape){.letters = 12, .step = 4});
     right &= test(4, 0, (Shape){.letters = 12, .step = 1});
     right &= test(4, 3, (Shape){.letters = 11, .step = 1, .anchored = 10});
-    right &= test_one_error();
+    right &= test_quick_ways();
     return right ? 0 : 1;
 }

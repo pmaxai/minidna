@@ -33,12 +33,15 @@ static uint8_t set_of(int c, bool iupac) {
 }
 
 bool patterns_add(Patterns *ps, const char *name, const char *letters, int64_t n, bool iupac) {
+    enum { WORTH_A_TABLE = 256 }; /* letters */
     uint8_t *set = xmalloc((size_t)n);
+    uint8_t sets[256];
+    for (int c = 0; n > WORTH_A_TABLE && c < 256; c++) sets[c] = set_of(c, iupac);
     int64_t len = 0;
     for (int64_t i = 0; i < n; i++) {
         int c = (unsigned char)letters[i];
-        if (isspace(c)) continue;
-        set[len] = set_of(c, iupac);
+        set[len] = n > WORTH_A_TABLE ? sets[c] : set_of(c, iupac);
+        if (!set[len] && isspace(c)) continue;
         if (!set[len]) {
             xfree(set);
             const char *hint = !iupac && set_of(c, true) ? " (use --iupac for letters like N and R)" : "";

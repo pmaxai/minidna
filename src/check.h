@@ -61,6 +61,7 @@ static inline void checker_add_if(Checker *c, bool really, Seed seed, int64_t po
     if (c->waiting == CHECK_BUFFER) checker_flush(c);
     c->ref[c->waiting] = seed.ref, c->pos[c->waiting] = pos, c->word[c->waiting] = seed.word;
     c->waiting += really;
+    __builtin_prefetch(&c->seeds->section[seed.ref.part]);
 }
 static inline void checker_add(Checker *c, Seed seed, int64_t pos) { checker_add_if(c, true, seed, pos); }
 

@@ -15,6 +15,8 @@ static bool test(int letters, int n, int kinds) {
     static uint8_t packed[PADDED];
     static Seed s[MOST];
     static int count[MOST];
+    static Section section[MOST]; /* only fetched ahead */
+    const Seeds seeds = {.section = section};
     for (int i = 0; i < PADDED; i++) packed[i] = (uint8_t)rand();
     for (int i = 0; i < n; i++) { /* half of the words are in the genome, `kinds` make them repeat */
         int kind = rand() % kinds;
@@ -35,7 +37,7 @@ static bool test(int letters, int n, int kinds) {
         }
     for (uint32_t place = 0; place < LETTERS; place++) {
         /* with no more than fit into the checker's list, nothing is looked at yet */
-        Checker c = {.g = &g};
+        Checker c = {.g = &g, .seeds = &seeds};
         int here = 0;
         for (int i = 0; i < n; i++) count[i] = 0, here += s[i].word == word_at(packed, place, letters);
         if (here >= CHECK_BUFFER) continue;
