@@ -74,3 +74,13 @@
 - **Design:** fits. `scan_bounds.c` has two ways to list places (exact letters, every n-th letter) and one way to look at them.
 - **Would teach most next:** a real genome with `tools/human.py`; more than two threads; VBMI with `bounds`.
 - **Plan:** (1) comparing from the exact letters, (2) verify for very many hits, (3) `bounds` on level 4, (4) one pass for both strands of a batch, (5) a sample of the genome's words for the cost model.
+
+## Run 9
+2026-12-24, run 9, after 2 merged branches. Deep checks clean: all tests in both builds, 10 random seeds in each build, clang, 9 minutes of fuzzing (26,000 runs, 15,000 compared), no data races, the same hits as the program of run 8 in every comparison, also in 3.1 billion letters.
+- **Helped most:** counting before optimising. The plan was to compare faster; the count showed that 98 of 100 comparisons in `bounds` were for nothing, so a second cheap question saved more than a faster comparison could. The simulation (about 20 minutes with all prices) also found that one price of run 8 was wrong for many errors.
+- **Also:** the trace. `windows found` was a `qsort` of 3.6 million entries that took longer than verifying; nobody had looked, because it is small with few hits.
+- **Wasted time:** processes writing into one file at the same time (lines mixed up, the search for prices had to run again); three "regressions" that were noise. Repeat before looking for a cause.
+- **Failures that came back:** none, no wrong hit in any step.
+- **Design:** fits. `verify.c` (400 lines) now has three ways for small windows: `cells.c`, `costs.c` for longer queries, one by one. A band in `cells.c` could replace the second.
+- **Would teach most next:** a real genome with `tools/human.py`; more than two threads; an AMD processor.
+- **Plan:** (1) `cells.c` with a band for reads, (2) a band of 16 diagonals for comparing in `bounds`, (3) one pattern with many errors, (4) one pass for both strands of a batch, (5) a sample of the genome's words for the cost model.
