@@ -32,6 +32,8 @@ static Chosen fastest(const Genome *g, const Query *q, int64_t n, int64_t k) {
     if (lanes < ready_after(k)) return (Chosen){.find = scan_lanes, .time = lanes};
     scan_few_times(g, q, n, k, lanes, &nibbles, &triples);
     Chosen best = {.find = triples < nibbles ? scan_triples : scan_nibbles, .time = fmin(nibbles, triples)};
+    double bounds = scan_bounds_time(g, q, n, k);
+    if (bounds < best.time) best = (Chosen){.find = scan_bounds, .time = bounds};
     Shape shape;
     double seeds = scan_seeds_time(g, q, n, k, best.time, &shape);
     return seeds < best.time ? (Chosen){scan_seeds, seeds, shape} : best;
@@ -53,7 +55,7 @@ typedef struct {
     FindFn find;
 } Method;
 /* The first one is the default. */
-static const Method scans[] = {{"auto", find_fastest}, {"seeds", scan_seeds}, {"triples", scan_triples}, {"nibbles", scan_nibbles}, {"lanes", scan_lanes}, {"myers64", find_all}, {NULL, NULL}};
+static const Method scans[] = {{"auto", find_fastest}, {"seeds", scan_seeds}, {"triples", scan_triples}, {"nibbles", scan_nibbles}, {"lanes", scan_lanes}, {"bounds", scan_bounds}, {"myers64", find_all}, {NULL, NULL}};
 static const Method indexes[] = {{"words", NULL}, {"none", NULL}, {"always", NULL}, {NULL, NULL}};
 
 /* The method that the environment variable names, else the first one. */

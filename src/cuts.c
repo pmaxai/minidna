@@ -10,8 +10,7 @@ static double pow4(int64_t n) { return (double)(1ull << (2 * n)); }
 /* How many letters more a part with so many errors gets. */
 static double extra_letters(int64_t errors) { return errors <= 0 ? 0 : errors == 1 ? 3 : errors == 2 ? 5.5 : 7.5; }
 
-/* How much a letter of the query says: all of it, or less if it stands for several, nothing for N. */
-static double weight(const Query *q, int64_t i) {
+double letter_weight(const Query *q, int64_t i) {
     static const double by_choices[] = {1, 1, .5, .21, 0};
     return q->plain ? 1 : by_choices[__builtin_popcount(q->set[i])];
 }
@@ -99,7 +98,7 @@ static void cut_region(const Query *q, int64_t from, int64_t to, int64_t k, int 
         total += extra_letters(p[i].errors);
     }
     if (q->plain) letters = (double)(to - from);
-    else for (int64_t i = from; i < to; i++) letters += weight(q, i);
+    else for (int64_t i = from; i < to; i++) letters += letter_weight(q, i);
     double base = (letters - total) / parts, end = 0;
     if (base < 1) base = letters / parts, total = 0;
     for (int i = 0; i < parts; i++) {
@@ -108,7 +107,7 @@ static void cut_region(const Query *q, int64_t from, int64_t to, int64_t k, int 
         if (i == parts - 1) at = to;
         else if (q->plain) at = from + (int64_t)(end + .5);
         else /* an N between two parts goes to the first one, where it may be behind the word */
-            while (at < to && before + weight(q, at) <= end + .5) before += weight(q, at++);
+            while (at < to && before + letter_weight(q, at) <= end + .5) before += letter_weight(q, at++);
         p[i].len = (int32_t)(at - p[i].start);
         p[i].plain = q->plain || is_plain(q, &p[i]);
         if (s.open && i && p[i].plain && p[i - 1].plain && p[i].len == p[i - 1].len && p[i].errors == p[i - 1].errors) p[i].skip = p[i - 1].skip;

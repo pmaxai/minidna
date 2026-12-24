@@ -72,6 +72,8 @@ typedef struct {
     Part pair[SEED_MAX_PARTS], block[SEED_MAX_PARTS];
 } Groups;
 void cut_groups(const Query *q, int64_t k, const Cut *cut, const Part *p, Groups *g);
+/* How much a letter of the query says: 1, or less if it stands for several, nothing for N. */
+double letter_weight(const Query *q, int64_t i);
 /* The letters of the query's anchor. */
 static inline int64_t anchor_letters(const Query *q) { return q->anchor.right ? q->exact_end : q->exact_start; }
 #endif
