@@ -10,7 +10,7 @@ void scan_lanes(const Genome *g, const Query *q, int64_t n, const SearchOptions 
  * short genome it makes everything a window if that is faster. */
 double scan_lanes_time(const Genome *g, const Query *q, int64_t k);
 
-/* For all queries of up to 2048 letters (others go to scan_lanes), whatever the number of errors. */
+/* For all queries of up to 16384 letters (others go to scan_lanes), whatever the number of errors. */
 void scan_planes(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows);
 bool scan_planes_can(const Query *q);
 /* The time for one query like that of scan_lanes, and how much of it is saved for the others of a group of PLANES_TOGETHER. */

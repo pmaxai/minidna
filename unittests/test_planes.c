@@ -12,7 +12,7 @@ static int below(int n) {
     return (int)((state >> 33) % (uint64_t)n);
 }
 
-enum { LETTERS = 60000, MOST = 400, COLUMNS = 512 };
+enum { LETTERS = 60000, MOST = 400, LONG = 1 << 14, COLUMNS = 512 };
 
 int main(void) {
     int64_t hits = 0, groups = 0;
@@ -22,8 +22,10 @@ int main(void) {
     char *memory = xmalloc((size_t)(COLUMNS * 2 + COLUMNS / PLANES_GROUP) * PLANES_MOST_BYTES + PLANES_ALIGN);
     char *turned = memory + (PLANES_ALIGN - (uintptr_t)memory % PLANES_ALIGN) % PLANES_ALIGN, *hit = turned + COLUMNS * 2 * PLANES_MOST_BYTES;
     for (int round = 0; round < 800; round++) {
-        const int m = 1 + below(below(2) ? 40 : MOST), k = below(below(2) ? m : m / 4 + 1), often = 1 + below(2000);
-        char p[MOST];
+        const bool is_long = round % 40 == 0; /* then the columns are few, so hits need many errors */
+        const int m = is_long ? COLUMNS + 1 + below(LONG - COLUMNS) : 1 + below(below(2) ? 40 : MOST);
+        const int k = is_long ? m - 1 - below(COLUMNS / 2) : below(below(2) ? m : m / 4 + 1), often = 1 + below(2000);
+        static char p[LONG];
         for (int i = 0; i < m; i++) p[i] = "ACGT"[below(4)];
         for (int i = 0; i < LETTERS;) {
             if (below(often)) {

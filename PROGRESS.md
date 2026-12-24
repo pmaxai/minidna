@@ -1,10 +1,10 @@
 # Progress
-Updated: 2026-12-24 (run 10)
+Updated: 2026-12-24 (run 11)
 
 ## Session
 Focus: speed and ideas | since: 2026-12-23
 Proposals: none waiting
-Last run: finished (run 10)
+Last run: unfinished: run 11 is going on
 
 ## Status
 stage1 155/155 | stage2 123/123 | stage3 105/105 | stage4 104/104 | stage5 104/104 | stage6 100/100 | stage7 100/100 | stage8 20/20 | stage9 201/201 | stage10 189/189
@@ -13,9 +13,10 @@ Library: `./build.sh lib`, `src/minidna.h`, done.
 Benchmarks: README.md, perf/results.csv; `tools/compare.py` for a wider comparison with the rivals.
 
 ## Current task
-None. Pick from "Next".
+Choosing a method in genomes of 10,000 to 300,000 letters: `auto` seems to need longer than the search itself.
 
 ## Done (latest 10, newest first)
+- `planes` for queries of up to 16384 letters: 10 million letters, 6000 letters 1700 errors 612 -> 199 ms. `lanes` stays: up to 4 times faster for long queries in short genomes.
 - In short genomes (up to 0.5 million letters) `planes` may use narrower vectors, and `nibbles` is no longer overcharged: 0.4 million letters in memory, 23 letters 3 errors 128 -> 59 us.
 - Windows of all queries put in order by merging sorted runs: 200 patterns of 20 letters 5 errors 147 -> 44 ms.
 - **Scan method `planes`** (`planes.c`, `scan_planes.c`, `scan_letters.c`): the distance table with one bit per lane, 512 pieces of the genome at once. 3 to 5 times as fast as `lanes`: 100 million letters, 23 letters 6 errors 54 -> 22 ms, 100 letters 25 errors 86 -> 46, 64 patterns of 23 letters 6 errors 1.8 -> 1.15 s.
@@ -25,7 +26,6 @@ None. Pick from "Next".
 - `tools/sweep.py` also measures batches, with and without NGG: `auto` behind in 3 of 61 cases, by 0.4 ms or by noise.
 - **`cells.c`**: costs and starts of up to 32 small windows at once; survivors sorted by radix. 61 guides with NGG, 6 errors, 100 million letters: verifying 380 -> 98 ms, sorting 90 -> 25.
 - Cost model of the seed scan on processors with VBMI: a place costs 18 ns, not 23.
-- **`bounds` with a second look**: other word borders ask again before anything is compared. 64 patterns of 23 letters 6 errors 1.4 -> 1.05 s; 61 guides with NGG in 3.1 billion letters, 5 errors 3.9 -> 3.0 s, 6 errors 26.7 -> 10.4 (with `cells.c`).
 
 ## Next (at most 10)
 - `bounds` with the index: the places of exact letters are not in it, but the survivors of a first word could be; only an idea.

@@ -13,7 +13,7 @@
 #include <string.h>
 
 enum { LANE = 2048, /* letters per lane, more for long queries, so that the text turned around stays in the second cache */
-       MOST_LETTERS = 2048 /* of a query */ };
+       MOST_LETTERS = 1 << 14 /* of a query, so that a thread needs less than 40 MB */ };
 
 /* Memory of a thread. */
 typedef struct {

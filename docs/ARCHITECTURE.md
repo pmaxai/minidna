@@ -36,7 +36,7 @@ A search has two steps:
 
 | Area | Methods |
 |---|---|
-| `SCAN` | `auto` (`triples`, `nibbles`, `seeds`, `bounds` or `planes`, whichever should be fastest), `seeds`, `triples` (fast with AVX-512 VBMI), `nibbles` (all three use `planes` or `lanes` for patterns that seeds don't help), `bounds` (up to 32 letters and 10 errors, else `seeds`), `lanes`, `planes` (up to 2048 letters, else `lanes`), `myers64` (everything is a window) |
+| `SCAN` | `auto` (`triples`, `nibbles`, `seeds`, `bounds` or `planes`, whichever should be fastest), `seeds`, `triples` (fast with AVX-512 VBMI), `nibbles` (all three use `planes` or `lanes` for patterns that seeds don't help), `bounds` (up to 32 letters and 10 errors, else `seeds`), `lanes`, `planes` (up to 16384 letters, else `lanes`), `myers64` (everything is a window) |
 | `INDEX` | `words`, `none` (always scan), `always` (never scan where the index can be used; for tests) |
 
 For tests and measurements: `MINIDNA_CPU=plain`, `sse`, `avx2` or `avx512` (without VBMI) limits the instructions used, `MINIDNA_WORDS=LETTERS,STEP[,ANCHORED]` fixes the words of the seed scan (LETTERS 6 or 7 and STEP 1, 2 or 4 those of `bounds`; a third number 0 there: no second look), `MINIDNA_TRACE=1` prints the time of every step to stderr.
