@@ -95,6 +95,8 @@ Starting points, not a plan.
 
 Moved from the table, all default.
 
+- align: how far e errors lead on each diagonal (Ukkonen 1985, Myers 1986) instead of a banded table; equal letters 8 at a time. 114,000 hits of 80 letters 5 errors with `--align` 473 -> 60 ms (3.6 -> 0.4 us each), 8900 of 1000 letters 40 errors 2490 -> 52. (run 10)
+- print: lines written straight into the buffer, names measured once, two digits at a time. 227,000 hits: 18 -> 4 ms. (run 10)
 - index: cost of a place grows with the genome (4 ns per doubling from 32 MB on): the choice between index and scan was wrong by up to a factor of 2.7 at 3.1 billion letters (default). 3100m letters with repeats, 61 guides with NGG: 2 errors with the index file 1.2 -> 0.9 s, 4 errors 16.3 -> 3.0 (mostly thanks to the faster scan); ten guides with 3 errors 0.73 -> 0.61. (run 6)
 - check: the first look at 32 places loads all that belongs to 8 of them with gathers (AVX-512) (default there). 1000 guides 209 -> 192 ms, with 4 errors 1615 -> 1480, 100 letters 25 errors 57 -> 50. Dropped: the same for `ranks_look_up` (25-35% slower: 8 loads wait for the slowest one, and nothing is fetched ahead), and only for the ranks (10-20% slower). (run 6)
 - scan: words listed and looked-up tables made on all threads: every thread lists some queries, and makes the ranks for a range of words (`seeds_list_all`, `ranks_make`) (default from 20,000 words, 50,000 seeds on). 100m letters, 1000 guides 4 errors, two threads: 1003 -> 942 ms (lists 31 -> 20 ms per pass, tables 30 -> 24), one thread the same; machines with more threads not measured. Dropped: fetching ahead alone in `ranks_make` (3%). (run 7)

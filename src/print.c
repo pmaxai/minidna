@@ -11,14 +11,19 @@ void printer_free(Printer *p) {
     xfree(p->code);
 }
 
+/* The pattern as it lies on the minus strand. */
+static void turn_around(Printer *p, const Pattern *q) {
+    p->set = grow(p->set, &p->set_cap, q->len, 1);
+    for (int64_t i = 0; i < q->len; i++) p->set[i] = complement_set(q->set[q->len - 1 - i]);
+}
+
+/* After turn_around. */
 static const char *cigar_of(Printer *p, const Pattern *q, const Hit *h) {
     int64_t n = h->end - h->start;
-    p->set = grow(p->set, &p->set_cap, q->len, 1);
     p->code = grow(p->code, &p->code_cap, n, 1);
-    for (int64_t i = 0; i < q->len; i++) p->set[i] = h->strand ? complement_set(q->set[q->len - 1 - i]) : q->set[i];
     genome_codes(p->g, p->g->rec[h->record].start + h->start, n, p->code);
     p->cigar.len = 0;
-    align(&p->cigar, p->set, q->len, p->code, n, h->cost, h->strand ? p->exact_end : p->exact_start, h->strand ? p->exact_start : p->exact_end);
+    align(&p->cigar, h->strand ? p->set : q->set, q->len, p->code, n, h->cost, h->strand ? p->exact_end : p->exact_start, h->strand ? p->exact_start : p->exact_end);
     return p->cigar.text;
 }
 
@@ -48,6 +53,7 @@ void print_hits(void *printer, int64_t pattern, const Hit *h, int64_t n) {
     Printer *p = printer;
     const Pattern *q = &p->patterns->p[pattern];
     p->hits += n;
+    if (p->align || p->colour) turn_around(p, q);
     enum { COLUMNS = 80 }; /* more than three numbers and what stands between them */
     const size_t name = strlen(q->name);
     size_t record = 0;

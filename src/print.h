@@ -13,7 +13,7 @@ typedef struct {
     bool colour; /* a second line with the found letters, differences in colour */
     int64_t hits; /* printed so far */
     Cigar cigar;
-    uint8_t *set, *code; /* the pattern as it lies on the hit's strand, and the letters found */
+    uint8_t *set, *code; /* the pattern as it lies on the minus strand, and the letters found */
     int64_t set_cap, code_cap;
 } Printer;
 

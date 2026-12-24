@@ -22,7 +22,7 @@ python3 tests/bench.py              # benchmarks (--quick, --only NAME, --no-riv
 - `unittests/test_seeds.c` compares lists of words made on one thread and on several.
 - `unittests/test_ranks.c` and `test_anchors.c` compare `ranks.c` and `anchors.c` with looking at every seed and every place.
 - `unittests/test_bounds.c` compares `bounds.c` with the real costs: a place where a query fits must never be ruled out.
-- `unittests/test_align.c` tests alignments that need the divide-and-conquer path.
+- `unittests/test_align.c` tests random alignments, also those that need the divide-and-conquer path.
 - `unittests/test_library.c` tests `minidna.h`, also with memory running out at every possible block (`limit_memory`, only in the checking build).
 - gcc 13 aligns arrays wrongly for AVX-512 in the checking build (GCC bug 110027). Code with AVX-512 intrinsics therefore builds its constants without arrays on the stack.
 

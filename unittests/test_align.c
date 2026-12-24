@@ -1,4 +1,4 @@
-/* Alignments that need the halving in align.c have the right cost, too. */
+/* align.c: random alignments have the right cost, also those with so many errors that they need the halving. */
 #include <stdio.h>
 #include <stdlib.h>
 #include "align.h"
@@ -43,13 +43,14 @@ static bool right(const char *cigar, const uint8_t *set, int64_t m, const uint8_
 
 int main(void) {
     int bad = 0;
-    for (int round = 0; round < 40; round++) {
-        int64_t m = round < 30 ? 1 + below(60) : 6000 + below(3000), n = 0;
+    int64_t most = 0;
+    for (int round = 0; round < 3008; round++) {
+        int64_t m = round < 2000 ? 1 + below(60) : round < 3000 ? 1 + below(400) : 6000 + below(3000), n = 0;
         uint8_t *set = xmalloc((size_t)m), *code = xmalloc((size_t)m * 2 + 10);
-        int rate = 1 + below(5);
+        int rate = 1 + below(9);
         for (int64_t i = 0; i < m; i++) {
             int c = below(4);
-            set[i] = (uint8_t)(1 << c);
+            set[i] = (uint8_t)(1 << c | (below(9) ? 0 : below(16)));
             if (below(10) < rate) {
                 int what = below(3);
                 if (what == 0) code[n++] = (uint8_t)below(5);
@@ -59,10 +60,21 @@ int main(void) {
             }
         }
         int64_t cost = distance(set, m, code, n);
+        most = max64(most, cost);
         Cigar out = {0};
         align(&out, set, m, code, n, cost, 0, 0);
         if (!right(out.text, set, m, code, n, cost)) bad = 1, printf("round %d: m %lld wrong\n", round, (long long)m);
         xfree(out.text), xfree(set), xfree(code);
     }
+    for (int64_t m = 1; m < 6; m++) { /* halved down to single letters */
+        uint8_t set[5] = {4, 1, 2, 8, 4}, code[3000];
+        for (int i = 0; i < 3000; i++) code[i] = m % 2 && i == 1700 ? 2 : 4;
+        const int64_t cost = distance(set, m, code, 3000);
+        Cigar out = {0};
+        align(&out, set, m, code, 3000, cost, 0, 0);
+        if (!right(out.text, set, m, code, 3000, cost)) bad = 1, printf("%lld letters in 3000 wrong\n", (long long)m);
+        xfree(out.text);
+    }
+    if (most <= 2000) bad = 1, printf("no more than %lld errors\n", (long long)most);
     return bad;
 }
