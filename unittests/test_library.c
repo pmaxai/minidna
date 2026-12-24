@@ -196,22 +196,26 @@ static void test_texts(void) {
 static uint32_t seed = 9;
 static int below(int n) { return (int)((seed = seed * 1103515245u + 12345u) >> 12) % n; }
 
+enum { TEXT_ROOM = 2048 };
 /* a prepared pattern gives the same hits as opening and searching every text */
 static void test_prepared(void) {
     static const char *const cpus[] = {"plain", "sse", "avx2", "avx512", "best"};
     static const char strange[] = "NnRacgtu \n\t-*";
     int64_t hits = 0;
-    for (int round = 0; round < 4000 && !bad; round++) {
+    for (int round = 0; round < 6000 && !bad; round++) {
         setenv("MINIDNA_CPU", cpus[round % 5], 1);
-        int m = 1 + below(round % 9 ? 64 : 200), n = below(round % 11 ? 300 : 2100), letters = 1 + below(4);
-        char pattern[201] = "", *text = malloc((size_t)n + 1); /* exactly, so that reading further is noticed */
+        bool wide = round % 4 == 3; /* above 64 letters only sections of the pattern are looked for first */
+        int m = wide ? 60 + below(round % 16 == 3 ? 1040 : 260) : 1 + below(64), n = below(round % 11 && !wide ? 300 : 2100), letters = 1 + below(4);
+        int each = below(2) ? 15 : 4 + below(60); /* an error among so many letters */
+        if (wide && below(3)) letters = 4;
+        char pattern[1101] = "", *text = malloc((size_t)n + 1); /* exactly, so that reading further is noticed */
         for (int i = 0; i < m; i++) pattern[i] = "GATC"[below(letters)];
         for (int i = 0; i < n; i++) text[i] = !below(40) && round % 3 ? strange[below(round % 5 ? 8 : 13)] : "GATC"[below(letters)];
         for (int i = 0, at = below(n + 1) - below(9); i < m; i++, at++) {
-            if (at >= 0 && at < n && below(15)) text[at] = pattern[i];
-            if (!below(15)) at += below(3) - 1;
+            if (at >= 0 && at < n && below(each)) text[at] = pattern[i];
+            if (!below(each)) at += below(3) - 1;
         }
-        minidna_options o = {.errors = below(m < 9 ? m : 9), .all = below(2), .forward_only = below(2)};
+        minidna_options o = {.errors = below(m < 9 ? m : wide && below(2) ? m / 3 : 9), .all = below(2), .forward_only = below(2)};
         if (below(2)) { /* exact letters, with errors only between them */
             int between = m - (int)o.errors - 1;
             o.exact_start = below(2) ? below(between + 1) % 7 : 0;
@@ -246,6 +250,46 @@ static void test_prepared(void) {
         CHECK(!strcmp(error, "out of memory"));
     }
     minidna_pattern_free(NULL);
+}
+
+/* The hardest matches for the quick look at sections: exactly as many errors as allowed, spread evenly, so that
+ * no section has fewer than the others, or all behind the first third or half; and mostly of one kind, so that the end is as far off as it can be. */
+static void test_spread_errors(void) {
+    static const char *const cpus[] = {"plain", "avx2", "best"};
+    for (int round = 0; round < 12000 && !bad; round++) {
+        setenv("MINIDNA_CPU", cpus[round / 3 % 3], 1);
+        int m = 65 + below(round % 5 ? 240 : 960), k = 1 + below(m / (4 + below(20)) + 1), kind = below(4), from = round % 3 ? below(40) : below(300), n = 0, made = 0;
+        char pattern[1025], *text = malloc(TEXT_ROOM);
+        for (int i = 0; i < m; i++) pattern[i] = "GATC"[below(4)];
+        for (; n < from; n++) text[n] = "GATC"[below(4)];
+        if (round % 3) k = m / 4, kind = below(2); /* the end is far off, and the text begins close before the match */
+        int shift = below(m / k), first = round % 3 ? m / 2 : below(2) ? 0 : m / (2 + below(2)); /* no errors before `first` */
+        k = k < (m - first) / 2 ? k : (m - first) / 2;
+        for (int i = 0; i < m; i++) {
+            bool error = made < k && i >= first && (i - first + shift) * k / (m - first) >= made;
+            int what = kind == 3 ? below(3) : kind;
+            made += error;
+            if (error && what == 0) continue;
+            if (error && what == 1) text[n++] = "GATC"[below(4)];
+            text[n++] = error && what == 2 ? (pattern[i] == 'A' ? 'C' : 'A') : pattern[i];
+        }
+        int end = n;
+        for (int i = below(300); i > 0; i--) text[n++] = "GATC"[below(4)];
+        minidna_options o = {.errors = k, .all = below(2), .forward_only = below(2)};
+        List want = {.most = -1}, got = want;
+        minidna *g = minidna_open_letters(text, (size_t)n, error, sizeof error);
+        CHECK(minidna_search(g, pattern, m, &o, take, &want, error, sizeof error) == MINIDNA_OK && want.n > 0);
+        minidna_close(g);
+        minidna_pattern *p = minidna_prepare(pattern, m, &o, error, sizeof error);
+        CHECK(p && minidna_search_letters(p, text, (size_t)n, take, &got, error, sizeof error) == MINIDNA_OK);
+        minidna_pattern_free(p);
+        CHECK(want.n == got.n);
+        for (int i = 0; i < want.n && i < 64; i++)
+            CHECK(want.hit[i].start == got.hit[i].start && want.hit[i].end == got.hit[i].end && want.hit[i].errors == got.hit[i].errors && want.hit[i].strand == got.hit[i].strand);
+        if (bad) printf("round %d: %d letters, %d errors of kind %d, ends at %d of %d\n", round, m, k, kind, end, n);
+        free(text);
+    }
+    unsetenv("MINIDNA_CPU");
 }
 
 /* So many hits that they are handed on in several rounds while other threads still look for more: the caller stops or memory
@@ -294,6 +338,7 @@ static void test_many_hits(void) {
 
 int main(void) {
     test_prepared();
+    test_spread_errors();
     make_genome();
     test_texts();
     test_simple();

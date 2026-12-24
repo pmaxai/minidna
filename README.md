@@ -48,7 +48,7 @@ $ ./minidna search -k 3 -p ACGTTGCATTGCAGGATCCATGG genome.mdna
 $ ./minidna shell genome.mdna
 ```
 
-For C programs there is a library: `./build.sh lib` makes `libminidna.a`, and [src/minidna.h](src/minidna.h) describes its few functions. It also searches many short texts at once, such as a column of a database: 100,000 texts of 200 letters take about 10 ms. Where they come one at a time, a prepared pattern takes about 0.4 µs for each.
+For C programs there is a library: `./build.sh lib` makes `libminidna.a`, and [src/minidna.h](src/minidna.h) describes its few functions. It also searches many short texts at once, such as a column of a database: 100,000 texts of 200 letters take about 10 ms. Where they come one at a time, a prepared pattern takes about 0.4 µs for each that has no hit.
 
 The columns: pattern, record, start, end, strand, number of errors. Positions count from 0, and the end is not included. `gcc` or `clang` is enough to build it.
 

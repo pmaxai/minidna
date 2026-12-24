@@ -4,7 +4,7 @@ Updated: 2026-12-24 (run 11)
 ## Session
 Focus: speed and ideas | since: 2026-12-23
 Proposals: none waiting
-Last run: finished (run 11)
+Last run: unfinished: run 12, see "Current task"
 
 ## Status
 stage1 155/155 | stage2 123/123 | stage3 105/105 | stage4 104/104 | stage5 104/104 | stage6 100/100 | stage7 100/100 | stage8 20/20 | stage9 201/201 | stage10 189/189
@@ -16,6 +16,7 @@ Benchmarks: README.md, perf/results.csv; `tools/compare.py` for a wider comparis
 None. Pick from "Next".
 
 ## Done (latest 10, newest first)
+- Library, one text at a time (`text.c`): patterns of up to 1024 letters have the quick look, too, by sections, and exact costs are only computed where it found something: 100 letters 4 errors, texts of 200 letters without a hit 4.9 -> 0.36 us; 23 letters 3 errors, 2000 letters with a hit 11 -> 3.2.
 - With an index, too, cuts that cannot win are left out early: 100,000 letters, 1000 letters 40 errors 135 -> 95 us; 10,000 letters, 1000 letters 200 errors 318 -> 258.
 - Unit tests: one per core at a time, shorter, other cases with SEED: 3:50 -> 1:48 minutes.
 - Many hits on several threads: verifying as a pipeline, survivors collected on all threads. Two threads, 32 patterns of 16 letters 4 errors (3.3 million hits) 706 -> 614 ms in all, verifying 364 -> 267.
@@ -25,7 +26,6 @@ None. Pick from "Next".
 - In short genomes (up to 0.5 million letters) `planes` may use narrower vectors, and `nibbles` is no longer overcharged: 0.4 million letters in memory, 23 letters 3 errors 128 -> 59 us.
 - Windows of all queries put in order by merging sorted runs: 200 patterns of 20 letters 5 errors 147 -> 44 ms.
 - **Scan method `planes`** (`planes.c`, `scan_planes.c`, `scan_letters.c`): the distance table with one bit per lane, 512 pieces of the genome at once. 3 to 5 times as fast as `lanes`: 100 million letters, 23 letters 6 errors 54 -> 22 ms, 100 letters 25 errors 86 -> 46, 64 patterns of 23 letters 6 errors 1.8 -> 1.15 s.
-- `--align`: furthest letters per number of errors instead of a table: 114,000 hits of 80 letters 5 errors 473 -> 60 ms.
 
 ## Next (at most 10)
 - `bounds` with the index: the places of exact letters are not in it, but the survivors of a first word could be; only an idea.

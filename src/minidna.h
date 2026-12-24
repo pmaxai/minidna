@@ -94,7 +94,8 @@ minidna_pattern *minidna_prepare(const char *pattern, int64_t size, const minidn
 void minidna_pattern_free(minidna_pattern *p); /* NULL is fine */
 
 /* The same as minidna_open_letters, minidna_search and minidna_close, but about
- * 5 times faster for texts of up to 2048 letters and patterns of up to 64. Where
+ * 5 to 10 times faster for texts of up to 2048 letters and patterns of up to 1024
+ * if they have no hit, and 2 to 3 times if they have one. Where
  * many texts are at hand at once, minidna_open_texts is faster still. */
 minidna_result minidna_search_letters(const minidna_pattern *p, const char *letters, size_t size, minidna_hit_fn fn, void *ctx,
                                       char *error, size_t error_size);

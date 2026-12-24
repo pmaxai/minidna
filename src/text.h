@@ -5,7 +5,15 @@
 #include "query.h"
 #include "search.h"
 
-enum { TEXT_MOST = 2048 }; /* letters */
+enum { TEXT_MOST = 2048, TEXT_MOST_LOOKS = 64 }; /* letters; sections of both strands */
+
+/* A piece of a query that is looked for first. Every hit has one of its query's
+ * sections with at most `errors` errors. */
+typedef struct {
+    Rows rows;
+    int strand;
+    int64_t errors, behind; /* letters of the query behind the section */
+} Look;
 
 typedef struct {
     Query q[2]; /* + and, unless forward_only, - */
@@ -13,7 +21,13 @@ typedef struct {
     int64_t k;
     bool all;
     int level; /* cpu_level() */
+    bool fits; /* else every text is TEXT_UNFIT */
+    Look look[TEXT_MOST_LOOKS]; /* set by text_prepare */
+    int looks; /* 0: nothing can be ruled out quickly */
 } TextSearch;
+
+/* After everything above `fits` is set. */
+void text_prepare(TextSearch *t);
 
 /* Called for each hit, in order; false stops the search. */
 typedef bool (*TextHitFn)(void *ctx, const Hit *hit);

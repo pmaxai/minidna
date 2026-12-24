@@ -202,6 +202,7 @@ static void do_prepare(void *ctx) {
     }
     p->text = (TextSearch){.k = p->o.errors, .all = p->o.all, .level = cpu_level()};
     for (int s = 0; s < (p->o.forward_only ? 1 : 2); s++) query_make(&p->text.q[s], &p->ps.p[0], 0, s), query_exact(&p->text.q[s], p->o.exact_start, p->o.exact_end), p->text.strands++;
+    text_prepare(&p->text);
     x->result = p;
 }
 
