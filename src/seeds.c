@@ -181,7 +181,9 @@ void seeds_list(Seeds *out, Seeds *anchored, const Query *q, uint32_t index, int
         if (p[i].errors || p[i].len <= SEED_MAX_LETTERS)
             *section = section_make(q, p[i].start, p[i].start + p[i].len, p[i].errors, pair->start, pair->start + pair->len, pair->errors);
         section->query = index & 0x7fff;
-        section->exact = !p[i].errors && p[i].plain;
+        /* words that hold the whole part, at every offset, leave nothing of it to compare */
+        const bool whole = !p[i].anchored && p[i].skip + s.step <= 1 && p[i].skip + s.letters >= p[i].len;
+        section->exact = !p[i].errors && p[i].plain && !whole;
         section->from -= p[i].start - ahead_of(&p[i]);
         out->part[first + i] = (PartInfo){
             .start = p[i].start - ahead_of(&p[i]),
