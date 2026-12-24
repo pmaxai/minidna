@@ -13,9 +13,10 @@ Library: `./build.sh lib`, `src/minidna.h`, done.
 Benchmarks: README.md, perf/results.csv; `tools/compare.py` for a wider comparison with the rivals.
 
 ## Current task
-Exact letters (`--exact-end`) with an index: words without errors in the exact letters (`seeds.c`).
+Exact letters in short texts (`text.c`).
 
 ## Done (latest 10, newest first)
+- **Enough exact letters are looked for alone** (`Cut.exact_only`): patterns with 8 to 20 of them 4 to 30 times as fast, with and without index.
 - **Index: words may begin before their part** (`choose_skip_open`): 61 guides with 2 errors in 3.1 billion letters 878 -> 180 ms, one guide with 4 errors 530 -> 150. `MINIDNA_INDEX=always` for tests.
 - **Words next to exact letters are only looked up where these stand** (`anchors.c`): 61 guides with NGG in 3.1 billion letters, 4 errors 5.3 -> 2.5 s, 5 errors 18.2 -> 10.3.
 - **Stage 10: `--exact-start`, `--exact-end`** (`starts.c`: the band of costs and starts, where a start is only free behind the exact letters; also in the library and with `--align`).
@@ -25,10 +26,8 @@ Exact letters (`--exact-end`) with an index: words without errors in the exact l
 - **A word's own errors are taken off the limit of the letters next to it** (`Seed.errors`): searches with many errors up to twice as fast (300 patterns of 100 letters 20 errors 4.3 -> 2.2 s).
 - `ranks.c`: words looked up by rank instead of a hash: 1000 guides 285 -> 254 ms, with 4 errors 5.1 -> 3.1 s.
 - Seed scan: no second pass over the genome for a few hundred words left over: 1000 guides 309 -> 276 ms.
-- Checking places with AVX2 (`sections.c`, `rows_template.h`): two short vectors in turns, 1000 guides 415 -> 376 ms, 60 letters 5 errors 587 -> 498.
 
 ## Next (at most 10)
-- `--exact-end` with an index: words next to exact letters are not used there, only the usual cut (`find_index.c`). For 2 and 3 errors in 3.1 billion letters this could beat the scan.
 - `--exact-end` with 5 errors is 1.7 times as fast as without, the goal is 2 (EXPERIMENTS.md, "Goal S7").
 - `minidna_search_letters` with exact letters takes the slow way (`text.c`).
 - 1000 patterns with 4 errors take 4 passes; if both strands of a pattern were cut the same way, one table of words that are the smaller of themselves and their reverse complement would halve that (only an idea, perhaps 15-20%).

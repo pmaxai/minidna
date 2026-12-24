@@ -112,6 +112,11 @@ static int64_t exact_letters(const Query *q) { return q->anchor.right ? q->exact
 
 /* All parts of a cut. An anchored one is the first or the last, next to it the others with the errors that are left. */
 static void make_parts(const Query *q, int64_t k, const Cut *cut, Shape s, Part *p) {
+    if (cut->exact_only) {
+        int64_t len = exact_letters(q), from = q->anchor.right ? q->m - len : 0;
+        cut_region(q, from, from + len, 0, 1, false, s, p);
+        return;
+    }
     if (!cut->anchor_letters) {
         cut_region(q, 0, q->m, k, cut->parts, cut->back, s, p);
         return;
@@ -136,7 +141,13 @@ static Part together(const Part *p, int from, int to) {
     return g;
 }
 
-static void make_groups(int64_t m, const Part *p, int parts, Groups *g) {
+static void make_groups(const Query *q, int64_t k, const Cut *cut, const Part *p, Groups *g) {
+    const int64_t m = q->m;
+    const int parts = cut->parts;
+    if (cut->exact_only) { /* all errors may be anywhere else */
+        g->pair[0] = g->block[0] = (Part){.len = (int32_t)m, .errors = (int32_t)k};
+        return;
+    }
     for (int from = 0, to; from < parts; from = to) {
         to = parts - from <= 3 ? parts : from + 2;
         Part all = together(p, from, to);
@@ -191,7 +202,7 @@ static int find_kinds(const Query *q, int64_t k, const Cut *cut, Shape s, const 
     if (!c->rough || parts <= FEW_PARTS || !q->plain || cut->anchor_letters) {
         Groups g;
         make_parts(q, k, cut, s, p);
-        make_groups(q->m, p, parts, &g);
+        make_groups(q, k, cut, p, &g);
         for (int i = 0; i < parts; i++)
             kind[i] = (Kind){1, p[i].len, p[i].errors, check_time(c, q, k, &p[i], &g.pair[i], &g.block[i]), &p[i], 0, 0};
         return parts;
@@ -264,6 +275,10 @@ static void try_parts(const Query *q, int64_t k, int64_t m, int64_t rest, Cut wi
     int letters = s.letters, step = s.step;
     /* a shorter part would give too many words, or too many places for them */
     int least = s.open ? (letters < 6 ? letters : 6) : (letters > 4 ? letters - 4 : 0) + step;
+    if (query_has_exact(q) && !with.anchor_letters && exact_letters(q) >= least) {
+        double time = cut_time(q, k, (Cut){.parts = 1, .exact_only = true}, least, s, c, *cost, best);
+        if (time < *cost) *cost = time;
+    }
     int64_t more = with.anchor_letters ? 1 : 0, most = min64(min64(rest + 1, SEED_MAX_PARTS - more), m / least);
     int64_t fewest = (rest + 1 + SEED_MAX_ERRORS) / (SEED_MAX_ERRORS + 1), half = (rest + 2) / 2, third = (rest + 3) / 3;
     for (int64_t parts = most; parts >= fewest; parts--) {
@@ -318,6 +333,8 @@ typedef struct {
     const uint8_t *packed; /* the same letters if there is only one in each set, else NULL */
     int64_t at;            /* where the part begins in there */
     uint64_t match[4];  /* bit i: letter i of the part matches */
+    uint64_t exact;     /* bit i: letter i must match (SPEC.md, "Exact letters"), */
+    uint64_t inside;    /* and the one before it, too: so nothing can stand between them */
     uint64_t end;       /* the bit behind the last letter: everything goes from there on */
     int len;            /* letters of the part, at most 62 */
     int errors, letters;
@@ -392,7 +409,7 @@ static void extend(Lister *l, const uint64_t *state, int depth, uint32_t word) {
             next[d] = (state[d] & l->match[c]) << 1 | (state[d] & l->end);
             /* An extra letter before the first letter is never needed: it counts as
              * the previous part's, or the hit starts behind it. */
-            if (d) next[d] |= state[d - 1] << 1 | (l->anchored ? state[d - 1] : state[d - 1] & ~1ull) | next[d - 1] << 1;
+            if (d) next[d] |= (state[d - 1] & ~l->exact) << 1 | (state[d - 1] & ~l->inside & (l->anchored ? ~0ull : ~1ull)) | (next[d - 1] & ~l->exact) << 1;
             next[d] &= l->end * 2 - 1;
             alive |= next[d];
         }
@@ -406,6 +423,14 @@ static void set_masks(Lister *l) {
     for (int i = 0; l->errors && i < l->len; i++)
         for (int c = 0; c < 4; c++)
             if (l->set[i] >> c & 1) l->match[c] |= 1ull << i;
+}
+
+/* Which letters of the part that begins at letter `from` of the query must match. */
+static void set_exact(Lister *l, const Query *q, int64_t from) {
+    if (!query_has_exact(q)) return;
+    for (int i = 0; i < l->len; i++)
+        if (from + i < q->exact_start || from + i >= q->m - q->exact_end) l->exact |= 1ull << i;
+    l->inside = l->exact & l->exact << 1;
 }
 
 /* The words next to an anchor, beginning with the letter there. */
@@ -438,6 +463,7 @@ static void list_part(Seeds *out, const Query *q, const Part *p, int64_t number,
         l.at = p->start + from;
         l.len = len;
         set_masks(&l);
+        set_exact(&l, q, p->start + from);
         uint64_t state[SEED_MAX_ERRORS + 1] = {0};
         for (int d = 0; d <= p->errors; d++)
             for (int i = (int)max64(inside - from - d, 0); i <= min64(inside - from + d, len); i++)
@@ -464,7 +490,7 @@ void seeds_list(Seeds *out, Seeds *anchored, const Query *q, uint32_t index, int
     Part p[SEED_MAX_PARTS];
     Groups groups;
     make_parts(q, k, &cut, s, p);
-    make_groups(q->m, p, cut.parts, &groups);
+    make_groups(q, k, &cut, p, &groups);
     int64_t first = out->parts, parts = out->parts += cut.parts;
     out->section = grow(out->section, &out->section_cap, parts, sizeof *out->section);
     out->part = grow(out->part, &out->part_cap, parts, sizeof *out->part);

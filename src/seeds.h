@@ -28,7 +28,8 @@
  *
  * If the queries have exact letters, the part with these can be anchored: its
  * words are only looked up where the exact letters stand, so it may have more
- * errors than the others, which then need fewer. */
+ * errors than the others, which then need fewer. And enough exact letters are
+ * a cut of their own (Cut.exact_only). */
 #ifndef SEEDS_H
 #define SEEDS_H
 #include "anchors.h"
@@ -89,6 +90,7 @@ typedef struct {
 typedef struct {
     int parts;
     bool back;     /* parts with more errors than others are the last ones, not the first */
+    bool exact_only; /* one part, the exact letters of the query's anchor: they have no errors, however many the others have */
     int anchor_letters, anchor_errors; /* with an anchored part: its letters without the exact ones, or 0 if there is none; its errors */
     double anchor_words; /* about how many words that one has */
     double words;  /* how many words the other parts make, about */
