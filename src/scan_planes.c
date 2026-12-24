@@ -24,6 +24,7 @@ typedef struct {
 } Workspace;
 
 typedef struct {
+    int level;        /* the instructions, like cpu_level(), but perhaps lower */
     int lanes, bytes; /* per vector */
     int64_t lane, before; /* letters per lane, and those before it */
     int64_t columns;      /* room for both */
@@ -35,20 +36,14 @@ typedef struct {
     const Query *q;
     Layout y;
     int64_t n, k;
-    int level;
     int64_t need; /* bytes for planes_find */
     Workspace *ws; /* one per thread */
 } Scan;
 
 static int64_t round_up(int64_t x, int64_t to) { return (x + to - 1) / to * to; }
 
-/* The letters that have to be read before a hit of this query can be complete. */
-static int64_t before(const Query *q, int64_t k) { return round_up(q->m + k, PLANES_GROUP); }
-
-static Layout layout(const Genome *g, const Query *q, int64_t n, int64_t k, int64_t piece) {
-    const int level = cpu_level();
-    Layout y = {.bytes = planes_bytes(level), .lanes = 8 * planes_bytes(level)};
-    for (int64_t i = 0; i < n; i++) y.before = max64(y.before, before(&q[i], k));
+static Layout layout_for(const Genome *g, int64_t most_before, int64_t piece, int level) {
+    Layout y = {.level = level, .bytes = planes_bytes(level), .lanes = 8 * planes_bytes(level), .before = most_before};
     /* a short genome gets shorter lanes, so that all are used */
     y.lane = round_up(piece ? piece : min64(max64(LANE, 8 * y.before), g->letters / y.lanes + 1), PLANES_GROUP);
     y.columns = round_up(y.before + y.lane, planes_unit(level));
@@ -56,6 +51,52 @@ static Layout layout(const Genome *g, const Query *q, int64_t n, int64_t k, int6
     return y;
 }
 
+/* --- how long it takes ---------------------------------------------------- */
+/* Nanoseconds for each letter in a lane, by the bytes of a vector (16, 32, 64): turning it around, loading it in a genome larger than
+ * the caches, for a query, and for each row of it. */
+static const double TURN[3] = {.05, .033, .029}, LOAD = .02, ALWAYS[3] = {.061, .0275, .016}, ROW[3] = {.0071, .00363, .002}, FIXED = 1500;
+static int width_of(int bytes) { return bytes / 32; }
+
+static double turn_time(const Genome *g, const Layout *y) {
+    enum { CACHED = 1 << 22 };
+    return (double)(y->pieces * y->lanes * y->columns) * (TURN[width_of(y->bytes)] + (g->letters > CACHED ? LOAD : 0));
+}
+
+static double query_time(const Layout *y, int64_t m, int64_t k) {
+    /* which rows can have a low cost in one of the lanes; measured */
+    const double rows = fmin((double)m, 32 + 2.5 * (double)k), letters = (double)(y->pieces * y->lanes * (y->before + y->lane));
+    return letters * (ALWAYS[width_of(y->bytes)] + rows * ROW[width_of(y->bytes)]);
+}
+
+/* For queries of up to m letters. In a short genome most letters of 512 lanes would be those before the lanes. */
+static Layout layout(const Genome *g, int64_t m, int64_t k, int64_t piece) {
+    enum { SHORT = 1 << 19 };
+    const int64_t most_before = round_up(m + k, PLANES_GROUP); /* the letters that have to be read before a hit can be complete */
+    int level = cpu_level();
+    Layout best = layout_for(g, most_before, piece, level);
+    if (g->letters > SHORT || piece) return best;
+    double time = turn_time(g, &best) + query_time(&best, m, k);
+    for (level = min64(level, 3) - 1; level >= 0; level--) {
+        const Layout y = layout_for(g, most_before, 0, level);
+        const double now = turn_time(g, &y) + query_time(&y, m, k);
+        if (y.bytes < best.bytes && now < time) time = now, best = y;
+    }
+    return best;
+}
+
+double scan_planes_turn_time(const Genome *g, const Query *q, int64_t k) {
+    const Layout y = layout(g, q->m, k, 0);
+    return turn_time(g, &y);
+}
+
+double scan_planes_time(const Genome *g, const Query *q, int64_t k) {
+    const Layout y = layout(g, q->m, k, 0);
+    return FIXED + turn_time(g, &y) + query_time(&y, q->m, k);
+}
+
+double scan_planes_least(void) { return FIXED + 1000; }
+
+/* --- the scan ------------------------------------------------------------- */
 /* Calls the code for each lane and group with a hit; hit has a vector for each group, with a bit for each lane. */
 #define FOR_HITS(code)                                                        \
     for (int64_t group = 0; group < groups; group++)                          \
@@ -114,40 +155,26 @@ static void do_task(void *ctx, int64_t task, int worker) {
     const int64_t parts = (c->n + PLANES_TOGETHER - 1) / PLANES_TOGETHER, start = task / parts * y->lanes * y->lane, begin = task % parts * PLANES_TOGETHER;
     make_room(c, w);
     fetch(c->g, start - y->before, start + y->lanes * y->lane);
-    planes_turn(c->g, start - y->before, y->lane, y->columns, w->text, c->level);
+    planes_turn(c->g, start - y->before, y->lane, y->columns, w->text, c->y.level);
     for (int64_t i = begin; i < min64(begin + PLANES_TOGETHER, c->n); i++) {
-        const int64_t own = before(&c->q[i], c->k); /* fewer than those of the longest */
-        planes_find(&c->q[i], c->k, w->text, y->before - own, y->before + y->lane, w->hit, w->work, c->level);
+        const int64_t own = round_up(c->q[i].m + c->k, PLANES_GROUP); /* fewer than those of the longest */
+        planes_find(&c->q[i], c->k, w->text, y->before - own, y->before + y->lane, w->hit, w->work, c->y.level);
         collect(c, w, (uint32_t)i, (const uint64_t *)(const void *)(w->hit + own / PLANES_GROUP * y->bytes), y->lane / PLANES_GROUP, start);
     }
-}
-
-/* Nanoseconds for each letter in a lane, by the bytes of a vector (16, 32, 64): turning it around, for a query, and for each row of it. */
-static const double TURN[3] = {.07, .055, .05}, ALWAYS[3] = {.061, .0275, .016}, ROW[3] = {.0071, .00363, .002}, FIXED = 4000;
-static int width_of(int bytes) { return bytes / 32; }
-
-double scan_planes_turn_time(const Genome *g, const Query *q, int64_t k) {
-    const Layout y = layout(g, q, 1, k, 0);
-    return (double)(y.pieces * y.lanes * y.columns) * TURN[width_of(y.bytes)];
-}
-
-double scan_planes_time(const Genome *g, const Query *q, int64_t k) {
-    const Layout y = layout(g, q, 1, k, 0);
-    /* which rows can have a low cost in one of the lanes; measured */
-    const double rows = fmin((double)q->m, 32 + 2.5 * (double)k), letters = (double)(y.pieces * y.lanes * (y.before + y.lane));
-    return FIXED + scan_planes_turn_time(g, q, k) + letters * (ALWAYS[width_of(y.bytes)] + rows * ROW[width_of(y.bytes)]);
 }
 
 bool scan_planes_can(const Query *q) { return q->m <= MOST_LETTERS; }
 
 void scan_planes(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows) {
-    for (int64_t i = 0; i < n; i++)
-        if (!scan_planes_can(&q[i])) {
-            scan_lanes(g, q, n, o, windows);
-            return;
-        }
-    Scan c = {.g = g, .q = q, .n = n, .k = o->k, .level = cpu_level(), .y = layout(g, q, n, o->k, o->piece)};
-    for (int64_t i = 0; i < n; i++) c.need = max64(c.need, planes_memory(&q[i], c.level));
+    int64_t most = 0;
+    for (int64_t i = 0; i < n; i++) {
+        most = max64(most, q[i].m);
+        if (scan_planes_can(&q[i])) continue;
+        scan_lanes(g, q, n, o, windows);
+        return;
+    }
+    Scan c = {.g = g, .q = q, .n = n, .k = o->k, .y = layout(g, most, o->k, o->piece)};
+    for (int64_t i = 0; i < n; i++) c.need = max64(c.need, planes_memory(&q[i], c.y.level));
     c.ws = xcalloc((size_t)o->threads, sizeof *c.ws);
     run_tasks(o->threads, c.y.pieces * ((n + PLANES_TOGETHER - 1) / PLANES_TOGETHER), do_task, &c);
     trace("scanned");

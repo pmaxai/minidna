@@ -826,3 +826,40 @@ date,commit,cores,cpu,benchmark,method,ms_per_pattern,hits,check
 2026-12-24 11:54:44,f59fae1,2,Intel(R) Xeon(R) Processor @ 2.60GHz,synth100m/batch-23-k3,minidna-fasta,0.4989,954,ok
 2026-12-24 11:54:44,f59fae1,2,Intel(R) Xeon(R) Processor @ 2.60GHz,synth100m/batch-23-k3,minidna-packed,0.3861,954,ok
 2026-12-24 11:54:44,f59fae1,2,Intel(R) Xeon(R) Processor @ 2.60GHz,synth100m/batch-23-k3,minidna-index,0.4106,954,ok
+2026-12-24 13:01:37,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,ecoli/guide-23-k3,sassy,3.4805,20,
+2026-12-24 13:01:38,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,ecoli/guide-23-k3,edlib,37.4798,-,best only
+2026-12-24 13:01:38,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,ecoli/guide-23-k3,minidna-fasta,0.4639,20,ok
+2026-12-24 13:01:38,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,ecoli/guide-23-k3,minidna-packed,0.3256,20,ok
+2026-12-24 13:01:38,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,ecoli/guide-23-k3,minidna-index,0.2832,20,ok
+2026-12-24 13:01:38,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,ecoli/read-100-k4,sassy,3.4036,17,
+2026-12-24 13:01:38,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,ecoli/read-100-k4,edlib,36.0755,-,best only
+2026-12-24 13:01:38,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,ecoli/read-100-k4,minidna-fasta,0.3099,17,ok
+2026-12-24 13:01:38,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,ecoli/read-100-k4,minidna-packed,0.1736,17,ok
+2026-12-24 13:01:38,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,ecoli/read-100-k4,minidna-index,0.1508,17,ok
+2026-12-24 13:01:38,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,ecoli/long-1000-k40,sassy,11.9821,77,
+2026-12-24 13:01:38,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,ecoli/long-1000-k40,edlib,52.9588,-,best only
+2026-12-24 13:01:38,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,ecoli/long-1000-k40,minidna-fasta,0.8650,77,ok
+2026-12-24 13:01:38,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,ecoli/long-1000-k40,minidna-packed,0.5374,77,ok
+2026-12-24 13:01:38,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,ecoli/long-1000-k40,minidna-index,0.5882,77,ok
+2026-12-24 13:01:39,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,ecoli/batch-23-k3,sassy,3.5409,743,
+2026-12-24 13:01:39,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,ecoli/batch-23-k3,minidna-fasta,0.0529,743,ok
+2026-12-24 13:01:39,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,ecoli/batch-23-k3,minidna-packed,0.0468,743,ok
+2026-12-24 13:01:39,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,ecoli/batch-23-k3,minidna-index,0.0440,743,ok
+2026-12-24 13:01:42,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,synth100m/guide-23-k3,sassy,171.0094,34,
+2026-12-24 13:01:50,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,synth100m/guide-23-k3,edlib,759.9862,-,best only
+2026-12-24 13:01:50,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,synth100m/guide-23-k3,minidna-fasta,5.5803,34,ok
+2026-12-24 13:01:50,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,synth100m/guide-23-k3,minidna-packed,2.8007,34,ok
+2026-12-24 13:01:50,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,synth100m/guide-23-k3,minidna-index,0.5073,34,ok
+2026-12-24 13:01:53,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,synth100m/read-100-k4,sassy,229.1351,23,
+2026-12-24 13:02:00,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,synth100m/read-100-k4,edlib,732.3633,-,best only
+2026-12-24 13:02:00,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,synth100m/read-100-k4,minidna-fasta,3.0611,23,ok
+2026-12-24 13:02:00,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,synth100m/read-100-k4,minidna-packed,0.5116,23,ok
+2026-12-24 13:02:00,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,synth100m/read-100-k4,minidna-index,0.1976,23,ok
+2026-12-24 13:02:01,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,synth100m/long-1000-k40,sassy,227.3008,75,
+2026-12-24 13:02:06,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,synth100m/long-1000-k40,edlib,1136.8358,-,best only
+2026-12-24 13:02:06,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,synth100m/long-1000-k40,minidna-fasta,7.7785,75,ok
+2026-12-24 13:02:06,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,synth100m/long-1000-k40,minidna-packed,1.9453,75,ok
+2026-12-24 13:02:06,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,synth100m/long-1000-k40,minidna-index,0.5678,75,ok
+2026-12-24 13:02:06,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,synth100m/batch-23-k3,minidna-fasta,0.4236,954,ok
+2026-12-24 13:02:06,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,synth100m/batch-23-k3,minidna-packed,0.3052,954,ok
+2026-12-24 13:02:06,23c4c72,2,Intel(R) Xeon(R) Processor @ 2.60GHz,synth100m/batch-23-k3,minidna-index,0.3024,954,ok

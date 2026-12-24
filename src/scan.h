@@ -16,6 +16,7 @@ bool scan_planes_can(const Query *q);
 /* The time for one query like that of scan_lanes, and how much of it is saved for the others of a group of PLANES_TOGETHER. */
 double scan_planes_time(const Genome *g, const Query *q, int64_t k);
 double scan_planes_turn_time(const Genome *g, const Query *q, int64_t k);
+double scan_planes_least(void); /* it never takes less, so nothing more has to be calculated for a short genome */
 enum { PLANES_TOGETHER = 64 };
 
 /* scan_letters.c: scan_lanes or scan_planes for each query, whichever is faster; not for those that are left out (NULL: none are). */

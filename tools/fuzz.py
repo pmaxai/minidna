@@ -71,7 +71,7 @@ def piece(r, letters):
 def other_ways(r):
     """settings that must not change any answer"""
     env = {"MINIDNA_CPU": r.choice(["plain", "sse", "avx2", "avx512", "best"]), "MINIDNA_INDEX": r.choice(["words", "none", "always", "always"]),
-           "MINIDNA_SCAN": r.choice(["auto", "seeds", "triples", "nibbles", "lanes", "bounds", "myers64"])}
+           "MINIDNA_SCAN": r.choice(["auto", "seeds", "triples", "nibbles", "lanes", "planes", "bounds", "myers64"])}
     if r.random() < .5: env["MINIDNA_WORDS"] = f"{r.randint(6, 13)},{r.choice([1, 2, 4, 8, 12, 20])}" + (f",{r.randint(4, 12)}" if r.random() < .5 else "")
     return env
 

@@ -6,7 +6,7 @@
 #include <string.h>
 
 static bool planes_faster(const Genome *g, const Query *q, int64_t k, double *time) {
-    const double lanes = scan_lanes_time(g, q, k), planes = scan_planes_can(q) ? scan_planes_time(g, q, k) : INFINITY;
+    const double lanes = scan_lanes_time(g, q, k), planes = lanes > scan_planes_least() && scan_planes_can(q) ? scan_planes_time(g, q, k) : INFINITY;
     *time = fmin(lanes, planes);
     return planes < lanes;
 }
@@ -29,6 +29,11 @@ double scan_letters_times(const Genome *g, const Query *q, int64_t n, int64_t k)
 }
 
 void scan_letters(const Genome *g, const Query *q, int64_t n, const bool *leave_out, const SearchOptions *o, Windows *windows) {
+    double time;
+    if (n == 1 && !leave_out) {
+        (planes_faster(g, q, o->k, &time) ? scan_planes : scan_lanes)(g, q, n, o, windows);
+        return;
+    }
     typedef struct {
         Query *q;
         Windows *windows;
@@ -38,7 +43,6 @@ void scan_letters(const Genome *g, const Query *q, int64_t n, const bool *leave_
     bool *planes = xcalloc((size_t)n, 1);
     for (int i = 0; i < 2; i++) some[i].q = xmalloc((size_t)n * sizeof *q), some[i].windows = xcalloc((size_t)n, sizeof *windows);
     for (int64_t i = 0; i < n; i++) {
-        double time;
         if (leave_out && leave_out[i]) continue;
         planes[i] = planes_faster(g, &q[i], o->k, &time);
         Some *s = &some[planes[i]];

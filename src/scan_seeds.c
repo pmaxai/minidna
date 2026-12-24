@@ -163,6 +163,7 @@ static Shape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k,
     *expected = all / c.share;
     if (*expected < FIXED) return c.best;
     c.best_time = fmin(all, limit * c.share) - FIXED * c.share;
+    if (c.best_time <= 0) return c.best;
     c.delay = word_filter_delay(cpu);
     enum { FIRST_ANCHORED = 9 };
     int most_anchored = 0;
