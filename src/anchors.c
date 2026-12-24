@@ -125,7 +125,7 @@ BMI2 ALWAYS_INLINE Planes planes_bmi2(const uint8_t *p) {
 }
 COMPILE_FIND(find_bmi2, BMI2, planes_bmi2, write_plain)
 
-#define AVX512 __attribute__((target("avx512f,avx512bw,avx512dq,avx512vl")))
+#define AVX512 __attribute__((target("avx512f,avx512bw,avx512dq,avx512vl,bmi2")))
 #define LEVEL4 __attribute__((target("avx512f,avx512bw,avx512dq,avx512vl,avx512vbmi,avx512vbmi2,bmi2")))
 LEVEL4 ALWAYS_INLINE int64_t write_vbmi2(uint64_t fit, uint32_t base, uint32_t *out) {
     const __m512i numbers = _mm512_set_epi8(63, 62, 61, 60, 59, 58, 57, 56, 55, 54, 53, 52, 51, 50, 49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37,
@@ -141,35 +141,55 @@ LEVEL4 ALWAYS_INLINE int64_t write_vbmi2(uint64_t fit, uint32_t base, uint32_t *
     return n;
 }
 
-/* 256 letters at a time, without taking their bits apart first. */
-LEVEL4 static int64_t find_avx512(const Anchor *a, const uint8_t *packed, int64_t from, int64_t count, uint32_t *out) {
-    __m512i fits[ANCHOR_MOST_SETS][4]; /* all ones for each letter in the set */
-    const uint8_t *start[ANCHOR_MOST_SETS];
-    __m512i move[ANCHOR_MOST_SETS];
-    for (int j = 0; j < a->sets; j++) {
-        for (int c = 0; c < 4; c++) fits[j][c] = _mm512_set1_epi64(a->set[j] >> c & 1 ? -1 : 0);
-        start[j] = packed + (from + a->at[j]) / 4;
-        move[j] = _mm512_set1_epi64((from + a->at[j]) % 4 * 2);
-    }
-    const uint64_t even = 0x5555555555555555u;
+AVX512 ALWAYS_INLINE int64_t write_avx512(uint64_t fit, uint32_t base, uint32_t *out) {
+    __m512i x = _mm512_add_epi32(_mm512_set1_epi32((int)base), _mm512_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15));
     int64_t n = 0;
-    for (int64_t i = 0; i < count; i += 256) {
-        __m512i all = _mm512_set1_epi64((int64_t)even);
-        for (int j = 0; j < a->sets; j++) {
-            const uint8_t *p = start[j] + i / 4;
-            fetch_ahead(p, 64);
-            __m512i low = _mm512_shrdv_epi64(_mm512_loadu_si512(p), _mm512_loadu_si512(p + 8), move[j]), high = _mm512_srli_epi64(low, 1);
-            /* 0xca: a ? b : c */
-            __m512i if_high = _mm512_ternarylogic_epi64(low, fits[j][3], fits[j][2], 0xca), if_low = _mm512_ternarylogic_epi64(low, fits[j][1], fits[j][0], 0xca);
-            all = _mm512_and_si512(all, _mm512_ternarylogic_epi64(high, if_high, if_low, 0xca));
-        }
-        uint64_t x[8];
-        _mm512_storeu_si512(x, all);
-        for (int w = 0; w < 4 && i + w * 64 < count; w++)
-            n += write_vbmi2(_pext_u64(x[2 * w], even) | _pext_u64(x[2 * w + 1], even) << 32, (uint32_t)(i + w * 64), out + n);
+    for (int i = 0; i < 4; i++, fit >>= 16, x = _mm512_add_epi32(x, _mm512_set1_epi32(16))) {
+        _mm512_storeu_si512(out + n, _mm512_maskz_compress_epi32((__mmask16)fit, x));
+        n += __builtin_popcount((uint16_t)fit);
     }
     return n;
 }
+
+/* The 64 bits that begin `move` bits behind those of `low` and go on in `high`. */
+LEVEL4 ALWAYS_INLINE __m512i moved_vbmi2(__m512i low, __m512i high, __m512i move) { return _mm512_shrdv_epi64(low, high, move); }
+AVX512 ALWAYS_INLINE __m512i moved_avx512(__m512i low, __m512i high, __m512i move) {
+    return _mm512_or_si512(_mm512_srlv_epi64(low, move), _mm512_sllv_epi64(high, _mm512_sub_epi64(_mm512_set1_epi64(64), move)));
+}
+
+/* 256 letters at a time, without taking their bits apart first. */
+#define COMPILE_FIND_512(NAME, TARGET, MOVED, WRITE)                                                                               \
+    TARGET static int64_t NAME(const Anchor *a, const uint8_t *packed, int64_t from, int64_t count, uint32_t *out) {               \
+        __m512i fits[ANCHOR_MOST_SETS][4]; /* all ones for each letter in the set */                                               \
+        const uint8_t *start[ANCHOR_MOST_SETS];                                                                                    \
+        __m512i move[ANCHOR_MOST_SETS];                                                                                            \
+        for (int j = 0; j < a->sets; j++) {                                                                                        \
+            for (int c = 0; c < 4; c++) fits[j][c] = _mm512_set1_epi64(a->set[j] >> c & 1 ? -1 : 0);                               \
+            start[j] = packed + (from + a->at[j]) / 4;                                                                             \
+            move[j] = _mm512_set1_epi64((from + a->at[j]) % 4 * 2);                                                                \
+        }                                                                                                                          \
+        const uint64_t even = 0x5555555555555555u;                                                                                 \
+        int64_t n = 0;                                                                                                             \
+        for (int64_t i = 0; i < count; i += 256) {                                                                                 \
+            __m512i all = _mm512_set1_epi64((int64_t)even);                                                                        \
+            for (int j = 0; j < a->sets; j++) {                                                                                    \
+                const uint8_t *p = start[j] + i / 4;                                                                               \
+                fetch_ahead(p, 64);                                                                                                \
+                __m512i low = MOVED(_mm512_loadu_si512(p), _mm512_loadu_si512(p + 8), move[j]), high = _mm512_srli_epi64(low, 1);  \
+                /* 0xca: a ? b : c */                                                                                              \
+                __m512i if_high = _mm512_ternarylogic_epi64(low, fits[j][3], fits[j][2], 0xca);                                    \
+                __m512i if_low = _mm512_ternarylogic_epi64(low, fits[j][1], fits[j][0], 0xca);                                     \
+                all = _mm512_and_si512(all, _mm512_ternarylogic_epi64(high, if_high, if_low, 0xca));                               \
+            }                                                                                                                      \
+            uint64_t x[8];                                                                                                         \
+            _mm512_storeu_si512(x, all);                                                                                           \
+            for (int w = 0; w < 4 && i + w * 64 < count; w++)                                                                      \
+                n += WRITE(_pext_u64(x[2 * w], even) | _pext_u64(x[2 * w + 1], even) << 32, (uint32_t)(i + w * 64), out + n);      \
+        }                                                                                                                          \
+        return n;                                                                                                                  \
+    }
+COMPILE_FIND_512(find_vbmi2, LEVEL4, moved_vbmi2, write_vbmi2)
+COMPILE_FIND_512(find_avx512, AVX512, moved_avx512, write_avx512)
 
 /* The 4 bytes from each place on: loaded one by one, or with VBMI picked out of 128 bytes that nearly always hold all of them. */
 AVX512 ALWAYS_INLINE __m512i texts_gathered(const uint8_t *p, __m512i byte, uint32_t first, uint32_t last) {
@@ -226,7 +246,8 @@ bool anchor_near(const Anchor *a, const uint8_t *packed, int64_t letters, int64_
 
 int64_t anchors_find(const Anchor *a, const uint8_t *packed, int64_t from, int64_t count, int cpu_level, uint32_t *out) {
 #if defined(__x86_64__)
-    if (cpu_level >= 4 && from) return find_avx512(a, packed, from, count, out);
+    if (cpu_level >= 4 && from) return find_vbmi2(a, packed, from, count, out);
+    if (cpu_level >= 3 && from) return find_avx512(a, packed, from, count, out);
     if (cpu_level >= 2) return find_bmi2(a, packed, from, count, out);
 #endif
     (void)cpu_level;

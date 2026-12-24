@@ -21,6 +21,11 @@ void scan_nibbles(const Genome *g, const Query *q, int64_t n, const SearchOption
 /* About how long both take, like scan_seeds_time. */
 void scan_few_times(const Genome *g, const Query *q, int64_t n, int64_t k, double limit, double *nibbles, double *triples);
 
+/* For queries of up to 32 letters with exact letters, and not too many errors; others go to scan_seeds. */
+void scan_bounds(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows);
+/* About how long it takes, like scan_seeds_time; infinite for other queries. */
+double scan_bounds_time(const Genome *g, const Query *q, int64_t n, int64_t k);
+
 /* The scan that will be used, and its expected time in nanoseconds on one thread. */
 typedef struct {
     FindFn find; /* NULL: none has been chosen */
