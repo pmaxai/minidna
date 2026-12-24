@@ -18,6 +18,7 @@ python3 tests/bench.py              # benchmarks (--quick, --only NAME, --no-riv
 - `tools/fuzz.sh` also runs every search on an undamaged file a second time with other instructions and another method, and compares the answers.
 - `unittests/test_starts.c`, `test_costs.c` and `test_wave.c` compare `starts.c`, `costs.c` and `wave.c` with the slow way, one end, one window or one block at a time.
 - `unittests/test_rows.c` and `test_sections.c` compare `rows.c` and `sections.c` at every level with one letter at a time.
+- `unittests/test_seeds.c` compares lists of words made on one thread and on several.
 - `unittests/test_ranks.c` and `test_anchors.c` compare `ranks.c` and `anchors.c` with looking at every seed and every place.
 - `unittests/test_align.c` tests alignments that need the divide-and-conquer path.
 - `unittests/test_library.c` tests `minidna.h`, also with memory running out at every possible block (`limit_memory`, only in the checking build).

@@ -22,8 +22,9 @@ typedef struct {
 /* Whether this is a good way for n seeds. */
 bool ranks_fit(int64_t n, int letters);
 
-/* From n > 0 seeds of `letters` letters, at most RANKS_MOST_LETTERS. */
-Ranks ranks_make(const Seed *s, int64_t n, int letters);
+/* From n > 0 seeds of `letters` letters, at most RANKS_MOST_LETTERS. More threads pay off from RANKS_WORTH seeds on. */
+enum { RANKS_WORTH = 50000 };
+Ranks ranks_make(const Seed *s, int64_t n, int letters, int threads);
 void ranks_free(Ranks *r);
 
 /* Hands every seed that stands at a letter from + place[0..n) to the checker, n <= RANKS_MOST_PLACES. */

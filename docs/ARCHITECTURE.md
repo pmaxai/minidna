@@ -13,7 +13,7 @@ A search has two steps:
 | `genome.c`, `fasta.c`, `mdna.c` | a genome in memory (2 bits per letter); reading FASTA; reading and writing `.mdna` |
 | `pattern.c`, `query.c` | patterns as sets of letters; a pattern on one strand with its bit masks, exact costs and starts (Myers' algorithm, one letter at a time) |
 | `search.c` | picks the methods, runs both steps for batches of 1024 patterns |
-| `seeds.c` | cuts patterns into parts and lists the words that must stand near a hit |
+| `cuts.c`, `seeds.c` | cuts patterns into parts, choosing by a cost model; lists the words that must stand near a hit |
 | `scan_seeds.c`, `word_filter.c` | scan method `seeds`: looks up all words of all patterns in one pass |
 | `scan_few.c`, `triple_filter.c`, `nibble_filter.c`, `word_groups.c` | scan methods `triples` and `nibbles`: seeds of few patterns, found up to 64 bytes at a time; sharing words out among groups |
 | `scan_myers.c`, `lanes_layouts.h`, `lanes_template.h` | scan method `lanes`: Myers' algorithm on 4 to 64 parts of the genome at once |
@@ -42,7 +42,7 @@ For tests and measurements: `MINIDNA_CPU=plain`, `sse`, `avx2` or `avx512` (with
 
 - **One form of the genome.** FASTA is packed while reading, so the search only knows packed letters. Letters other than ACGT are stored as A plus a list of runs. The fast steps ignore the list: an N taken for an A can only add windows, and `verify.c` looks at the list.
 - **Seeds instead of comparing everything.** If k errors are shared out over parts, one part has few. For 23 letters and 3 errors, one half has at most 1 error; that leaves about 150 of the 4 million words of 11 letters, so nearly the whole genome is skipped after one table lookup. If the parts are longer than the words, only every 2nd to 64th position has to be read.
-- **A cost model picks the word length, step and parts** (`choose_shape`), with nanoseconds measured by `tools/words.sh`. How fast the processor gathers differs too much for a fixed number, so that is measured in a microsecond. Mistakes there cost time, not hits.
+- **A cost model picks the word length, step and parts** (`choose_shape`, `cuts.c`), with nanoseconds measured by `tools/words.sh`. How fast the processor gathers differs too much for a fixed number, so that is measured in a microsecond. Mistakes there cost time, not hits.
 - **Groups of parts have to fit, too.** The errors that a part may have leave a limit for every group of neighbouring parts as well, and in every hit one part and all groups around it stay below theirs. So a place where a word stands is only interesting if its pair of parts fits (`sections.c` looks at up to 16 letters of it) and then its block of up to 64 letters (`rows.c`). These limits are far lower than k: 4 parts with 11 errors have pairs with 5. That makes seeds the fastest way even for 1000 letters with 200 errors.
 - **A word says how many errors it has.** Nearly all listed words use up the errors that their part may have, so the other letters of the pair may only have the rest: 3 instead of 5 for 100 letters with 25 errors, which 1 of 40 places passes instead of nearly all (`Seed.errors`).
 - **A bit for every possible word.** For words of up to 12 letters that takes at most 2 MB, and counting the bits before one gives the number of its seed (`ranks.c`). So nothing has to be compared.

@@ -24,40 +24,120 @@ static uint32_t rank_of(const Ranks *r, uint32_t w) {
 static SeedRef list_at(uint32_t i) { return (SeedRef){.part = i & (SEEDS_MOST_PARTS - 1), .offset = i >> 19 & 63, .letters = RANKS_LIST}; }
 static uint32_t place_of(SeedRef list) { return list.part | (uint32_t)list.offset << 19; }
 
-Ranks ranks_make(const Seed *s, int64_t n, int letters) {
-    int64_t numbers = max64((1ll << 2 * letters) / 64, 1);
+/* A seed that waits because its word has one already. */
+typedef struct {
+    SeedRef ref;
+    uint32_t next; /* number of another one + 1, or 0 */
+} More;
+
+/* Every thread makes the parts of the arrays that belong to a range of words. */
+typedef struct {
+    uint32_t low, high; /* the words / 64 */
+    int64_t seeds;
+    uint32_t words, first;  /* different ones; how many are in the shares before */
+    uint32_t *newest;       /* by rank: the newest waiting seed of a word; NULL if none waits */
+    More *more;
+    uint32_t listed, first_listed; /* entries of `lists`, those of the shares before */
+} Share;
+
+typedef struct {
+    Ranks *r;
+    const Seed *s;
+    int64_t n;
+    Share *share;
+} Job;
+
+/* Which of the seeds from `at` on belong to a share; without a branch, because that can't be guessed. */
+enum { TOGETHER = 256 };
+static int belonging(const Job *j, const Share *x, int64_t at, const Seed *out[TOGETHER]) {
+    int count = 0;
+    for (int64_t i = at; i < min64(at + TOGETHER, j->n); i++) {
+        out[count] = &j->s[i];
+        count += j->s[i].word / 64 - x->low < x->high - x->low;
+    }
+    return count;
+}
+
+static void mark_words(void *ctx, int64_t task, int worker) {
+    (void)worker;
+    const Job *j = ctx;
+    Share *x = &j->share[task];
+    const Seed *mine[TOGETHER];
+    for (int64_t at = 0; at < j->n; at += TOGETHER) {
+        int count = belonging(j, x, at, mine);
+        for (int i = 0; i < count; i++) j->r->bits[mine[i]->word / 32] |= 1u << mine[i]->word % 32;
+        x->seeds += count;
+    }
+    for (uint32_t i = x->low; i < x->high; i++) x->words += (uint32_t)__builtin_popcountll(bits64(j->r, i));
+}
+
+/* The first seed of a word goes to its place, all others wait: a chain for every word, newest first. */
+static void place_seeds(void *ctx, int64_t task, int worker) {
+    (void)worker;
+    const Job *j = ctx;
+    Share *x = &j->share[task];
+    Ranks *r = j->r;
+    uint32_t words = x->first, waiting = 0;
+    for (uint32_t i = x->low; i < x->high; i++) r->before[i] = words, words += (uint32_t)__builtin_popcountll(bits64(r, i));
+    if (x->seeds > x->words) {
+        x->newest = xcalloc(x->words, sizeof *x->newest);
+        x->more = xmalloc((size_t)(x->seeds - x->words) * sizeof *x->more);
+    }
+    const Seed *mine[TOGETHER];
+    for (int64_t at = 0; at < j->n; at += TOGETHER) {
+        uint32_t rank[TOGETHER];
+        int count = belonging(j, x, at, mine);
+        for (int i = 0; i < count; i++) {
+            rank[i] = rank_of(r, mine[i]->word);
+            __builtin_prefetch(&r->seed[rank[i]], 1);
+        }
+        for (int i = 0; i < count; i++) {
+            const uint32_t w = rank[i];
+            if (!r->seed[w].letters) {
+                r->seed[w] = mine[i]->ref;
+                continue;
+            }
+            uint32_t *newest = &x->newest[w - x->first];
+            x->listed += *newest ? 1 : 2; /* with the second one the first goes into the list, too */
+            x->more[waiting] = (More){mine[i]->ref, *newest}, *newest = ++waiting;
+        }
+    }
+}
+
+static void make_lists(void *ctx, int64_t task, int worker) {
+    (void)worker;
+    const Job *j = ctx;
+    Share *x = &j->share[task];
+    Ranks *r = j->r;
+    uint32_t listed = x->first_listed;
+    for (uint32_t w = 0; x->newest && w < x->words; w++) {
+        if (!x->newest[w]) continue;
+        SeedRef first = r->seed[x->first + w];
+        r->seed[x->first + w] = list_at(listed);
+        for (uint32_t i = x->newest[w]; i; i = x->more[i - 1].next) r->lists[listed++] = x->more[i - 1].ref;
+        first.letters = RANKS_END;
+        r->lists[listed++] = first;
+    }
+    xfree(x->more);
+    xfree(x->newest);
+}
+
+Ranks ranks_make(const Seed *s, int64_t n, int letters, int threads) {
+    const int64_t numbers = max64((1ll << 2 * letters) / 64, 1), shares = min64(threads, numbers);
     Ranks r = {.mask = word_mask(letters), .letters = letters & 31};
     r.bits = xcalloc((size_t)numbers, sizeof(uint64_t));
     r.before = xmalloc((size_t)numbers * sizeof *r.before);
-    for (int64_t i = 0; i < n; i++) r.bits[s[i].word / 32] |= 1u << s[i].word % 32;
-    uint32_t words = 0;
-    for (int64_t i = 0; i < numbers; i++) r.before[i] = words, words += (uint32_t)__builtin_popcountll(bits64(&r, (uint32_t)i));
+    Job j = {&r, s, n, xcalloc((size_t)shares, sizeof *j.share)};
+    for (int64_t i = 0; i < shares; i++) j.share[i].low = (uint32_t)(numbers * i / shares), j.share[i].high = (uint32_t)(numbers * (i + 1) / shares);
+    run_tasks((int)shares, shares, mark_words, &j);
+    uint32_t words = 0, listed = 0;
+    for (int64_t i = 0; i < shares; i++) j.share[i].first = words, words += j.share[i].words;
     r.seed = xcalloc(words, sizeof *r.seed);
-    /* The first seed of a word goes to its place, all others wait: a chain for every word, newest first. */
-    typedef struct {
-        SeedRef ref;
-        uint32_t next; /* number of another one + 1, or 0 */
-    } More;
-    More *more = xmalloc((size_t)(n - words) * sizeof *more + 1);
-    uint32_t *newest = NULL; /* by rank, only if needed */
-    uint32_t waiting = 0, listed = 0;
-    if (n > words) newest = xcalloc(words, sizeof *newest);
-    for (int64_t i = 0; i < n; i++) {
-        uint32_t w = rank_of(&r, s[i].word);
-        if (!r.seed[w].letters) r.seed[w] = s[i].ref;
-        else more[waiting] = (More){s[i].ref, newest[w]}, newest[w] = ++waiting;
-    }
-    r.lists = xmalloc((size_t)waiting * 2 * sizeof *r.lists + 1); /* with every second one at least one more: the first */
-    for (uint32_t w = 0; waiting && w < words; w++) {
-        if (!newest[w]) continue;
-        SeedRef first = r.seed[w];
-        r.seed[w] = list_at(listed);
-        for (uint32_t j = newest[w]; j; j = more[j - 1].next) r.lists[listed++] = more[j - 1].ref;
-        first.letters = RANKS_END;
-        r.lists[listed++] = first;
-    }
-    xfree(more);
-    xfree(newest);
+    run_tasks((int)shares, shares, place_seeds, &j);
+    for (int64_t i = 0; i < shares; i++) j.share[i].first_listed = listed, listed += j.share[i].listed;
+    r.lists = xmalloc((size_t)listed * sizeof *r.lists + 1);
+    run_tasks((int)shares, shares, make_lists, &j);
+    xfree(j.share);
     return r;
 }
 

@@ -21,7 +21,7 @@ static bool test(int letters, int n, int kinds) {
         uint32_t word = kind % 2 ? word_at(packed, kind * 7 % LETTERS, letters) : (uint32_t)kind * 2654435761u & word_mask(letters);
         s[i] = (Seed){word, {.part = (uint32_t)i & 0xffff, .letters = (uint32_t)letters & 31}};
     }
-    Ranks r = ranks_make(s, n, letters);
+    Ranks r = ranks_make(s, n, letters, 1 + rand() % 5);
     Genome g = {.packed = packed, .letters = LETTERS};
     bool right = true;
     for (int step = 1; step <= 4; step *= 2)

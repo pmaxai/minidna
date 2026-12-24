@@ -13,9 +13,10 @@ Library: `./build.sh lib`, `src/minidna.h`, done.
 Benchmarks: README.md, perf/results.csv; `tools/compare.py` for a wider comparison with the rivals.
 
 ## Current task
-Words before their part for the seed scan, too (steps of 2 and more).
+None. Pick from "Next".
 
 ## Done (latest 10, newest first)
+- Lists and tables of the seed scan on all threads; `seeds.c` split into `cuts.c` (cutting, cost model) and `seeds.c` (listing).
 - Words before their part in the scan, too (`choose_skip_plain`): 200 patterns of 20 letters 2 errors in 3.1 billion letters 2.37 -> 1.82 s.
 - Exact letters in `minidna_search_letters` without the slow way: 2.3 -> 0.23 us for 30 letters.
 - **Enough exact letters are looked for alone** (`Cut.exact_only`): patterns with 8 to 20 of them 4 to 30 times as fast, with and without index.
@@ -25,7 +26,6 @@ Words before their part for the seed scan, too (steps of 2 and more).
 - The first look at places loads with gathers (AVX-512), seeds take 8 or 4 bytes instead of 16: 1000 guides 209 -> 192 ms and 39 -> 32 MB.
 - Patterns with N and the like are cut better: 61 guides with NGG, 4 errors 302 -> 189 ms.
 - **Parts with up to 3 errors**: searches with 27-30% errors 2-3 times as fast (1000 letters 270 errors 887 -> 364 ms, 100 letters 28 errors 240 -> 95).
-- **A word's own errors are taken off the limit of the letters next to it** (`Seed.errors`): searches with many errors up to twice as fast (300 patterns of 100 letters 20 errors 4.3 -> 2.2 s).
 
 ## Next (at most 10)
 - `--exact-end` with 5 errors is 1.7 times as fast as without, the goal is 2 (EXPERIMENTS.md, "Goal S7").

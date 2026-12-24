@@ -187,11 +187,11 @@ double scan_seeds_time(const Genome *g, const Query *q, int64_t n, int64_t k, do
 }
 
 /* --- the table ------------------------------------------------------------ */
-static Table make_table(const Seeds *s, int letters, int step) {
+static Table make_table(const Seeds *s, int letters, int step, int threads) {
     int bits = MIN_BITS; /* 32 per word, but only 16 where the table is larger than half of the second cache */
     while (bits < MAX_BITS && s->count << (bits < LARGE_BITS ? 5 : 4) > 1ll << bits) bits++;
     Table t = {.ranked = ranks_fit(s->count, letters), .factor = WORD_HASH, .shift = 32 - bits, .shift_second = 27 - bits};
-    if (t.ranked) t.ranks = ranks_make(s->s, s->count, letters);
+    if (t.ranked) t.ranks = ranks_make(s->s, s->count, letters, s->count < RANKS_WORTH ? 1 : threads);
     else t.buckets = buckets_make(s->s, s->count, bits > 12 + 4 ? bits - 4 : 12);
     double count = (double)s->count, marked = 1 - exp(-2 * count / (double)(1ll << bits)); /* share of the bits */
     t.often = marked * marked + count / word_count(letters) > .01;
@@ -267,11 +267,11 @@ static void do_chunk(void *ctx, int64_t task, int worker) {
 static void look_for(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Shape shape, Seeds *seeds, const Seeds *anchored,
                      Windows *windows) {
     Scan c = {.g = g, .shape = shape, .any = seeds->count > 0};
-    if (c.any) c.table = make_table(seeds, shape.letters, shape.step);
+    if (c.any) c.table = make_table(seeds, shape.letters, shape.step, o->threads);
     c.filter = word_filter(cpu_level(), c.table.pairs);
     for (int side = 0; side < 2; side++) {
         if (!anchored[side].count) continue;
-        c.anchored[side] = (AnchorTable){anchor_of(q, n, side), ranks_make(anchored[side].s, anchored[side].count, shape.anchored), side ? -shape.anchored : 0, true};
+        c.anchored[side] = (AnchorTable){anchor_of(q, n, side), ranks_make(anchored[side].s, anchored[side].count, shape.anchored, anchored[side].count < RANKS_WORTH ? 1 : o->threads), side ? -shape.anchored : 0, true};
     }
     int64_t chunk = o->piece ? o->piece : CHUNK;
     c.chunk = (chunk / shape.step / 64 + 1) * 64;
@@ -311,14 +311,13 @@ void scan_seeds(const Genome *g, const Query *q, int64_t n, const SearchOptions 
     }
     double passes = passes_for(words), each = words / passes; /* per pass */
     trace("%.0f words in passes of %.0f, %lld queries scanned without", words, each, (long long)rest);
-    words = 0; /* in this pass */
-    for (int64_t i = 0; i < n; i++) {
-        if (cut[i].parts) seeds_list(&seeds, anchored, &q[i], (uint32_t)i, o->k, cut[i], shape);
-        words += cut[i].words + cut[i].anchor_words;
+    for (int64_t from = 0, to; from < n; from = to) {
         /* the last pass takes everything that is left: a few words more cost less than one more pass */
+        for (words = 0, to = from; to < n && (passes <= 1 || words < each); to++) words += cut[to].words + cut[to].anchor_words;
+        passes--;
+        seeds_list_all(&seeds, anchored, q, cut, from, to, o->k, shape, o->threads);
         int64_t listed = seeds.count + anchored[0].count + anchored[1].count;
-        if (!listed || (i + 1 < n && (passes <= 1 || words < each))) continue;
-        words = 0, passes--;
+        if (!listed) continue;
         trace("%lld seeds, %lld of them at anchors", (long long)listed, (long long)(listed - seeds.count));
         look_for(g, q, n, o, shape, &seeds, anchored, windows);
         seeds_free(&seeds), seeds_free(&anchored[0]), seeds_free(&anchored[1]);
