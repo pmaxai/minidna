@@ -21,12 +21,17 @@ void scan_nibbles(const Genome *g, const Query *q, int64_t n, const SearchOption
 /* About how long both take, like scan_seeds_time. */
 void scan_few_times(const Genome *g, const Query *q, int64_t n, int64_t k, double limit, double *nibbles, double *triples);
 
-/* The expected time of the scan that will be used, in nanoseconds on one thread. */
-typedef double (*TimeFn)(const Genome *g, const Query *q, int64_t n, int64_t k);
+/* The scan that will be used, and its expected time in nanoseconds on one thread. */
+typedef struct {
+    FindFn find; /* NULL: none has been chosen */
+    double time;
+    Shape shape; /* the words for scan_seeds */
+} Chosen;
+typedef Chosen (*ChooseFn)(const Genome *g, const Query *q, int64_t n, int64_t k);
 
 /* find_index.c: finds the windows of the queries for which the index is faster
  * than a scan; found[i] says for which. False if the index is damaged: then
- * nothing is found. */
-bool find_with_index(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, TimeFn scan_time, Windows *windows,
-                     bool *found);
+ * nothing is found. *scan gets the one chosen for all queries, if that was necessary. */
+bool find_with_index(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, ChooseFn choose_scan, Windows *windows,
+                     bool *found, Chosen *scan);
 #endif

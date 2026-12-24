@@ -250,8 +250,11 @@ static double cut_time(const Query *q, int64_t k, Cut try, int least, Shape s, c
         if (i && (!now->part || (now->part->plain && now[-1].part->plain && !now[-1].part->anchored)) && now->len == now[-1].len && now->errors == now[-1].errors) {
             mine = kind[i - 1].words, mine_listed = kind[i - 1].listed;
         } else {
-            for (int o = skip; o < skip + step && listed + mine_listed < 1e6; o++) {
-                double tail, n = words_at(q, now->part ? now->part : &(Part){.len = (int32_t)now->len, .errors = now->errors, .plain = true}, o, letters, &tail);
+            const Part *part = now->part ? now->part : &(Part){.len = (int32_t)now->len, .errors = now->errors, .plain = true};
+            for (int o = skip, same; o < skip + step && listed + mine_listed < 1e6; o += same) {
+                /* as long as further letters of the part follow behind the word, all offsets give the same number */
+                same = part->plain && o >= 0 ? (int)max64(min64(skip + step, now->len - letters) - o, 1) : 1;
+                double tail, n = same * words_at(q, part, o, letters, &tail);
                 mine += n * tail;
                 mine_listed += s.open ? n : n * tail;
             }

@@ -16,7 +16,7 @@ static const double PER_WORD = 170; /* listing it, too */
 static const double PER_PLACE[CPU_LEVELS] = {30, 30, 21, 17, 14}, PER_COMPARE[CPU_LEVELS] = {50, 50, 34, 25, 22};
 enum { GROUP = 64 }; /* words per task */
 static const double FASTEST_SCAN = .02, USUAL_SCAN = .3; /* per letter */
-enum { FEW = 20 }; /* for so many queries the words are listed before the time of a scan is known */
+enum { FEW = 20, NOT_SHORT = 1000000 }; /* for so few queries in so many letters the words are listed before the time of a scan is known */
 
 /* A place in a genome that is larger than the caches takes longer: for 775 MB
  * (3.1 billion letters) nearly twice as long as for 25 MB. */
@@ -180,26 +180,27 @@ static double count_places(const Index *x, const Seeds *s) {
 }
 
 /* The expected time of a scan for the queries that are not found. */
-static double rest_time(const Genome *g, const Query *q, int64_t n, int64_t k, const bool *found, TimeFn scan_time) {
+static double rest_time(const Genome *g, const Query *q, int64_t n, int64_t k, const bool *found, ChooseFn choose_scan) {
     Query *rest = xmalloc((size_t)n * sizeof *rest);
     int64_t left = 0;
     for (int64_t i = 0; i < n; i++)
         if (!found[i]) rest[left++] = q[i];
-    double time = left ? scan_time(g, rest, left, k) : 0;
+    double time = left ? choose_scan(g, rest, left, k).time : 0;
     xfree(rest);
     return time;
 }
 
-bool find_with_index(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, TimeFn scan_time, Windows *windows,
-                     bool *found) {
+bool find_with_index(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, ChooseFn choose_scan, Windows *windows,
+                     bool *found, Chosen *chosen) {
     Seeds seeds = {0};
     bool damaged = false;
     int64_t left_out = 0;
     /* If looking up takes less than any scan, estimating the time of one would only take longer. */
     double scan = INFINITY, total = INFINITY, places = 0;
-    if (n <= FEW) total = list_queries(g, q, n, o->k, USUAL_SCAN * (double)g->letters, true, &seeds, found, &left_out, &damaged);
+    if (n <= FEW && g->letters >= NOT_SHORT) total = list_queries(g, q, n, o->k, USUAL_SCAN * (double)g->letters, true, &seeds, found, &left_out, &damaged);
     if (total > FASTEST_SCAN * (double)g->letters && !damaged) {
-        scan = scan_time(g, q, n, o->k);
+        *chosen = choose_scan(g, q, n, o->k);
+        scan = chosen->time;
         if (total == INFINITY) total = list_queries(g, q, n, o->k, scan, true, &seeds, found, &left_out, &damaged);
         places = damaged || total == INFINITY ? 0 : count_places(&g->index, &seeds);
         total += mapping_time(g, (double)seeds.count, places);
@@ -209,7 +210,7 @@ bool find_with_index(const Genome *g, const Query *q, int64_t n, const SearchOpt
         /* Perhaps only some are slow, long ones or short ones. But a scan for these takes nearly as long as
          * one for all, unless there are very many. */
         total = list_queries(g, q, n, o->k, scan / (double)n, false, &seeds, found, &left_out, &damaged);
-        if (left_out && seeds.count && total + rest_time(g, q, n, o->k, found, scan_time) > scan) seeds.count = 0;
+        if (left_out && seeds.count && total + rest_time(g, q, n, o->k, found, choose_scan) > scan) seeds.count = 0;
         places = damaged ? 0 : count_places(&g->index, &seeds);
     }
     if (!seeds.count) memset(found, 0, (size_t)n * sizeof *found);
