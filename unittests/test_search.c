@@ -106,7 +106,7 @@ int main(void) {
                 strcat(words, more);
                 if (!below(3)) snprintf(words, sizeof words, "0,1%s", more);
             }
-            if (!strcmp(scan, "bounds") && below(4)) snprintf(words, sizeof words, "%d,%d", 6 + (int)below(2), 1 << below(3));
+            if (!strcmp(scan, "bounds") && below(4)) snprintf(words, sizeof words, "%d,%d,%d", 6 + (int)below(2), 1 << below(3), (int)below(2));
             setenv("MINIDNA_WORDS", words, 1);
             p.piece = 1 + below(t % 2 ? 20 : 400);
             p.threads = 1 + (int)below(3);
