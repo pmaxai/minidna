@@ -3,25 +3,56 @@
 #include "util.h"
 #include <string.h>
 
-enum { ONE = 1 << CELLS_START_BITS, NEVER = INT16_MAX };
-_Static_assert((CELLS_ROWS + 1) * ONE < NEVER, "a cost fits above the start");
-_Static_assert((int)CELLS_LETTERS < (int)ONE, "a start fits");
+enum { ONE = 1 << CELLS_START_BITS, START = ONE - 1, NEVER = INT16_MAX };
+/* A start is below CELLS_BAND. Costs that don't fit stay at NEVER, which is no hit, because k is below CELLS_BAND / 2. */
+_Static_assert((int)CELLS_BAND <= (int)ONE && CELLS_BAND / 2 * ONE < NEVER, "start and cost fit into a number");
 
 /* Exact letters can neither be changed nor left out, and nothing may stand between them. */
-static void set_lane(Cells *c, int lane, const Query *q) {
-    if (c->q[lane] == q) return;
-    c->q[lane] = q;
-    for (int64_t i = 1; i <= q->m; i++) {
-        bool start = i <= q->exact_start, end = i > q->m - q->exact_end;
-        c->letter[i][lane] = q->set[i - 1];
-        c->other[i][lane] = c->fewer[i][lane] = start || end ? NEVER : ONE;
-        c->more[i][lane] = i < q->exact_start || end ? NEVER : ONE;
+static void make_prices(Cells *c, const CellTask *t, int lanes, int64_t m) {
+    const Query *of[2] = {NULL, NULL};
+    for (int i = 0; i < lanes; i++)
+        if (t[i].q) of[t[i].q->strand] = t[i].q;
+    c->exact = (of[0] && query_has_exact(of[0])) || (of[1] && query_has_exact(of[1]));
+    if (!c->exact) return;
+    int16_t start[CELLS_LANES], end[CELLS_LANES];
+    for (int i = 0; i < lanes; i++) {
+        const Query *q = t[i].q;
+        start[i] = (int16_t)(q ? q->exact_start : 0), end[i] = (int16_t)(q ? m - q->exact_end : m);
     }
+    for (int16_t row = 0; row < m; row++)
+        for (int i = 0; i < lanes; i++) {
+            c->other[row][i] = c->fewer[row][i] = row < start[i] || row >= end[i] ? NEVER : ONE;
+            c->more[row][i] = row + 1 < start[i] || row >= end[i] ? NEVER : ONE;
+        }
 }
 
 #if defined(__x86_64__)
 #include <immintrin.h>
 #define TARGET __attribute__((target("ssse3")))
+/* Turns 16 pieces of text into rows: out[j] gets letter j of each in 16 lanes, looked up in the table. `n` is rounded up to 16. */
+TARGET static void spread(const uint8_t (*piece)[CELLS_ROWS + CELLS_BAND + 16], int64_t n, const __m128i table, CellRow *out, int lane) {
+    const __m128i zero = _mm_setzero_si128();
+    for (int64_t j = 0; j < n; j += 16) {
+        __m128i a[16], b[16];
+#pragma GCC unroll 16
+        for (int i = 0; i < 16; i++) a[i] = _mm_shuffle_epi8(table, _mm_loadu_si128((const __m128i *)(const void *)(piece[i] + j)));
+#pragma GCC unroll 4
+        for (int step = 0; step < 4; step++) { /* like shuffling cards: after 4 times rows and columns have changed places */
+#pragma GCC unroll 8
+            for (int i = 0; i < 8; i++) b[2 * i] = _mm_unpacklo_epi8(a[i], a[i + 8]), b[2 * i + 1] = _mm_unpackhi_epi8(a[i], a[i + 8]);
+#pragma GCC unroll 16
+            for (int i = 0; i < 16; i++) a[i] = b[i];
+        }
+#pragma GCC unroll 16
+        for (int i = 0; i < 16; i++) {
+            _mm_store_si128((__m128i *)(void *)(out[j + i] + lane), _mm_unpacklo_epi8(a[i], zero));
+            _mm_store_si128((__m128i *)(void *)(out[j + i] + lane + 8), _mm_unpackhi_epi8(a[i], zero));
+        }
+    }
+}
+static void spread_all(const Cells *c, int64_t n, const uint8_t table[16], CellRow *out, int lanes) {
+    for (int lane = 0; lane < lanes; lane += 16) spread(c->bytes + lane, n, _mm_loadu_si128((const __m128i *)(const void *)table), out, lane);
+}
 #define VEC __m128i
 #define LANES 8
 #define NAME(x) x##_sse
@@ -84,24 +115,37 @@ int cells_lanes(int level) { return level > 2 ? 32 : level > 1 ? 16 : level ? 8 
 int cells_lanes(int level) { return (void)level, 0; }
 #endif
 
+double cells_time(int64_t m, int64_t n, int64_t k, int level) {
+    const double cells = (double)(m * cells_band(m, n, k)), rows = (double)m;
+    return level > 2 ? 800 + 6 * rows + 1.4 * cells : level > 1 ? 450 + 5 * rows + cells : 300 + 3 * rows + cells;
+}
+
 void cells_find(Cells *c, const Genome *g, const CellTask *t, int64_t k, int level) {
-    static const int16_t bit[5] = {1, 2, 4, 8, 0};
+    static const uint8_t bit[16] = {1, 2, 4, 8}, same[16] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
     const int lanes = cells_lanes(level);
     int64_t n = 0, m = 0;
     for (int i = 0; i < lanes; i++)
         if (t[i].q) n = max64(n, t[i].n), m = t[i].q->m;
-    memset(c->text, 0, (size_t)n * sizeof *c->text);
+    c->first = m - k;
     memset(c->hits, 0, sizeof c->hits);
-    for (int i = 0; i < lanes; i++) {
-        if (!t[i].q) continue;
-        uint8_t code[CELLS_LETTERS];
-        set_lane(c, i, t[i].q);
-        genome_codes(g, t[i].from, t[i].n, code);
-        for (int64_t j = 0; j < t[i].n; j++) c->text[j][i] = bit[code[j]];
-    }
+    const int64_t band = cells_band(m, n, k);
+    if (n < m - k) return;
 #if defined(__x86_64__)
-    (level > 2 ? run_avx512 : level > 1 ? run_avx2 : run_sse)(c, m, n, k);
+    for (int i = 0; i < lanes; i++) {
+        memset(c->bytes[i], 0, (size_t)(m + 15) / 16 * 16);
+        if (t[i].q) memcpy(c->bytes[i], t[i].q->set, (size_t)m);
+    }
+    spread_all(c, m, same, c->letter, lanes);
+    for (int i = 0; i < lanes; i++) {
+        memset(c->bytes[i], 4, (size_t)(n + 15) / 16 * 16); /* fits nothing */
+        if (t[i].q) genome_codes(g, t[i].from, t[i].n, c->bytes[i]);
+    }
+    memset(c->text, 0, (size_t)k * sizeof *c->text);
+    spread_all(c, n, bit, c->text + k, lanes);
+    memset(c->text + k + n, 0, (size_t)k * sizeof *c->text);
+    make_prices(c, t, lanes, m);
+    (level > 2 ? run_avx512 : level > 1 ? run_avx2 : run_sse)(c, m, band, k);
 #else
-    (void)k, (void)m;
+    (void)g, (void)band, (void)bit, (void)same;
 #endif
 }

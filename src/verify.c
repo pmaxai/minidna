@@ -102,12 +102,12 @@ static void collect_lane(const Round *r, Slice *s, int lane, int worker) {
     s->first = w->count;
     s->open_left = s->open_right = false;
     int64_t last = -2, best = -1; /* the hit before, and the place of its run in the list */
-    for (int64_t part = 0; part * 64 < n; part++)
+    for (int64_t part = 0; part < CELLS_BAND / 64; part++)
         for (uint64_t hits = c->hits[lane][part]; hits; hits &= hits - 1) {
-            const int64_t j = part * 64 + __builtin_ctzll(hits);
+            const int64_t at = part * 64 + __builtin_ctzll(hits), j = cells_end(c, at) - 1;
             if (j < skip || j >= n) continue;
             s->open_left |= j == skip, s->open_right |= j == n - 1;
-            const Found f = {s->from + j + 1, cells_length(c, lane, j), cells_cost(c, lane, j)};
+            const Found f = {s->from + j + 1, cells_length(c, lane, at), cells_cost(c, lane, at)};
             if (r->o->all || j != last + 1) {
                 w->f = grow(w->f, &w->cap, w->count + 1, sizeof *w->f);
                 best = w->count++, w->f[best] = f;
@@ -166,65 +166,65 @@ static void do_slices(const Round *r, Slice *const *s, int n, int worker) {
     for (int i = 0; i < n; i++) collect(r, s[i], &t[i], worker);
 }
 
-/* Several small slices of queries of the same length, a lane for each; NULL: none. */
-static void do_lanes(const Round *r, Slice *const *s, int worker) {
+/* Several small slices of queries of the same length, a lane for each. */
+static void do_lanes(const Round *r, Slice *const *s, int n, int worker) {
     Workspace *w = &r->ws[worker];
     if (!w->cells) {
         w->cells_memory = xcalloc(1, sizeof(Cells) + 64);
         w->cells = (Cells *)(void *)((char *)w->cells_memory + (64 - (uintptr_t)w->cells_memory % 64));
     }
-    CellTask t[CELLS_LANES];
-    const int lanes = cells_lanes(w->starts.level);
-    for (int i = 0; i < lanes; i++) t[i] = s[i] ? (CellTask){&r->q[s[i]->query], s[i]->from, s[i]->b - s[i]->from} : (CellTask){NULL, 0, 0};
+    CellTask t[CELLS_LANES] = {{0}};
+    for (int i = 0; i < n; i++) t[i] = (CellTask){&r->q[s[i]->query], s[i]->from, s[i]->b - s[i]->from};
     cells_find(w->cells, r->g, t, r->o->k, w->starts.level);
-    for (int i = 0; i < lanes; i++)
-        if (s[i]) collect_lane(r, s[i], i, worker);
+    for (int i = 0; i < n; i++) collect_lane(r, s[i], i, worker);
 }
 
-/* Small slices that wait until all lanes are full. Those of a minus strand take lanes from the other end, so that a
- * lane mostly keeps its query. */
+/* Small slices of queries of the same length that wait until all lanes are full. */
 typedef struct {
     Slice *slice[CELLS_LANES];
-    int count, used[2];
+    int count;
     int64_t m, longest; /* letters of their queries, and the most of a slice */
 } Waiting;
 
 static void do_waiting(const Round *r, Waiting *x, int worker) {
     if (!x->count) return;
-    /* about how many nanoseconds they take one by one, and all together, however many there are; memory is slow at first */
-    if (x->count * (300 + 4 * x->longest) >= x->m * x->longest + (r->ws[worker].cells ? 0 : 5000)) do_lanes(r, x->slice, worker);
+    const Workspace *w = &r->ws[worker];
+    /* nanoseconds one by one, and all together; memory is slow at first */
+    if (x->count * (150 + 14 * (double)x->longest) >= cells_time(x->m, x->longest, r->o->k, w->starts.level) + (w->cells ? 0 : 5000)) do_lanes(r, x->slice, x->count, worker);
     else
-        for (int i = 0; i < CELLS_LANES; i++)
-            if (x->slice[i]) do_slice(r, x->slice[i], worker);
+        for (int i = 0; i < x->count; i++) do_slice(r, x->slice[i], worker);
     *x = (Waiting){0};
 }
 
 static void do_group(void *ctx, int64_t task, int worker) {
     const Round *r = ctx;
+    const int level = r->ws[worker].starts.level, lanes = cells_lanes(level);
+    const int64_t k = r->o->k;
     Slice *wait[COSTS_LANES];
     int waiting = 0;
-    Waiting x = {0};
-    const int lanes = cells_lanes(r->ws[worker].starts.level);
+    Waiting usual = {0}, wide = {0}; /* a wide window makes all lanes slow */
     for (int64_t i = r->group[task]; i < r->group[task + 1]; i++) {
         Slice *s = &r->slice[i];
         const Query *q = &r->q[s->query];
+        const int64_t n = s->b - s->from;
         if (i + AHEAD < r->group[task + 1]) __builtin_prefetch(r->g->packed + r->slice[i + AHEAD].from / 4);
-        if (lanes && cells_fit(q, s->b - s->from)) {
-            if (x.count == lanes || q->m != x.m) do_waiting(r, &x, worker);
-            x.m = q->m, x.longest = max64(x.longest, s->b - s->from);
-            x.slice[q->strand ? lanes - 1 - x.used[1]++ : x.used[0]++] = s;
-            x.count++;
-            continue;
-        }
-        if (!costs_together(q, s->b - s->from, r->ws[worker].starts.level)) {
-            do_slice(r, s, worker);
-            continue;
-        }
-        if (waiting == COSTS_LANES || (waiting && r->q[wait[0]->query].words != q->words)) do_slices(r, wait, waiting, worker), waiting = 0;
-        wait[waiting++] = s;
+        if (lanes && cells_fit(q, n, k)) {
+            if (costs_hopeless(q, r->g, s->from, n, k, level)) {
+                collect(r, s, &(CostTask){.q = q, .n = n}, worker);
+                continue;
+            }
+            Waiting *x = n <= q->m + 2 * k ? &usual : &wide;
+            if (x->count == lanes || q->m != x->m) do_waiting(r, x, worker);
+            x->m = q->m, x->longest = max64(x->longest, n);
+            x->slice[x->count++] = s;
+        } else if (costs_together(q, n, level)) {
+            if (waiting == COSTS_LANES || (waiting && r->q[wait[0]->query].words != q->words)) do_slices(r, wait, waiting, worker), waiting = 0;
+            wait[waiting++] = s;
+        } else do_slice(r, s, worker);
     }
     if (waiting) do_slices(r, wait, waiting, worker);
-    do_waiting(r, &x, worker);
+    do_waiting(r, &usual, worker);
+    do_waiting(r, &wide, worker);
 }
 
 /* --- cutting -------------------------------------------------------------- */
