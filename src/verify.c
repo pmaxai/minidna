@@ -5,6 +5,7 @@
  * are worked on in rounds, several threads at once, and handed on in order
  * after each round; so memory stays limited however many hits there are. */
 #include "anchors.h"
+#include "cells.h"
 #include "costs.h"
 #include "search.h"
 #include "starts.h"
@@ -16,7 +17,8 @@
 enum {
     SLICE = 1 << 18,         /* letters; more for very long patterns */
     ROUND_LETTERS = 1 << 24, /* per round and thread */
-    ROUND_SLICES = 1 << 18,
+    ROUND_SLICES = 1 << 14,  /* per round and thread, so that their list stays in the second cache */
+    AHEAD = 24,              /* slices whose letters are fetched ahead */
     GROUP_LETTERS = 1 << 16, /* small slices are given out in groups */
 };
 
@@ -43,6 +45,8 @@ typedef struct {
     int32_t *len; /* with exact letters: the lengths that belong to the costs */
     int64_t code_cap, cost_cap, len_cap;
     Starts starts;
+    void *cells_memory; /* NULL until it is needed */
+    Cells *cells; /* in it */
 } Workspace;
 
 typedef struct {
@@ -86,6 +90,30 @@ static void collect(const Round *r, Slice *s, const CostTask *t, int worker) {
         if (r->o->all) add_found(w, r, t, s->from, first, j - first);
         else add_found(w, r, t, s->from, best, 1);
     }
+    s->count = w->count - s->first;
+}
+
+/* The hits of a slice that cells_find has worked on. */
+static void collect_lane(const Round *r, Slice *s, int lane, int worker) {
+    Workspace *w = &r->ws[worker];
+    const Cells *c = w->cells;
+    const int64_t n = s->b - s->from, skip = s->a - s->from;
+    s->worker = worker;
+    s->first = w->count;
+    s->open_left = s->open_right = false;
+    int64_t last = -2, best = -1; /* the hit before, and the place of its run in the list */
+    for (int64_t part = 0; part * 64 < n; part++)
+        for (uint64_t hits = c->hits[lane][part]; hits; hits &= hits - 1) {
+            const int64_t j = part * 64 + __builtin_ctzll(hits);
+            if (j < skip || j >= n) continue;
+            s->open_left |= j == skip, s->open_right |= j == n - 1;
+            const Found f = {s->from + j + 1, cells_length(c, lane, j), cells_cost(c, lane, j)};
+            if (r->o->all || j != last + 1) {
+                w->f = grow(w->f, &w->cap, w->count + 1, sizeof *w->f);
+                best = w->count++, w->f[best] = f;
+            } else if (f.cost < w->f[best].cost) w->f[best] = f;
+            last = j;
+        }
     s->count = w->count - s->first;
 }
 
@@ -138,13 +166,56 @@ static void do_slices(const Round *r, Slice *const *s, int n, int worker) {
     for (int i = 0; i < n; i++) collect(r, s[i], &t[i], worker);
 }
 
+/* Several small slices of queries of the same length, a lane for each; NULL: none. */
+static void do_lanes(const Round *r, Slice *const *s, int worker) {
+    Workspace *w = &r->ws[worker];
+    if (!w->cells) {
+        w->cells_memory = xcalloc(1, sizeof(Cells) + 64);
+        w->cells = (Cells *)(void *)((char *)w->cells_memory + (64 - (uintptr_t)w->cells_memory % 64));
+    }
+    CellTask t[CELLS_LANES];
+    const int lanes = cells_lanes(w->starts.level);
+    for (int i = 0; i < lanes; i++) t[i] = s[i] ? (CellTask){&r->q[s[i]->query], s[i]->from, s[i]->b - s[i]->from} : (CellTask){NULL, 0, 0};
+    cells_find(w->cells, r->g, t, r->o->k, w->starts.level);
+    for (int i = 0; i < lanes; i++)
+        if (s[i]) collect_lane(r, s[i], i, worker);
+}
+
+/* Small slices that wait until all lanes are full. Those of a minus strand take lanes from the other end, so that a
+ * lane mostly keeps its query. */
+typedef struct {
+    Slice *slice[CELLS_LANES];
+    int count, used[2];
+    int64_t m, longest; /* letters of their queries, and the most of a slice */
+} Waiting;
+
+static void do_waiting(const Round *r, Waiting *x, int worker) {
+    if (!x->count) return;
+    /* about how many nanoseconds they take one by one, and all together, however many there are; memory is slow at first */
+    if (x->count * (300 + 4 * x->longest) >= x->m * x->longest + (r->ws[worker].cells ? 0 : 5000)) do_lanes(r, x->slice, worker);
+    else
+        for (int i = 0; i < CELLS_LANES; i++)
+            if (x->slice[i]) do_slice(r, x->slice[i], worker);
+    *x = (Waiting){0};
+}
+
 static void do_group(void *ctx, int64_t task, int worker) {
     const Round *r = ctx;
     Slice *wait[COSTS_LANES];
     int waiting = 0;
+    Waiting x = {0};
+    const int lanes = cells_lanes(r->ws[worker].starts.level);
     for (int64_t i = r->group[task]; i < r->group[task + 1]; i++) {
         Slice *s = &r->slice[i];
         const Query *q = &r->q[s->query];
+        if (i + AHEAD < r->group[task + 1]) __builtin_prefetch(r->g->packed + r->slice[i + AHEAD].from / 4);
+        if (lanes && cells_fit(q, s->b - s->from)) {
+            if (x.count == lanes || q->m != x.m) do_waiting(r, &x, worker);
+            x.m = q->m, x.longest = max64(x.longest, s->b - s->from);
+            x.slice[q->strand ? lanes - 1 - x.used[1]++ : x.used[0]++] = s;
+            x.count++;
+            continue;
+        }
         if (!costs_together(q, s->b - s->from, r->ws[worker].starts.level)) {
             do_slice(r, s, worker);
             continue;
@@ -153,6 +224,7 @@ static void do_group(void *ctx, int64_t task, int worker) {
         wait[waiting++] = s;
     }
     if (waiting) do_slices(r, wait, waiting, worker);
+    do_waiting(r, &x, worker);
 }
 
 /* --- cutting -------------------------------------------------------------- */
@@ -286,7 +358,7 @@ void verify(const Genome *g, const Query *q, int64_t n, const Windows *windows, 
     bool any = next_slice(&cut, &next);
     while (any) {
         int64_t slices = 0, groups = 0, letters = 0, in_group = GROUP_LETTERS;
-        while (any && slices < (o->piece ? 5 : ROUND_SLICES) && letters < (int64_t)ROUND_LETTERS * o->threads) {
+        while (any && slices < (o->piece ? 5 : (int64_t)ROUND_SLICES * o->threads) && letters < (int64_t)ROUND_LETTERS * o->threads) {
             r.slice = grow(r.slice, &slice_cap, slices + 1, sizeof *r.slice);
             if (in_group >= GROUP_LETTERS) {
                 r.group = grow(r.group, &group_cap, groups + 2, sizeof *r.group);
@@ -312,6 +384,7 @@ void verify(const Genome *g, const Query *q, int64_t n, const Windows *windows, 
         xfree(r.ws[i].code);
         xfree(r.ws[i].cost);
         xfree(r.ws[i].len);
+        xfree(r.ws[i].cells_memory);
         starts_free(&r.ws[i].starts);
     }
     xfree(r.ws);

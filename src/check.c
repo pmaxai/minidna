@@ -266,25 +266,60 @@ void checker_flush(Checker *c) {
     c->waiting = 0;
 }
 
-static int by_place(const void *a, const void *b) {
-    const Survivor *x = a, *y = b;
-    if (x->query != y->query) return x->query < y->query ? -1 : 1;
-    return (x->w.lo > y->w.lo) - (x->w.lo < y->w.lo);
+/* A survivor for sorting. */
+typedef struct {
+    uint64_t key; /* the query, and below it the place where the window begins */
+    int64_t hi;
+} Placed;
+
+static int by_key(const void *a, const void *b) {
+    const Placed *x = a, *y = b;
+    return (x->key > y->key) - (x->key < y->key);
+}
+
+static int bits_of(uint64_t x) { return x ? 64 - __builtin_clzll(x) : 0; }
+
+/* Sorts by the lowest `bits` bits of the keys, the only ones there are. Returns where the result is; the other block is freed. */
+static Placed *sort_placed(Placed *a, int64_t n, int bits) {
+    enum { FEW = 1000, MOST = 11 }; /* bits of a digit: more would need more buckets than the first cache has room for */
+    if (n < FEW) {
+        if (n) qsort(a, (size_t)n, sizeof *a, by_key);
+        return a;
+    }
+    Placed *b = xmalloc_large((size_t)n * sizeof *b);
+    const int digits = (bits + MOST - 1) / MOST, each = (bits + digits - 1) / digits;
+    for (int d = 0; d < digits; d++) { /* a radix sort, the lowest digit first */
+        int64_t begin[1 << MOST] = {0}, sum = 0;
+        for (int64_t i = 0; i < n; i++) begin[a[i].key >> d * each & ((1u << each) - 1)]++;
+        for (int x = 0; x < 1 << each; x++) {
+            int64_t count = begin[x];
+            begin[x] = sum, sum += count;
+        }
+        for (int64_t i = 0; i < n; i++) b[begin[a[i].key >> d * each & ((1u << each) - 1)]++] = a[i];
+        Placed *sorted = b;
+        b = a, a = sorted;
+    }
+    xfree(b);
+    return a;
 }
 
 void survivors_collect(Survivors *s, int threads, Windows *windows) {
-    int64_t n = 0;
-    for (int i = 0; i < threads; i++) n += s[i].count;
-    Survivor *all = xmalloc((size_t)n * sizeof *all);
-    n = 0;
-    for (int i = 0; i < threads; i++) {
-        if (s[i].count) memcpy(all + n, s[i].s, (size_t)s[i].count * sizeof *all);
-        n += s[i].count;
-        xfree(s[i].s);
-        s[i] = (Survivors){0};
+    int64_t n = 0, last = 0;
+    uint32_t query = 0;
+    for (int t = 0; t < threads; t++) {
+        for (int64_t i = 0; i < s[t].count; i++) last = max64(last, s[t].s[i].w.lo), query = s[t].s[i].query > query ? s[t].s[i].query : query;
+        n += s[t].count;
     }
-    qsort(all, (size_t)n, sizeof *all, by_place);
-    for (int64_t i = 0; i < n; i++) windows_add(&windows[all[i].query], all[i].w.lo, all[i].w.hi);
+    const int below = bits_of((uint64_t)last); /* a query's number is that of a pattern in a batch, so both fit into 64 bits */
+    Placed *all = xmalloc_large((size_t)n * sizeof *all);
+    n = 0;
+    for (int t = 0; t < threads; t++) {
+        for (int64_t i = 0; i < s[t].count; i++, n++) all[n] = (Placed){(uint64_t)s[t].s[i].query << below | (uint64_t)s[t].s[i].w.lo, s[t].s[i].w.hi};
+        xfree(s[t].s);
+        s[t] = (Survivors){0};
+    }
+    all = sort_placed(all, n, (int)max64(below + bits_of(query), 1));
+    for (int64_t i = 0; i < n; i++) windows_add(&windows[all[i].key >> below], (int64_t)(all[i].key & ((1ull << below) - 1)), all[i].hi);
     xfree(all);
 }
 
