@@ -100,6 +100,7 @@ Starting points, not a plan.
 
 Moved from the table, all default.
 
+- check: survivors shared out to their queries and the few sorted runs of each merged, instead of a radix sort (threads and scans deliver them nearly in order). 1 pattern of 12 letters 3 errors (0.43 million windows) 19 -> 6 ms, 200 of 20 letters 5 errors 147 -> 44, 61 guides with NGG 6 errors 34 -> 9; with 88,000 windows of 2000 queries 2.6 -> 3.3. (run 10)
 - align: how far e errors lead on each diagonal (Ukkonen 1985, Myers 1986) instead of a banded table; equal letters 8 at a time. 114,000 hits of 80 letters 5 errors with `--align` 473 -> 60 ms (3.6 -> 0.4 us each), 8900 of 1000 letters 40 errors 2490 -> 52. (run 10)
 - print: lines written straight into the buffer, names measured once, two digits at a time. 227,000 hits: 18 -> 4 ms. (run 10)
 - index: cost of a place grows with the genome (4 ns per doubling from 32 MB on): the choice between index and scan was wrong by up to a factor of 2.7 at 3.1 billion letters (default). 3100m letters with repeats, 61 guides with NGG: 2 errors with the index file 1.2 -> 0.9 s, 4 errors 16.3 -> 3.0 (mostly thanks to the faster scan); ten guides with 3 errors 0.73 -> 0.61. (run 6)
