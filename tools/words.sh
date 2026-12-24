@@ -7,7 +7,7 @@ shift 2
 for words in "$@"; do
     best=$(for _ in 1 2 3 4 5 6 7; do
         # shellcheck disable=SC2086
-        MINIDNA_WORDS=$words MINIDNA_TRACE=1 "$(dirname "$0")/../minidna" search $options "$genome" 2>&1 >/dev/null
-    done | awk '/scanned/ {print $1}' | sort -n | head -n 1)
+        MINIDNA_SCAN=${MINIDNA_SCAN:-seeds} MINIDNA_WORDS=$words MINIDNA_TRACE=1 "$(dirname "$0")/../minidna" search $options "$genome" 2>&1 >/dev/null
+    done | awk '/ scanned$/ {print $1}' | sort -n | head -n 1)
     echo "$words  $best ms"
 done

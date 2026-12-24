@@ -38,12 +38,13 @@ static bool use_pairs(int letters, int step) { return step <= 2 && letters >= st
 
 static double word_count(int letters) { return (double)(1ull << 2 * letters); }
 
-/* For looking at one position; `delay`: see word_filter_delay. */
+/* For looking at one position; `delay`: see word_filter_delay. The processor does other things while it waits for a
+ * gather, so only a part of the delay counts, or only the longer one of it and of loading from a large table: measured where a gather takes four times as long as usual. */
 static double per_position(int letters, int step, double words, int cpu, double delay) {
     if (use_pairs(letters, step)) { /* one load for two positions */
         static const double base[CPU_LEVELS] = {1.1, 1.1, .27, .26, .26}, more[CPU_LEVELS] = {.05, .05, .02, .03, .03};
         double larger = fmax(0, log2((double)pair_table_size(letters, step) / 65536)), share = words / (double)(1ull << 2 * letters);
-        return base[cpu] + more[cpu] * larger + (cpu == 2 ? fmin(.2, 30 * share) : 0) + delay / 2;
+        return base[cpu] + fmax(more[cpu] * larger, delay * .48) + (cpu == 2 ? fmin(.2, 30 * share) : 0);
     }
     static const double base[CPU_LEVELS] = {1.75, 1.75, .47, .37, .36}, more[CPU_LEVELS] = {.025, .025, .012, .011, .008};
     double size = words > 5000 ? .12 * log2(words / 5000) : 0; /* the table leaves the first cache */
@@ -51,7 +52,7 @@ static double per_position(int letters, int step, double words, int cpu, double 
     double most = letters <= RANKS_MOST_LETTERS ? word_count(letters) / 32 : INFINITY;
     if (words > SECOND_CACHE) size += log2(fmax(fmin(words, most) / SECOND_CACHE, 1));
     if (cpu >= 2 && step > 16) size += .35; /* letters loaded one by one */
-    return base[cpu] + size + more[cpu] * step + delay;
+    return base[cpu] + size + more[cpu] * step + delay * (cpu == 2 ? .8 : .67) * (step > 16 ? .5 : 1);
 }
 
 /* The words of all seeds. */
