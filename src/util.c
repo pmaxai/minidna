@@ -290,12 +290,17 @@ void run_tasks(int threads, int64_t tasks, TaskFn fn, void *ctx) { run_tasks_bes
 
 void run_tasks_beside(int threads, int64_t tasks, TaskFn fn, void (*beside)(void *ctx), void *ctx) {
     if (threads > tasks + (beside != NULL)) threads = (int)max64(tasks + (beside != NULL), 1);
+    if (threads == 1) { /* nothing to wait for or to stop */
+        if (beside) beside(ctx);
+        for (int64_t i = 0; i < tasks; i++) fn(ctx, i, 0);
+        return;
+    }
     Pool pool = {.fn = fn, .beside = beside, .ctx = ctx, .tasks = tasks, .guard = frame ? frame->guard : NULL};
     atomic_init(&pool.next, 0);
     pthread_t *id = xmalloc((size_t)threads * sizeof *id);
     Worker *w = xmalloc((size_t)threads * sizeof *w);
     int started = 1;
-    if (threads > 1) processors_find(&pool.processors);
+    processors_find(&pool.processors);
     for (int i = 0; i < threads; i++) w[i] = (Worker){&pool, i};
     /* a thread that cannot start is no error: the others do its tasks */
     while (started < threads && start_thread(&id[started], &pool.processors, work_guarded, &w[started])) started++;

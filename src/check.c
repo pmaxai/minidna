@@ -354,8 +354,9 @@ void survivors_collect(Survivors *s, int threads, Windows *windows) {
     for (int t = 0; t < threads; t++) queries = max64(queries, s[t].queries), n += s[t].count;
     const int workers = n < WORTH ? 1 : threads;
     Collecting c = {.s = s, .queries = queries, .windows = windows};
-    c.at = xcalloc((size_t)(queries * threads) + 1, sizeof *c.at), c.end = xmalloc((size_t)(queries + 1) * sizeof *c.end);
-    c.room = xcalloc((size_t)workers, sizeof *c.room), c.room_cap = xcalloc((size_t)workers, sizeof *c.room_cap);
+    if (!n) return;
+    c.at = xcalloc((size_t)(queries * threads + queries + workers), sizeof *c.at), c.end = c.at + queries * threads, c.room_cap = c.end + queries;
+    c.room = xcalloc((size_t)workers, sizeof *c.room);
     run_tasks(workers, threads, count_list, &c);
     int64_t before = 0;
     for (int64_t i = 0; i < queries; i++) {
@@ -369,7 +370,7 @@ void survivors_collect(Survivors *s, int threads, Windows *windows) {
     run_tasks(workers, threads, place_list, &c);
     run_tasks(workers, queries, sort_query, &c);
     for (int i = 0; i < workers; i++) xfree(c.room[i]);
-    xfree(c.all), xfree(c.room), xfree(c.room_cap), xfree(c.at), xfree(c.end);
+    xfree(c.all), xfree(c.room), xfree(c.at);
 }
 
 void checkers_finish(Checker *c, int threads, Windows *windows) {
