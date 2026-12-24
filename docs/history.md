@@ -84,3 +84,15 @@
 - **Design:** fits. `verify.c` (400 lines) now has three ways for small windows: `cells.c`, `costs.c` for longer queries, one by one. A band in `cells.c` could replace the second.
 - **Would teach most next:** a real genome with `tools/human.py`; more than two threads; an AMD processor.
 - **Plan:** (1) `cells.c` with a band for reads, (2) a band of 16 diagonals for comparing in `bounds`, (3) one pattern with many errors, (4) one pass for both strands of a batch, (5) a sample of the genome's words for the cost model.
+
+## Run 10
+2026-12-24, run 10, after 9 commits and 2 merged branches. Deep checks clean: all tests in both builds, 10 or more random seeds in each build, clang, 19 minutes of fuzzing (46,000 runs, 27,000 compared), no wrong hit in what was merged; `tools/compare.py` faster in all 30 searches, `tools/sweep.py` `auto` behind in 1 of 61 cases by 22%.
+- **Helped most:** counting steps per cell before writing code. Myers' algorithm on 32 lanes does 26 cells per step, one bit per lane 70; a prototype of 40 lines confirmed it in ten minutes. The oldest way (compute everything) is now faster than seeds for many errors.
+- **Also:** asking what is in a number. "Verified" contained 18 ms of printing; the time of `planes` for one pattern was half loading from memory.
+- **Wasted time:** three commands that ran into the time limit (the unit tests take 3.5 minutes now, all tests in both builds 5).
+- **Failures:** one, before the merge: leaving out rows of `planes` looked only at the new last row and lost hits (300 letters, 60 errors). Comparing the hits of every method after each measurement found it at once; the random tests then got the method, too. A clone can be shallow (`git fetch --unshallow`): then main looks rewritten.
+- **Regression found late:** one search in 10,000 letters got 1 us slower by choosing twice. `tools/compare.py` again showed it; run it after every change to the cost model.
+- **Design:** fits. `lanes` is only left for queries above 2048 letters and very short genomes; if `planes` learned those, 450 lines could go.
+- A remote branch `tmp-sort` was pushed by mistake; it is merged and means nothing.
+- **Would teach most next:** a real genome with `tools/human.py`; more than two threads; an AMD processor.
+- **Plan:** (1) `planes` instead of `lanes` everywhere, (2) one pass for both strands of a batch, (3) a sample of the genome's words for the cost model, (4) next letters in the free bits of the index, (5) faster unit tests.

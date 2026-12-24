@@ -27,7 +27,7 @@ A search has two steps:
 | `verify.c`, `cells.c`, `wave.c`, `costs.c`, `starts.c`, `align.c` | step 2; costs and starts in 8-32 small windows at once; costs in one window, for long queries; in several at once, where `cells.c` would need too many diagonals; the starts of neighbouring hits; alignments |
 | `minidna.c`, `minidna.h` | the library: open a file, memory or many short texts; search with a callback; close; prepared patterns |
 | `text.c` | a prepared pattern in one short text, without allocating anything |
-| `util.c` | errors, memory, threads, processor |
+| `util.c` | errors, memory, threads (each begins on another processor than its caller), processor |
 | `output.c` | buffered output of the command line |
 
 ## Areas and methods
@@ -62,7 +62,7 @@ For tests and measurements: `MINIDNA_CPU=plain`, `sse`, `avx2` or `avx512` (with
 - **Exact letters are a rule for step 2.** With `--exact-start` or `--exact-end` no piece costs less than without, so every method for windows still finds all hits. `verify.c` computes the usual costs first, and only where these are low enough `starts_apply_exact` (`starts.c`) looks again: the same table with starts, for the letters between the exact ones, whose first row is 0 only behind the exact letters of the start.
 - **Exact letters as anchors.** NGG stands at every 16th place only. So the part next to it may have more errors and far more words than others, because these are only looked up there, and the rest of the pattern needs fewer (`anchors.c`, `Shape.anchored`). The cost model decides; for up to 3 errors the usual way is as fast. Of 8 or more exact letters no other part is needed at all: they stand in every hit (`Cut.exact_only`).
 - **Bounds where nearly every word is a seed.** With 5 errors next to an NGG the seeds have more words than there are different ones, so listing them says nothing. `bounds` asks the other way round: for each word of 6 or 7 letters a table holds a byte per pattern, the fewest errors this word costs it, and three entries added up at a place rule out nearly all of 64 patterns at once. Shifts between the words are priced like potentials: what one word gets back the next one pays, so the sum is right for every real alignment, but words that need different shifts become dear. That makes the bound 20 times as sharp (EXPERIMENTS.md, "How `bounds` prices shifts"). Where something passes, a second set of tables with other borders between its words asks again: it costs little more than comparing a single query and leaves a third, or with many errors half, of what would have to be compared.
-- **Slices and rounds in `verify.c`** keep memory limited however many hits there are, and split a long window over several threads.
+- **Slices and rounds in `verify.c`** keep memory limited however many hits there are, and split a long window over several threads. The calling thread hands on one round and cuts the next while the others work on the one between; so the caller only ever sees its own thread.
 
 - **Rounds instead of exact filters.** `nibbles` looks at two letters at a time, which every processor can do 16 to 64 times at once. That says little about many words, so they are shared out among 8 to 64 groups, looked at 8 per round, and the number of rounds is picked by calculating how many places would pass. `triples` does the same with three letters at a time.
 - **Many short texts are one genome.** The library packs them one after another, a record for each, so that searching a column of a database runs at the speed of a genome.

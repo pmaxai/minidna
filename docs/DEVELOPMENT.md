@@ -38,6 +38,7 @@ python3 tests/bench.py              # benchmarks (--quick, --only NAME, --no-riv
 - In the native build even `MINIDNA_CPU=plain` contains AVX-512, because the compiler uses it everywhere. For honest numbers use `./build.sh portable`.
 - The usual machines differ: some have AVX-512 VBMI (`triples`), some don't, and some have slow gathers although the system says "Not affected" (print `word_filter_delay`: 0.5 ns instead of 0). `MINIDNA_CPU=avx512` shows what the others would do. A machine with VBMI was the first to show that the processor stops fetching ahead at the end of each page; look at memory before counting instructions.
 - Vector types of gcc and clang: use the processor's own size, and look at the assembly (`objdump -d build/fast/x.o`) for `vpinsrq` or loads and stores inside a loop. With AVX-512 only one shift can start per cycle, but two additions: `x + x` instead of `x << 1`.
+- After a pause of 0.7 ms wide vectors run at a third of their speed for a while (EXPERIMENTS.md, "Wide vectors after a pause"). So measure searches of a few microseconds in a loop, and don't chase single slow ones.
 - The machine is noisy: compare old and new alternately, several times, and take the best or middle values. Never run the fuzzer at the same time.
 
 ## Add a method

@@ -4,7 +4,7 @@ Updated: 2026-12-24 (run 11)
 ## Session
 Focus: speed and ideas | since: 2026-12-23
 Proposals: none waiting
-Last run: unfinished: run 11 is going on
+Last run: finished (run 11)
 
 ## Status
 stage1 155/155 | stage2 123/123 | stage3 105/105 | stage4 104/104 | stage5 104/104 | stage6 100/100 | stage7 100/100 | stage8 20/20 | stage9 201/201 | stage10 189/189
@@ -16,6 +16,8 @@ Benchmarks: README.md, perf/results.csv; `tools/compare.py` for a wider comparis
 None. Pick from "Next".
 
 ## Done (latest 10, newest first)
+- With an index, too, cuts that cannot win are left out early: 100,000 letters, 1000 letters 40 errors 135 -> 95 us; 10,000 letters, 1000 letters 200 errors 318 -> 258.
+- Unit tests: one per core at a time, shorter, other cases with SEED: 3:50 -> 1:48 minutes.
 - Many hits on several threads: verifying as a pipeline, survivors collected on all threads. Two threads, 32 patterns of 16 letters 4 errors (3.3 million hits) 706 -> 614 ms in all, verifying 364 -> 267.
 - Two threads: a new thread begins on another processor, and `planes` shares out queries, too: 10 million letters, 300 letters 80 errors 11.3 -> 6.6 ms, 6000 letters 1700 errors 197 -> 101.
 - Choosing a method for many errors takes a third of the time: 30,000 letters, 300 letters 60 errors with an index 259 -> 189 us.
@@ -24,8 +26,6 @@ None. Pick from "Next".
 - Windows of all queries put in order by merging sorted runs: 200 patterns of 20 letters 5 errors 147 -> 44 ms.
 - **Scan method `planes`** (`planes.c`, `scan_planes.c`, `scan_letters.c`): the distance table with one bit per lane, 512 pieces of the genome at once. 3 to 5 times as fast as `lanes`: 100 million letters, 23 letters 6 errors 54 -> 22 ms, 100 letters 25 errors 86 -> 46, 64 patterns of 23 letters 6 errors 1.8 -> 1.15 s.
 - `--align`: furthest letters per number of errors instead of a table: 114,000 hits of 80 letters 5 errors 473 -> 60 ms.
-- Output: 227,000 hits printed in 4 instead of 18 ms.
-- **`cells.c` only computes a band**, for up to 1024 letters: 1000 patterns of 150 letters 6 errors, verifying 102 -> 44 ms.
 
 ## Next (at most 10)
 - `bounds` with the index: the places of exact letters are not in it, but the survivors of a first word could be; only an idea.
@@ -33,7 +33,6 @@ None. Pick from "Next".
 - The numbers of `LOOK_AGAIN` for AVX2 and SSE come from this Xeon.
 - `planes` with exact letters: it computes everything although an NGG stands at only 1 of 16 places; 512 such places side by side would need a band of 2k + 1 diagonals, which was calculated to be 3 times slower than `bounds`.
 - Seed scan with SSE and 100 letters 25 errors: 245 ms where 153 are expected (EXPERIMENTS.md, "SSE").
-- 1000 letters 200 errors in 10,000 letters with an index: 0.30 ms instead of 0.23 without, because choosing takes longer.
 - 1000 patterns with 4 errors take 3 passes; if both strands of a pattern were cut the same way, one table of words that are the smaller of themselves and their reverse complement would halve that (only an idea, perhaps 10-15%).
 - `guide-23-k3` with the index on 3.1 billion letters: limited by 4 KB pages (EXPERIMENTS.md, "Pages limit the index").
 - Lists on all threads were only measured with 2 threads.
@@ -45,13 +44,11 @@ None. Pick from "Next".
 None. `tests/bench.py --human` needs more memory than this machine has (EXPERIMENTS.md, "Goal S6").
 
 ## Reflection (latest only; older ones in docs/history.md)
-2026-12-24, run 10, after 9 commits and 2 merged branches. Deep checks clean: all tests in both builds, 10 or more random seeds in each build, clang, 19 minutes of fuzzing (46,000 runs, 27,000 compared), no wrong hit in what was merged; `tools/compare.py` faster in all 30 searches, `tools/sweep.py` `auto` behind in 1 of 61 cases by 22%.
-- **Helped most:** counting steps per cell before writing code. Myers' algorithm on 32 lanes does 26 cells per step, one bit per lane 70; a prototype of 40 lines confirmed it in ten minutes. The oldest way (compute everything) is now faster than seeds for many errors.
-- **Also:** asking what is in a number. "Verified" contained 18 ms of printing; the time of `planes` for one pattern was half loading from memory.
-- **Wasted time:** three commands that ran into the time limit (the unit tests take 3.5 minutes now, all tests in both builds 5).
-- **Failures:** one, before the merge: leaving out rows of `planes` looked only at the new last row and lost hits (300 letters, 60 errors). Comparing the hits of every method after each measurement found it at once; the random tests then got the method, too. A clone can be shallow (`git fetch --unshallow`): then main looks rewritten.
-- **Regression found late:** one search in 10,000 letters got 1 us slower by choosing twice. `tools/compare.py` again showed it; run it after every change to the cost model.
-- **Design:** fits. `lanes` is only left for queries above 2048 letters and very short genomes; if `planes` learned those, 450 lines could go.
-- A remote branch `tmp-sort` was pushed by mistake; it is merged and means nothing.
-- **Would teach most next:** a real genome with `tools/human.py`; more than two threads; an AMD processor.
-- **Plan:** (1) `planes` instead of `lanes` everywhere, (2) one pass for both strands of a batch, (3) a sample of the genome's words for the cost model, (4) next letters in the free bits of the index, (5) faster unit tests.
+2026-12-24, run 11, after 9 commits. Deep checks: all tests in both builds, 10 random seeds in each build, clang, data race build. Fuzzing found one mistake of this run (below); after the fix 19 minutes (43,000 runs, 25,000 compared) without one.
+- **Helped most:** asking what does *not* get faster. Two threads gave nothing for whole kinds of search: one task for all queries, new threads waiting on the wrong processor, hits handed on by one thread. All three were cheap to fix. And measuring the choice itself: it took longer than the search it was for.
+- **A lower bound beats a faster estimate:** most cuts that were calculated could never win, and one line of arithmetic shows it. Comparing old and new choices in 150,000 random cases made sure that nothing else changed.
+- **Wasted time:** an hour on searches that sometimes took 18 instead of 7 us. It was the processor (EXPERIMENTS.md, "Wide vectors after a pause"); one test with pauses would have shown it at once. Twice I fooled myself with wrong instruments.
+- **Failure:** `planes` divided by zero in an empty genome, pushed for an hour, only with `MINIDNA_SCAN=planes`. The fuzzer found it within minutes, so: a minute of fuzzing before every push that changes the search. `test_search.c` now has empty genomes.
+- **Design:** `lanes` must stay (up to 4 times faster for long queries in short genomes); the plan to remove it is dropped.
+- **Would teach most next:** a machine with more than two threads, a real genome with `tools/human.py`, an AMD processor.
+- **Plan:** (1) one pass for both strands of a batch, (2) next letters in the free bits of the index, (3) sharing the first rows of `planes` only if large batches with many errors matter, (4) printing on another thread (half of the serial part with millions of hits).

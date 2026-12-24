@@ -274,14 +274,19 @@ static double cut_time(const Query *q, int64_t k, Cut try, int least, Shape s, c
     return time;
 }
 
-/* At least so many words are listed for the k + 1 units of a plain query cut into so many parts, if words are filled up with any
- * letters: a word that reaches beyond its part has fewer letters with errors, but four times as many ends. More parts
- * always need fewer words. */
+/* At least so many words a part of a plain query with so many errors gives at one offset. If words are filled up with any letters,
+ * one that reaches beyond its part has fewer letters with errors, but four times as many ends. Open words hold more
+ * letters of their part than it may have errors (choose_skip_open). */
+static double fewest_of_part(int64_t errors, Shape s) {
+    const int letters = s.open ? (int)min64(s.letters, errors + 1) : s.letters;
+    double tail;
+    return count_words(letters, letters + 1, (int)errors, &tail);
+}
+
+/* The same for all parts and offsets, if k + 1 units are shared out. More parts always need fewer words. */
 static double fewest_words(int64_t k, int64_t parts, Shape s) {
     const int64_t each = (k + 1) / parts, more = (k + 1) % parts;
-    double tail;
-    const double words = (double)(parts - more) * count_words(s.letters, s.letters + 1, (int)each - 1, &tail);
-    return s.step * (more ? words + (double)more * count_words(s.letters, s.letters + 1, (int)each, &tail) : words);
+    return s.step * ((double)(parts - more) * fewest_of_part(each - 1, s) + (more ? (double)more * fewest_of_part(each, s) : 0));
 }
 
 /* Tries all numbers of parts for `m` letters with up to k errors; `rest` is k without those of an anchored part. */
@@ -295,7 +300,7 @@ static void try_parts(const Query *q, int64_t k, int64_t m, int64_t rest, Cut wi
     }
     int64_t more = with.anchor_letters ? 1 : 0, most = min64(min64(rest + 1, SEED_MAX_PARTS - more), m / least);
     int64_t fewest = (rest + 1 + SEED_MAX_ERRORS) / (SEED_MAX_ERRORS + 1), half = (rest + 2) / 2, third = (rest + 3) / 3;
-    const bool simple = c->rough && q->plain && !s.open && !with.anchor_letters;
+    const bool simple = q->plain && !with.anchor_letters;
     for (int64_t parts = most; parts >= fewest; parts--) {
         if (simple && fewest_words(rest, parts, s) * c->per_word >= *cost) return;
         /* the best are as many as possible, or those that all have 1, 2 or 3 errors */
