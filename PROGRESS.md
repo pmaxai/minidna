@@ -16,6 +16,7 @@ Benchmarks: README.md, perf/results.csv; `tools/compare.py` for a wider comparis
 None. Pick from "Next".
 
 ## Done (latest 10, newest first)
+- One search with an index no longer estimates a scan first: 100 letters 4 errors in *E. coli* 35 -> 22 us, 1000 letters 40 errors 257 -> 160.
 - Fewer passes over the genome with very many words: 61 guides with NGG, 5 errors in 3.1 billion letters 13 -> 9.9 s.
 - Lists and tables of the seed scan on all threads; `seeds.c` split into `cuts.c` (cutting, cost model) and `seeds.c` (listing).
 - Words before their part in the scan, too (`choose_skip_plain`): 200 patterns of 20 letters 2 errors in 3.1 billion letters 2.37 -> 1.82 s.
@@ -25,7 +26,6 @@ None. Pick from "Next".
 - **Words next to exact letters are only looked up where these stand** (`anchors.c`): 61 guides with NGG in 3.1 billion letters, 4 errors 5.3 -> 2.5 s, 5 errors 18.2 -> 10.3.
 - **Stage 10: `--exact-start`, `--exact-end`** (`starts.c`: the band of costs and starts, where a start is only free behind the exact letters; also in the library and with `--align`).
 - The first look at places loads with gathers (AVX-512), seeds take 8 or 4 bytes instead of 16: 1000 guides 209 -> 192 ms and 39 -> 32 MB.
-- Patterns with N and the like are cut better: 61 guides with NGG, 4 errors 302 -> 189 ms.
 
 ## Next (at most 10)
 - `--exact-end` with 5 errors is 1.4 times as fast as without, the goal is 2 (EXPERIMENTS.md, "Goal S7").

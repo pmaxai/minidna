@@ -15,6 +15,8 @@
 static const double PER_WORD = 170; /* listing it, too */
 static const double PER_PLACE[CPU_LEVELS] = {30, 30, 21, 17, 14}, PER_COMPARE[CPU_LEVELS] = {50, 50, 34, 25, 22};
 enum { GROUP = 64 }; /* words per task */
+static const double FASTEST_SCAN = .02, USUAL_SCAN = .3; /* per letter */
+enum { FEW = 20 }; /* for so many queries the words are listed before the time of a scan is known */
 
 /* A place in a genome that is larger than the caches takes longer: for 775 MB
  * (3.1 billion letters) nearly twice as long as for 25 MB. */
@@ -192,18 +194,24 @@ bool find_with_index(const Genome *g, const Query *q, int64_t n, const SearchOpt
                      bool *found) {
     Seeds seeds = {0};
     bool damaged = false;
-    int64_t left_out;
-    double scan = scan_time(g, q, n, o->k);
-    double total = list_queries(g, q, n, o->k, scan, true, &seeds, found, &left_out, &damaged);
-    if (left_out == n || (total == INFINITY && all_alike(q, n))) seeds.count = 0;
+    int64_t left_out = 0;
+    /* If looking up takes less than any scan, estimating the time of one would only take longer. */
+    double scan = INFINITY, total = INFINITY, places = 0;
+    if (n <= FEW) total = list_queries(g, q, n, o->k, USUAL_SCAN * (double)g->letters, true, &seeds, found, &left_out, &damaged);
+    if (total > FASTEST_SCAN * (double)g->letters && !damaged) {
+        scan = scan_time(g, q, n, o->k);
+        if (total == INFINITY) total = list_queries(g, q, n, o->k, scan, true, &seeds, found, &left_out, &damaged);
+        places = damaged || total == INFINITY ? 0 : count_places(&g->index, &seeds);
+        total += mapping_time(g, (double)seeds.count, places);
+    } else if (!damaged) places = count_places(&g->index, &seeds);
+    if (left_out == n || (total == INFINITY && all_alike(q, n)) || (total < INFINITY && total > scan)) seeds.count = 0;
     else if (total == INFINITY && !damaged) {
         /* Perhaps only some are slow, long ones or short ones. But a scan for these takes nearly as long as
          * one for all, unless there are very many. */
         total = list_queries(g, q, n, o->k, scan / (double)n, false, &seeds, found, &left_out, &damaged);
         if (left_out && seeds.count && total + rest_time(g, q, n, o->k, found, scan_time) > scan) seeds.count = 0;
+        places = damaged ? 0 : count_places(&g->index, &seeds);
     }
-    double places = damaged ? 0 : count_places(&g->index, &seeds);
-    if (seeds.count && !left_out && (total += mapping_time(g, (double)seeds.count, places)) > scan) seeds.count = 0;
     if (!seeds.count) memset(found, 0, (size_t)n * sizeof *found);
     trace("index: %lld words, %.0f places, %.3f ms expected, scan %.3f ms", (long long)seeds.count, places, total / 1e6, scan / 1e6);
     if (!damaged && seeds.count) {
