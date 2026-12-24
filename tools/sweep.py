@@ -9,7 +9,7 @@ import os, subprocess, sys, tempfile, time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 binary, genome, fasta = sys.argv[1:4]
 levels = sys.argv[4].split(",") if len(sys.argv) > 4 else ["best"]
-METHODS = ("seeds", "nibbles", "triples", "lanes", "bounds")
+METHODS = ("seeds", "nibbles", "triples", "lanes", "planes", "bounds")
 # letters, errors, patterns
 CASES = [(10, 1, 1), (12, 2, 1), (12, 1, 1), (12, 0, 1), (8, 0, 1), (14, 2, 1), (16, 2, 1), (16, 3, 1), (18, 1, 3), (20, 3, 1), (20, 4, 1),
          (20, 2, 3), (23, 3, 1), (23, 3, 3), (23, 3, 5), (23, 3, 10), (23, 4, 1), (24, 5, 1), (28, 2, 5), (32, 4, 1), (36, 4, 3),
@@ -22,8 +22,8 @@ BATCHES = [(16, 4, 32), (20, 5, 64), (23, 5, 8), (23, 5, 64), (23, 6, 8), (23, 6
 
 def methods(m, n, behind):
     """without those that would take very long and are never the best"""
-    if n <= 10 and not behind: return METHODS if m <= 32 else METHODS[:4]
-    return ("seeds", "bounds") if m <= 32 else ("seeds",)
+    if n <= 10 and not behind: return METHODS if m <= 32 else METHODS[:5]
+    return ("seeds", "planes", "bounds") if m <= 32 else ("seeds", "planes")
 
 
 def measure(method, k, level, patterns, behind):

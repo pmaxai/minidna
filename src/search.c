@@ -25,13 +25,17 @@ static void find_all(const Genome *g, const Query *q, int64_t n, const SearchOpt
  * many errors there are many ways to cut the queries, and choosing takes longer. */
 static double ready_after(int64_t k) { return 25000 + 500 * (double)min64(k, 200); }
 
+static void scan_all_letters(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows) {
+    scan_letters(g, q, n, NULL, o, windows);
+}
+
 /* The scan that should be fastest for these queries. */
 static Chosen fastest(const Genome *g, const Query *q, int64_t n, int64_t k) {
-    double lanes = 0, nibbles, triples;
-    for (int64_t i = 0; i < n; i++) lanes += scan_lanes_time(g, &q[i], k);
-    if (lanes < ready_after(k)) return (Chosen){.find = scan_lanes, .time = lanes};
-    scan_few_times(g, q, n, k, lanes, &nibbles, &triples);
-    Chosen best = {.find = triples < nibbles ? scan_triples : scan_nibbles, .time = fmin(nibbles, triples)};
+    double nibbles, triples;
+    Chosen best = {.find = scan_all_letters, .time = scan_letters_times(g, q, n, k)};
+    if (best.time < ready_after(k)) return best;
+    scan_few_times(g, q, n, k, best.time, &nibbles, &triples);
+    if (fmin(nibbles, triples) < best.time) best = (Chosen){.find = triples < nibbles ? scan_triples : scan_nibbles, .time = fmin(nibbles, triples)};
     double bounds = scan_bounds_time(g, q, n, k);
     if (bounds < best.time) best = (Chosen){.find = scan_bounds, .time = bounds};
     Shape shape;
@@ -55,7 +59,7 @@ typedef struct {
     FindFn find;
 } Method;
 /* The first one is the default. */
-static const Method scans[] = {{"auto", find_fastest}, {"seeds", scan_seeds}, {"triples", scan_triples}, {"nibbles", scan_nibbles}, {"lanes", scan_lanes}, {"bounds", scan_bounds}, {"myers64", find_all}, {NULL, NULL}};
+static const Method scans[] = {{"auto", find_fastest}, {"seeds", scan_seeds}, {"triples", scan_triples}, {"nibbles", scan_nibbles}, {"lanes", scan_lanes}, {"planes", scan_planes}, {"bounds", scan_bounds}, {"myers64", find_all}, {NULL, NULL}};
 static const Method indexes[] = {{"words", NULL}, {"none", NULL}, {"always", NULL}, {NULL, NULL}};
 
 /* The method that the environment variable names, else the first one. */

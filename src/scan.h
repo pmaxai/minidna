@@ -10,6 +10,20 @@ void scan_lanes(const Genome *g, const Query *q, int64_t n, const SearchOptions 
  * short genome it makes everything a window if that is faster. */
 double scan_lanes_time(const Genome *g, const Query *q, int64_t k);
 
+/* For all queries of up to 2048 letters (others go to scan_lanes), whatever the number of errors. */
+void scan_planes(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows);
+bool scan_planes_can(const Query *q);
+/* The time for one query like that of scan_lanes, and how much of it is saved for the others of a group of PLANES_TOGETHER. */
+double scan_planes_time(const Genome *g, const Query *q, int64_t k);
+double scan_planes_turn_time(const Genome *g, const Query *q, int64_t k);
+enum { PLANES_TOGETHER = 64 };
+
+/* scan_letters.c: scan_lanes or scan_planes for each query, whichever is faster; not for those that are left out (NULL: none are). */
+void scan_letters(const Genome *g, const Query *q, int64_t n, const bool *leave_out, const SearchOptions *o, Windows *windows);
+/* Its time for one query alone, and for n together. */
+double scan_letters_time(const Genome *g, const Query *q, int64_t k);
+double scan_letters_times(const Genome *g, const Query *q, int64_t n, int64_t k);
+
 /* About how long scan_seeds will take, in nanoseconds on one thread; some
  * larger number if that is more than `limit`. *shape: the words for that. */
 double scan_seeds_time(const Genome *g, const Query *q, int64_t n, int64_t k, double limit, Shape *shape);

@@ -176,19 +176,24 @@ static void scan(const Genome *g, const Query *q, int64_t n, const SearchOptions
     Share share = {0};
     Cut cut;
     Cuts cuts = {0};
+    int64_t rest = 0; /* queries that are faster without seeds, */
+    bool *seeded = xcalloc((size_t)n, sizeof *seeded); /* and the others */
     for (int64_t i = 0; i < n; i++) {
         double cost;
-        cut = seeds_cut_again(&cuts, &q[i], o->k, shape, &costs, scan_lanes_time(g, &q[i], o->k), &cost);
+        cut = seeds_cut_again(&cuts, &q[i], o->k, shape, &costs, scan_letters_time(g, &q[i], o->k), &cost);
         if (!cut.parts) {
-            scan_lanes(g, &q[i], 1, o, &windows[i]);
+            rest++;
             continue;
         }
+        seeded[i] = true;
         if (!joins(&share, cut, o->k, kind) && seeds.count) {
             chance += make_pass(&c.pass[c.passes++], seeds.s, seeds.count, g->letters / 4, kind);
             seeds.count = 0;
         }
         seeds_list(&seeds, NULL, &q[i], (uint32_t)i, o->k, cut, shape);
     }
+    if (rest) scan_letters(g, q, n, seeded, o, windows);
+    xfree(seeded);
     if (seeds.count) chance += make_pass(&c.pass[c.passes++], seeds.s, seeds.count, g->letters / 4, kind);
     trace("%s: %lld passes, %.4f %% of the positions pass by chance", names[kind], (long long)c.passes, chance * 100);
     if (c.passes) {
