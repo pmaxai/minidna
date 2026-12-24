@@ -96,3 +96,13 @@
 - A remote branch `tmp-sort` was pushed by mistake; it is merged and means nothing.
 - **Would teach most next:** a real genome with `tools/human.py`; more than two threads; an AMD processor.
 - **Plan:** (1) `planes` instead of `lanes` everywhere, (2) one pass for both strands of a batch, (3) a sample of the genome's words for the cost model, (4) next letters in the free bits of the index, (5) faster unit tests.
+
+## Run 11
+2026-12-24, run 11, after 9 commits. Deep checks: all tests in both builds, 10 random seeds in each build, clang, data race build. Fuzzing found one mistake of this run (below); after the fix 19 minutes (43,000 runs, 25,000 compared) without one.
+- **Helped most:** asking what does *not* get faster. Two threads gave nothing for whole kinds of search: one task for all queries, new threads waiting on the wrong processor, hits handed on by one thread. All three were cheap to fix. And measuring the choice itself: it took longer than the search it was for.
+- **A lower bound beats a faster estimate:** most cuts that were calculated could never win, and one line of arithmetic shows it. Comparing old and new choices in 150,000 random cases made sure that nothing else changed.
+- **Wasted time:** an hour on searches that sometimes took 18 instead of 7 us. It was the processor (EXPERIMENTS.md, "Wide vectors after a pause"); one test with pauses would have shown it at once. Twice I fooled myself with wrong instruments.
+- **Failure:** `planes` divided by zero in an empty genome, pushed for an hour, only with `MINIDNA_SCAN=planes`. The fuzzer found it within minutes, so: a minute of fuzzing before every push that changes the search. `test_search.c` now has empty genomes.
+- **Design:** `lanes` must stay (up to 4 times faster for long queries in short genomes); the plan to remove it is dropped.
+- **Would teach most next:** a machine with more than two threads, a real genome with `tools/human.py`, an AMD processor.
+- **Plan:** (1) one pass for both strands of a batch, (2) next letters in the free bits of the index, (3) sharing the first rows of `planes` only if large batches with many errors matter, (4) printing on another thread (half of the serial part with millions of hits).

@@ -26,7 +26,7 @@ A search has two steps:
 | `check.c`, `sections.c`, `rows.c` | collects places where a word was found; compares a few letters next to it, 32 places at a time; then the query, 8 or 16 at a time |
 | `verify.c`, `cells.c`, `wave.c`, `costs.c`, `starts.c`, `align.c` | step 2; costs and starts in 8-32 small windows at once; costs in one window, for long queries; in several at once, where `cells.c` would need too many diagonals; the starts of neighbouring hits; alignments |
 | `minidna.c`, `minidna.h` | the library: open a file, memory or many short texts; search with a callback; close; prepared patterns |
-| `text.c` | a prepared pattern in one short text, without allocating anything |
+| `text.c` | a prepared pattern in one short text, without allocating anything: a quick look for sections of the pattern, then exact costs only near what it found |
 | `util.c` | errors, memory, threads (each begins on another processor than its caller), processor |
 | `output.c` | buffered output of the command line |
 
