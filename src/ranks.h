@@ -15,16 +15,17 @@ typedef struct {
     uint32_t *bits;   /* bit w: there is a seed with the word w */
     uint32_t *before; /* how many bits are set before every 64th one */
     SeedRef *seed;    /* by the rank of the word; if it has several, .letters is RANKS_LIST, and `lists` holds them */
-    SeedRef *lists;   /* begins at the entry that part and offset tell; .letters of the last one is RANKS_END */
+    SeedRef *lists;   /* part of the same memory; begins at the entry that part and offset tell; .letters of the last one is RANKS_END */
     uint32_t mask, letters; /* of a word */
 } Ranks;
 
 /* Whether this is a good way for n seeds. */
 bool ranks_fit(int64_t n, int letters);
 
-/* From n > 0 seeds of `letters` letters, at most RANKS_MOST_LETTERS. More threads pay off from RANKS_WORTH seeds on. */
+/* From a list of at least one seed, all of `letters` letters, at most RANKS_MOST_LETTERS. May take the memory of list->s and
+ * leave NULL there; the rest of the list stays. More threads are used from RANKS_WORTH seeds on. */
 enum { RANKS_WORTH = 50000 };
-Ranks ranks_make(const Seed *s, int64_t n, int letters, int threads);
+Ranks ranks_make(Seeds *list, int letters, int threads);
 void ranks_free(Ranks *r);
 
 /* Hands every seed that stands at a letter from + place[0..n) to the checker, n <= RANKS_MOST_PLACES. */

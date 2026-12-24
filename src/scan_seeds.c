@@ -202,34 +202,21 @@ double scan_seeds_time(const Genome *g, const Query *q, int64_t n, int64_t k, do
 }
 
 /* --- the table ------------------------------------------------------------ */
-/* Puts seeds whose words end alike beside each other: those are neighbours in every table that goes by the word
- * itself, so making one of many seeds then stays inside of the caches. */
-static void sort_roughly(Seeds *s, int letters) {
-    enum { GROUPS = 256 };
-    const int shift = 2 * letters - 8;
-    int64_t at[GROUPS] = {0}, before = 0;
-    for (int64_t i = 0; i < s->count; i++) at[s->s[i].word >> shift]++;
-    for (int g = 0; g < GROUPS; g++) before += at[g], at[g] = before - at[g];
-    Seed *sorted = xmalloc((size_t)s->count * sizeof *sorted);
-    for (int64_t i = 0; i < s->count; i++) sorted[at[s->s[i].word >> shift]++] = s->s[i];
-    xfree(s->s);
-    s->s = sorted, s->cap = s->count;
-}
-
 static Table make_table(Seeds *s, int letters, int step, int threads) {
-    enum { WORTH_SORTING = 500000 };
-    if (s->count > WORTH_SORTING && letters >= MIN_LETTERS && ranks_fit(s->count, letters)) sort_roughly(s, letters);
     int bits = MIN_BITS; /* 32 per word, but only 16 where the table is larger than half of the second cache */
     while (bits < MAX_BITS && s->count << (bits < LARGE_BITS ? 5 : 4) > 1ll << bits) bits++;
     Table t = {.ranked = ranks_fit(s->count, letters), .factor = WORD_HASH, .shift = 32 - bits, .shift_second = 27 - bits};
-    if (t.ranked) t.ranks = ranks_make(s->s, s->count, letters, s->count < RANKS_WORTH ? 1 : threads);
+    if (t.ranked) t.ranks = ranks_make(s, letters, threads);
     else t.buckets = buckets_make(s->s, s->count, bits > 12 + 4 ? bits - 4 : 12);
     double count = (double)s->count, marked = 1 - exp(-2 * count / (double)(1ll << bits)); /* share of the bits */
     t.often = marked * marked + count / word_count(letters) > .01;
     if (use_pairs(letters, step)) {
         t.pairs = xcalloc(1, pair_table_size(letters, step) + 4);
         t.often = count / word_count(letters) > .01;
-        for (int64_t i = 0; i < s->count; i++) pair_mark(t.pairs, s->s[i].word, letters, step);
+        if (!t.ranked)
+            for (int64_t i = 0; i < s->count; i++) pair_mark(t.pairs, s->s[i].word, letters, step);
+        for (uint32_t w = 0; t.ranked && w < 1u << 2 * letters; w += 32) /* each word once, one behind the other */
+            for (uint32_t some = t.ranks.bits[w / 32]; some; some &= some - 1) pair_mark(t.pairs, w + (uint32_t)__builtin_ctz(some), letters, step);
         return t;
     }
     if (t.ranked && 2 * letters <= bits + 1) { /* the bits that are there anyway, and no false hits */
@@ -239,7 +226,13 @@ static Table make_table(Seeds *s, int letters, int step, int threads) {
         return t;
     }
     t.bits = xcalloc((size_t)1 << (bits - 5), 4);
-    for (int64_t i = 0; i < s->count; i++) t.bits[(s->s[i].word * WORD_HASH >> t.shift) / 32] |= word_bits(s->s[i].word, t.shift);
+    if (!t.ranked)
+        for (int64_t i = 0; i < s->count; i++) t.bits[(s->s[i].word * WORD_HASH >> t.shift) / 32] |= word_bits(s->s[i].word, t.shift);
+    for (uint32_t w = 0; t.ranked && w < 1u << 2 * letters; w += 32)
+        for (uint32_t some = t.ranks.bits[w / 32]; some; some &= some - 1) {
+            const uint32_t word = w + (uint32_t)__builtin_ctz(some);
+            t.bits[(word * WORD_HASH >> t.shift) / 32] |= word_bits(word, t.shift);
+        }
     return t;
 }
 
@@ -295,14 +288,14 @@ static void do_chunk(void *ctx, int64_t task, int worker) {
 
 /* --- all together --------------------------------------------------------- */
 /* One pass over the genome for all seeds. */
-static void look_for(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Shape shape, Seeds *seeds, const Seeds *anchored,
+static void look_for(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Shape shape, Seeds *seeds, Seeds *anchored,
                      Windows *windows) {
     Scan c = {.g = g, .shape = shape, .any = seeds->count > 0};
     if (c.any) c.table = make_table(seeds, shape.letters, shape.step, o->threads);
     c.filter = word_filter(cpu_level(), c.table.pairs);
     for (int side = 0; side < 2; side++) {
         if (!anchored[side].count) continue;
-        c.anchored[side] = (AnchorTable){anchor_of(q, n, side), ranks_make(anchored[side].s, anchored[side].count, shape.anchored, anchored[side].count < RANKS_WORTH ? 1 : o->threads), side ? -shape.anchored : 0, true};
+        c.anchored[side] = (AnchorTable){anchor_of(q, n, side), ranks_make(&anchored[side], shape.anchored, o->threads), side ? -shape.anchored : 0, true};
     }
     int64_t chunk = o->piece ? o->piece : CHUNK;
     c.chunk = (chunk / shape.step / 64 + 1) * 64;
