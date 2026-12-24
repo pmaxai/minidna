@@ -110,7 +110,7 @@ enum { SAMPLE = 64 };
 /* What does not change while shapes are compared. Few queries stand for all. */
 typedef struct {
     const Query *use[SAMPLE];
-    double other[SAMPLE]; /* the time for each with scan_lanes */
+    double other[SAMPLE]; /* the time for each with scan_letters */
     int64_t sample, k;
     double share; /* of all queries: one pass serves all */
     double letters, delay, anchors[2];
@@ -154,11 +154,11 @@ static void try_shape(Choice *b, Shape s, double fewest) {
 }
 
 /* The fastest shape for these queries, and its time; step 0: none is faster
- * than scan_lanes for all of them, or than `limit`. */
+ * than scan_letters for all of them, or than `limit`. */
 static Shape choose_shape(const Genome *g, const Query *q, int64_t n, int64_t k, int cpu, double limit, double *expected) {
     Choice c = {.sample = min64(n, SAMPLE), .k = k, .letters = (double)g->letters, .cpu = cpu};
     double all = 0;
-    for (int64_t i = 0; i < c.sample; i++) c.use[i] = &q[i * n / c.sample], all += c.other[i] = scan_lanes_time(g, c.use[i], k);
+    for (int64_t i = 0; i < c.sample; i++) c.use[i] = &q[i * n / c.sample], all += c.other[i] = scan_letters_time(g, c.use[i], k);
     c.share = (double)c.sample / (double)n;
     *expected = all / c.share;
     if (*expected < FIXED) return c.best;
@@ -306,14 +306,18 @@ void scan_seeds(const Genome *g, const Query *q, int64_t n, const SearchOptions 
     trace("words of %d letters at every %d. position, of %d at anchors", shape.letters, shape.step, shape.anchored);
     Cut *cut = xcalloc((size_t)n, sizeof *cut);
     Cuts cuts = {0};
-    int64_t rest = 0; /* queries that are faster without seeds */
+    int64_t rest = 0; /* queries that are faster without seeds, */
+    bool *seeded = xcalloc((size_t)n, sizeof *seeded); /* and the others */
     double words = 0;
     for (int64_t i = 0; i < n; i++) {
         double cost;
-        if (shape.step) cut[i] = seeds_cut_again(&cuts, &q[i], o->k, shape, &costs, given ? INFINITY : scan_lanes_time(g, &q[i], o->k), &cost);
+        if (shape.step) cut[i] = seeds_cut_again(&cuts, &q[i], o->k, shape, &costs, given ? INFINITY : scan_letters_time(g, &q[i], o->k), &cost);
         words += cut[i].words + cut[i].anchor_words;
-        if (!cut[i].parts) scan_lanes(g, &q[i], 1, o, &windows[i]), rest++;
+        seeded[i] = cut[i].parts;
+        rest += !seeded[i];
     }
+    if (rest) scan_letters(g, q, n, seeded, o, windows);
+    xfree(seeded);
     double passes = passes_for(words, shape), each = words / passes; /* per pass */
     trace("%.0f words in passes of %.0f, %lld queries scanned without", words, each, (long long)rest);
     for (int64_t from = 0, to; from < n; from = to) {
