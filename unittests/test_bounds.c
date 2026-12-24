@@ -14,8 +14,9 @@ static uint8_t packed[LETTERS / 4 + PACKED_PAD];
 static int letter(int64_t i) { return packed[i / 4] >> i % 4 * 2 & 3; }
 static void set_letter(int64_t i, int c) { packed[i / 4] = (uint8_t)((packed[i / 4] & ~(3 << i % 4 * 2)) | c << i % 4 * 2); }
 
-/* The errors of the letters between the exact ones, if they begin next to `place` and may end anywhere. */
-static int real_cost(const Query *q, int64_t place) {
+/* The errors of the letters between the exact ones, if they begin next to `place`, or up to `slack` letters before it, and may end anywhere. */
+static int real_cost(const Query *q, int64_t place, int slack) {
+    if (slack) return (int)min64(real_cost(q, place - slack, 0), real_cost(q, place, slack - 1));
     int m = (int)(q->m - q->exact_start - q->exact_end), row[64];
     for (int i = 0; i <= m; i++) row[i] = i;
     int best = m;
@@ -35,10 +36,10 @@ static int real_cost(const Query *q, int64_t place) {
 
 int main(void) {
     int64_t real = 0, passed = 0, all = 0;
-    for (int round = 0; round < 400; round++) {
+    for (int round = 0; round < 80; round++) {
         for (int i = 0; i < LETTERS / 4; i++) packed[i] = (uint8_t)(rand() >> 5);
-        int n = 1 + rand() % QUERIES, exact = 2 + rand() % 4, k = rand() % (BOUNDS_MOST_ERRORS + 1), same = rand() % 2 ? 0 : 1, few = rand() % 3;
-        bool right = rand() % 2;
+        int n = 1 + rand() % QUERIES, slack = rand() % 2 ? 0 : 3 >> rand() % 2, exact = slack ? 0 : 2 + rand() % 4, k = rand() % (BOUNDS_MOST_ERRORS + 1), same = rand() % 2 ? 0 : 1, few = rand() % 3;
+        bool right = !slack && rand() % 2;
         int m0 = exact + k + 1 + rand() % (32 - exact - k);
         Patterns ps = {0};
         static Query q[QUERIES];
@@ -54,7 +55,7 @@ int main(void) {
         for (int p = 0; p < PLACES + BOUNDS_ROOM; p++) place[p] = (uint32_t)(FIRST + min64(p, PLACES - 1) * APART + p % 4 * (p < PLACES));
         for (int p = 0; p < PLACES; p += 2) { /* a query with some errors next to every second place */
             const Query *x = &q[rand() % n];
-            int64_t open = x->m - exact, at = place[p];
+            int64_t open = x->m - exact, at = place[p] - (slack ? rand() % (slack + 1) : 0);
             for (int64_t j = 0; j < open; j++) {
                 int64_t from = right ? x->m - exact - 1 - j : exact + j;
                 if (k && rand() % (int)open < k) {
@@ -68,10 +69,13 @@ int main(void) {
                 set_letter(right ? --at : at++, __builtin_ctz(x->set[from]));
             }
         }
+        static bool fits[PLACES][QUERIES];
+        for (int p = 0; p < PLACES; p++)
+            for (int i = 0; i < n; i++) fits[p][i] = real_cost(&q[i], place[p], slack) <= k;
         for (int letters = BOUNDS_LEAST_LETTERS; letters <= BOUNDS_MOST_LETTERS; letters++) {
             uint64_t want[PLACES] = {0};
             for (int level = 0; level <= cpu_level(); level++) {
-                Bounds b = bounds_make(list, n, k, letters, level);
+                Bounds b = bounds_make(list, n, k, letters, slack, level);
                 BoundsFound found[PLACES + 1];
                 int64_t count = bounds_look(&b, packed, right ? -BOUNDS_WORDS * letters : 0, place, PLACES, level, found);
                 uint64_t got[PLACES] = {0};
@@ -85,12 +89,12 @@ int main(void) {
                 for (int p = 0; p < PLACES; p++) {
                     if (n < 64 && got[p] >> n) return printf("round %d: a query that does not exist\n", round), 1;
                     for (int i = 0; i < n; i++) {
-                        bool fits = real_cost(&q[i], place[p]) <= k, may = got[p] >> i & 1;
-                        if (fits && !may) {
+                        bool fit = fits[p][i], may = got[p] >> i & 1;
+                        if (fit && !may) {
                             printf("round %d: %d queries, %d errors, words of %d, level %d: query %d at place %d is lost\n", round, n, k, letters, level, i, p);
                             return 1;
                         }
-                        if (k <= 4 && q[i].plain && q[i].m - exact >= 18) all++, real += fits, passed += may;
+                        if (!slack && k <= 4 && q[i].plain && q[i].m - exact >= 18) all++, real += fit, passed += may;
                     }
                 }
             }

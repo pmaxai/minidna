@@ -13,11 +13,12 @@ enum { MOST_ROWS = 40, NEVER = 127 }; /* NEVER: more than any sum of interest; o
 typedef struct {
     int more, fewer;
 } Price;
-ALWAYS_INLINE int price(Price p, int shift) { return shift > 0 ? p.more * shift : -p.fewer * shift; }
+ALWAYS_INLINE int price(Price p, int shift, int slack) { return shift > slack ? p.more * (shift - slack) : shift < 0 ? -p.fewer * shift : 0; }
 
 /* How to make the table of one word. */
 typedef struct {
     int unit, limit, k;   /* an error counts `unit`, so that parts of one can be reckoned with */
+    int slack;            /* the text may begin so many letters behind the query's */
     int from, letters;    /* the word, counted from the exact letters on */
     bool last, backwards; /* backwards: its first letter is the one with the highest number */
     Price before, after;  /* at its beginning, unless it is the first, and at its end, unless it is the last */
@@ -65,7 +66,7 @@ static inline Pair least_of(Pair a, Pair b) {
 #include "bounds_template.h"
 #endif
 
-Bounds bounds_make(const Query *const *q, int n, int64_t k, int letters, int level) {
+Bounds bounds_make(const Query *const *q, int n, int64_t k, int letters, int slack, int level) {
     Bounds b = {.letters = letters, .width = n <= 16 ? 16 : n <= 32 ? 32 : 64};
     bool right = q[0]->anchor.right;
     size_t size = (size_t)b.width << 2 * letters;
@@ -84,7 +85,7 @@ Bounds bounds_make(const Query *const *q, int n, int64_t k, int letters, int lev
     (void)level;
     for (int w = 0; w < BOUNDS_WORDS; w++, table += size) { /* counted from the exact letters on */
         b.table[right ? BOUNDS_WORDS - 1 - w : w] = table;
-        Plan plan = {.unit = unit, .limit = limit, .k = (int)k, .from = w * letters, .letters = letters, .last = w == BOUNDS_WORDS - 1, .backwards = right,
+        Plan plan = {.unit = unit, .limit = limit, .k = (int)k, .slack = slack, .from = w * letters, .letters = letters, .last = w == BOUNDS_WORDS - 1, .backwards = right,
                      .add = w ? 0 : 127 - limit, .width = b.width};
         if (w) plan.before = prices[w - 1];
         if (!plan.last) plan.after = prices[w];
@@ -98,11 +99,12 @@ void bounds_free(Bounds *b) {
     xfree(b->memory);
 }
 
-/* From a million random places for 64 queries, for many lengths: three letters more or less are worth one error, up to
- * those that the words can hold. */
-double bounds_guess(double open_letters, int64_t k, int letters) {
-    static const double power[] = {9, 8.5, 7.6, 5.84, 4.2, 2.86, 1.75, 1.03, .42, .13, .03, 0}; /* 1 / 10^this for 20 letters and k errors */
-    double most = letters == 6 ? 18.5 : 21.5, errors = fmin(fmax((double)k + (20 - fmin(open_letters, most)) / 3, 0), 10.99);
+/* From many random places for 64 queries of 14 to 32 letters: three letters more, up to those that the words can hold, are
+ * worth as much as one error less, and two letters of slack as one error more. */
+double bounds_guess(double query_letters, int64_t k, int letters, int slack) {
+    static const double power[] = {9, 8.5, 7.6, 5.84, 4.2, 2.86, 1.75, 1.03, .42, .13, .03, 0}; /* 1 / 10^this for 20 letters and so many errors */
+    double most = BOUNDS_WORDS * letters + .5 + .9 * slack, errors = (double)k + (20 - fmin(query_letters, most)) / 3 + .47 * slack;
+    errors = fmin(fmax(errors, 0), 10.99);
     int whole = (int)errors;
     return exp10(-(power[whole] + (power[whole + 1] - power[whole]) * (errors - whole)));
 }
