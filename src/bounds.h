@@ -25,7 +25,7 @@ typedef struct {
 } Bounds;
 
 /* Tables for words of 6 or 7 letters, for n <= BOUNDS_QUERIES queries, all with their exact letters on the same side, and k <= BOUNDS_MOST_ERRORS. */
-Bounds bounds_make(const Query *const *q, int n, int64_t k, int letters, int level);
+Bounds bounds_make(const Query *const *q, int n, int64_t k, int letters, int slack, int level);
 void bounds_free(Bounds *b);
 
 typedef struct {

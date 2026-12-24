@@ -18,11 +18,11 @@ typedef struct {
 
 /* Rows that can still be reached with k errors when `at` letters of the text are done. */
 TARGET ALWAYS_INLINE int NAME(first_row)(const Maker *m, int at) { return (int)max64(min64(at, m->shortest) - m->plan.k, 0); }
-TARGET ALWAYS_INLINE int NAME(last_row)(const Maker *m, int at) { return (int)min64(at + m->plan.k, m->rows); }
+TARGET ALWAYS_INLINE int NAME(last_row)(const Maker *m, int at) { return (int)min64(at + m->plan.k + m->plan.slack, m->rows); }
 
 /* What a query pays or gets back at a border in this row. One that has ended before it, when text is free, has nothing to get back. */
 TARGET ALWAYS_INLINE Bytes NAME(price_in)(const Maker *m, Price p, int row, int at) {
-    Bytes x = NAME(all)((int)min64(price(p, row - at), NEVER));
+    Bytes x = NAME(all)((int)min64(price(p, row - at, m->plan.slack), NEVER));
     return row < at ? x & (Bytes)(m->stay[row] != 0) : x;
 }
 
@@ -84,7 +84,7 @@ TARGET static void NAME(make_lanes)(const Plan *plan, uint8_t *table, const Quer
         memcpy(&m->stay[row], stay, BYTES), memcpy(&m->none[row], none, BYTES);
     }
     for (int i = NAME(first_row)(m, m->plan.from); i <= NAME(last_row)(m, m->plan.from); i++)
-        m->column[0][i] = (m->plan.from ? NAME(price_in)(m, m->plan.before, i, m->plan.from) : NAME(all)((int)min64(i * m->plan.unit, NEVER))) | m->none[i];
+        m->column[0][i] = (m->plan.from ? NAME(price_in)(m, m->plan.before, i, m->plan.from) : NAME(all)((int)min64(max64(i - m->plan.slack, 0) * m->plan.unit, NEVER))) | m->none[i];
     NAME(next_letter)(m, 0, 0);
     xfree(memory);
 }

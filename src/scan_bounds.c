@@ -175,7 +175,7 @@ static void make_tables(void *ctx, int64_t task, int worker) {
     Group *group = task < c->groups[0] ? &c->group[0][task] : &c->group[1][task - c->groups[0]];
     const Query *q[BOUNDS_QUERIES];
     for (int i = 0; i < group->count; i++) q[i] = &c->q[group->query[i]];
-    group->bounds = bounds_make(q, group->count, c->k, t->letters, c->level);
+    group->bounds = bounds_make(q, group->count, c->k, t->letters, 0, c->level);
 }
 
 void scan_bounds(const Genome *g, const Query *q, int64_t n, const SearchOptions *o, Windows *windows) {
