@@ -24,7 +24,8 @@ typedef struct {
     const uint8_t *table[BOUNDS_WORDS]; /* for the words in the order of the text; the sum of the three entries has its top bit where a query can't be found */
 } Bounds;
 
-/* Tables for words of 6 or 7 letters, for n <= BOUNDS_QUERIES queries, all with their exact letters on the same side, and k <= BOUNDS_MOST_ERRORS. */
+/* Tables for n <= BOUNDS_QUERIES queries, all with their exact letters on the same side or all without, and
+ * k <= BOUNDS_MOST_ERRORS. The query begins (on that side) with the text, or up to `slack` letters before it. */
 Bounds bounds_make(const Query *const *q, int n, int64_t k, int letters, int slack, int level);
 void bounds_free(Bounds *b);
 
@@ -33,8 +34,8 @@ typedef struct {
     uint32_t place;
 } BoundsFound;
 
-/* About the share of random places where a query with so many letters next to the exact ones may be found. */
-double bounds_guess(double open_letters, int64_t k, int letters);
+/* About the share of random places where a query with so many letters (next to the exact ones) may be found. */
+double bounds_guess(double query_letters, int64_t k, int letters, int slack);
 
 /* Looks at the texts that begin at the letters from + place[0..n) (none before the genome) and writes those where
  * something may be found. `out` needs room for n + 1, and behind the last place there have to

@@ -99,11 +99,12 @@ void bounds_free(Bounds *b) {
     xfree(b->memory);
 }
 
-/* From a million random places for 64 queries, for many lengths: three letters more or less are worth one error, up to
- * those that the words can hold. */
-double bounds_guess(double open_letters, int64_t k, int letters) {
-    static const double power[] = {9, 8.5, 7.6, 5.84, 4.2, 2.86, 1.75, 1.03, .42, .13, .03, 0}; /* 1 / 10^this for 20 letters and k errors */
-    double most = letters == 6 ? 18.5 : 21.5, errors = fmin(fmax((double)k + (20 - fmin(open_letters, most)) / 3, 0), 10.99);
+/* From many random places for 64 queries of 14 to 32 letters: three letters more, up to those that the words can hold, are
+ * worth as much as one error less, and two letters of slack as one error more. */
+double bounds_guess(double query_letters, int64_t k, int letters, int slack) {
+    static const double power[] = {9, 8.5, 7.6, 5.84, 4.2, 2.86, 1.75, 1.03, .42, .13, .03, 0}; /* 1 / 10^this for 20 letters and so many errors */
+    double most = BOUNDS_WORDS * letters + .5 + .9 * slack, errors = (double)k + (20 - fmin(query_letters, most)) / 3 + .47 * slack;
+    errors = fmin(fmax(errors, 0), 10.99);
     int whole = (int)errors;
     return exp10(-(power[whole] + (power[whole + 1] - power[whole]) * (errors - whole)));
 }
