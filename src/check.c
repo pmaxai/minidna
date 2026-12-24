@@ -30,6 +30,7 @@ static bool exact_part_there(const Query *q, const PartInfo *p, SeedRef s, const
 
 /* --- survivors ------------------------------------------------------------ */
 static void survivors_push(Survivors *s, uint32_t query, Window w) {
+    s->queries = max64(s->queries, (int64_t)query + 1);
     s->s = grow(s->s, &s->cap, s->count + 1, sizeof *s->s);
     s->s[s->count++] = (Survivor){query, w};
 }
@@ -308,30 +309,67 @@ static Window *sort_windows(Window *a, int64_t n, Window **room, int64_t *cap) {
     return a;
 }
 
+/* Moving the survivors: first each list by itself, then each query by itself. */
+typedef struct {
+    Survivors *s; /* the lists */
+    int64_t queries;
+    int64_t *at; /* for every list, one number for each query: how many it has, then where the next one goes */
+    int64_t *end; /* of each query in `all` */
+    Window *all, **room; /* room: for each worker */
+    int64_t *room_cap;
+    Windows *windows;
+} Collecting;
+
+static void count_list(void *ctx, int64_t list, int worker) {
+    const Collecting *c = ctx;
+    const Survivors *s = &c->s[list];
+    int64_t *at = c->at + list * c->queries;
+    (void)worker;
+    for (int64_t i = 0; i < s->count; i++) at[s->s[i].query]++;
+}
+
+static void place_list(void *ctx, int64_t list, int worker) {
+    const Collecting *c = ctx;
+    Survivors *s = &c->s[list];
+    int64_t *at = c->at + list * c->queries;
+    (void)worker;
+    for (int64_t i = 0; i < s->count; i++) c->all[at[s->s[i].query]++] = s->s[i].w;
+    xfree(s->s);
+    *s = (Survivors){0};
+}
+
+static void sort_query(void *ctx, int64_t query, int worker) {
+    const Collecting *c = ctx;
+    const int64_t from = query ? c->end[query - 1] : 0, count = c->end[query] - from;
+    if (!count) return;
+    const Window *w = sort_windows(c->all + from, count, &c->room[worker], &c->room_cap[worker]);
+    Windows *out = &c->windows[query];
+    out->w = grow(out->w, &out->cap, out->count + count, sizeof *w);
+    for (int64_t j = 0; j < count; j++) windows_add(out, w[j].lo, w[j].hi);
+}
+
 void survivors_collect(Survivors *s, int threads, Windows *windows) {
+    enum { WORTH = 40000 }; /* starting threads three times takes as long as so many */
     int64_t queries = 0, n = 0;
-    for (int t = 0; t < threads; t++) {
-        for (int64_t i = 0; i < s[t].count; i++) queries = max64(queries, (int64_t)s[t].s[i].query + 1);
-        n += s[t].count;
+    for (int t = 0; t < threads; t++) queries = max64(queries, s[t].queries), n += s[t].count;
+    const int workers = n < WORTH ? 1 : threads;
+    Collecting c = {.s = s, .queries = queries, .windows = windows};
+    c.at = xcalloc((size_t)(queries * threads) + 1, sizeof *c.at), c.end = xmalloc((size_t)(queries + 1) * sizeof *c.end);
+    c.room = xcalloc((size_t)workers, sizeof *c.room), c.room_cap = xcalloc((size_t)workers, sizeof *c.room_cap);
+    run_tasks(workers, threads, count_list, &c);
+    int64_t before = 0;
+    for (int64_t i = 0; i < queries; i++) {
+        for (int t = 0; t < threads; t++) {
+            const int64_t count = c.at[t * queries + i];
+            c.at[t * queries + i] = before, before += count;
+        }
+        c.end[i] = before;
     }
-    int64_t *at = xcalloc((size_t)queries + 1, sizeof *at); /* where the windows of each query go */
-    for (int t = 0; t < threads; t++)
-        for (int64_t i = 0; i < s[t].count; i++) at[s[t].s[i].query + 1]++;
-    for (int64_t i = 0; i < queries; i++) at[i + 1] += at[i];
-    Window *all = xmalloc_large((size_t)n * sizeof *all), *room = NULL;
-    int64_t cap = 0;
-    for (int t = 0; t < threads; t++) {
-        for (int64_t i = 0; i < s[t].count; i++) all[at[s[t].s[i].query]++] = s[t].s[i].w;
-        xfree(s[t].s);
-        s[t] = (Survivors){0};
-    }
-    for (int64_t i = 0, from = 0; i < queries; from = at[i++]) { /* at[i] is now the end of query i */
-        const int64_t count = at[i] - from;
-        const Window *w = sort_windows(all + from, count, &room, &cap);
-        if (count) windows[i].w = grow(windows[i].w, &windows[i].cap, windows[i].count + count, sizeof *w);
-        for (int64_t j = 0; j < count; j++) windows_add(&windows[i], w[j].lo, w[j].hi);
-    }
-    xfree(all), xfree(room), xfree(at);
+    c.all = xmalloc_large((size_t)n * sizeof *c.all);
+    run_tasks(workers, threads, place_list, &c);
+    run_tasks(workers, queries, sort_query, &c);
+    for (int i = 0; i < workers; i++) xfree(c.room[i]);
+    xfree(c.all), xfree(c.room), xfree(c.room_cap), xfree(c.at), xfree(c.end);
 }
 
 void checkers_finish(Checker *c, int threads, Windows *windows) {

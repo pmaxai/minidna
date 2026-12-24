@@ -252,6 +252,7 @@ static void processors_allow(const Processors *p) { (void)p; }
 
 typedef struct {
     TaskFn fn;
+    void (*beside)(void *ctx); /* for worker 0, or NULL */
     void *ctx;
     int64_t tasks;
     Processors processors;
@@ -267,6 +268,7 @@ typedef struct {
 static void work(void *arg) {
     Worker *w = arg;
     Pool *p = w->pool;
+    if (p->beside && !w->worker) p->beside(p->ctx);
     for (int64_t t; (t = atomic_fetch_add(&p->next, 1)) < p->tasks;) p->fn(p->ctx, t, w->worker);
 }
 
@@ -284,9 +286,11 @@ static void *work_guarded(void *arg) {
     return NULL;
 }
 
-void run_tasks(int threads, int64_t tasks, TaskFn fn, void *ctx) {
-    if (threads > tasks) threads = (int)max64(tasks, 1);
-    Pool pool = {.fn = fn, .ctx = ctx, .tasks = tasks, .guard = frame ? frame->guard : NULL};
+void run_tasks(int threads, int64_t tasks, TaskFn fn, void *ctx) { run_tasks_beside(threads, tasks, fn, NULL, ctx); }
+
+void run_tasks_beside(int threads, int64_t tasks, TaskFn fn, void (*beside)(void *ctx), void *ctx) {
+    if (threads > tasks + (beside != NULL)) threads = (int)max64(tasks + (beside != NULL), 1);
+    Pool pool = {.fn = fn, .beside = beside, .ctx = ctx, .tasks = tasks, .guard = frame ? frame->guard : NULL};
     atomic_init(&pool.next, 0);
     pthread_t *id = xmalloc((size_t)threads * sizeof *id);
     Worker *w = xmalloc((size_t)threads * sizeof *w);

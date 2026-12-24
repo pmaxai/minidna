@@ -60,6 +60,8 @@ static inline int64_t max64(int64_t a, int64_t b) { return a > b ? a : b; }
  * threads and waits; worker is 0..threads-1. Tasks start in order. */
 typedef void (*TaskFn)(void *ctx, int64_t task, int worker);
 void run_tasks(int threads, int64_t tasks, TaskFn fn, void *ctx);
+/* The same, but the calling thread, which is worker 0, first does beside(ctx), while the others begin with the tasks. */
+void run_tasks_beside(int threads, int64_t tasks, TaskFn fn, void (*beside)(void *ctx), void *ctx);
 
 /* 0: plain C, 1: SSSE3, 2: AVX2, 3: AVX-512 (F, BW, DQ, VL), 4: also VBMI,
  * VBMI2 (shuffles of single bytes across 64) and VPOPCNTDQ. MINIDNA_CPU=plain|sse|avx2|avx512

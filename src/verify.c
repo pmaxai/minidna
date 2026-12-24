@@ -3,7 +3,9 @@
  *
  * Windows are cut into *slices* of limited length within one record. Slices
  * are worked on in rounds, several threads at once, and handed on in order
- * after each round; so memory stays limited however many hits there are. */
+ * after each round; so memory stays limited however many hits there are.
+ * While the other threads work on a round, the calling one hands on the round
+ * before and cuts the next one; so there are two rounds, which take turns. */
 #include "anchors.h"
 #include "cells.h"
 #include "costs.h"
@@ -28,18 +30,25 @@ typedef struct {
 } Found;
 
 typedef struct {
-    int64_t query, record;
+    int64_t record;
     int64_t from, a, b; /* ends in (a, b], computed from letter `from` on */
-    bool more;          /* the window goes on behind b */
-    /* results */
-    int worker;
-    int64_t first, count;           /* in the worker's list */
-    bool open_left, open_right;     /* the run at that side touches the border */
+    int32_t query;
+    /* results, but for `more` */
+    int32_t worker;
+    int64_t first, count;       /* in the worker's list */
+    bool open_left, open_right; /* the run at that side touches the border */
+    bool more;                  /* the window goes on behind b */
 } Slice;
+_Static_assert(sizeof(Slice) == 64, "there are millions of them: one cache line for each");
 
 typedef struct {
     Found *f;
     int64_t count, cap;
+} List;
+
+/* Memory of a thread. */
+typedef struct {
+    List found[2]; /* for each round */
     uint8_t *code;
     int32_t *cost;
     int32_t *len; /* with exact letters: the lengths that belong to the costs */
@@ -53,20 +62,25 @@ typedef struct {
     const Genome *g;
     const Query *q;
     const SearchOptions *o;
+    Workspace *ws;
+    int number; /* 0 or 1 */
     Slice *slice;
     int64_t *group; /* first slice of each group, and the end */
-    Workspace *ws;
+    int64_t slices, groups, slice_cap, group_cap;
+    bool more;  /* another round follows, */
+    Slice next; /* and that is its first slice */
 } Round;
 
 /* Adds the ends right behind the letters [j, j + n) of the task, whose first letter is `from` in the genome. */
 static void add_found(Workspace *w, const Round *r, const CostTask *t, int64_t from, int64_t j, int64_t n) {
-    w->f = grow(w->f, &w->cap, w->count + n, sizeof *w->f);
-    Found *f = w->f + w->count;
+    List *list = &w->found[r->number];
+    list->f = grow(list->f, &list->cap, list->count + n, sizeof *list->f);
+    Found *f = list->f + list->count;
     for (int64_t i = 0; i < n; i++) f[i] = (Found){from + j + i + 1, 0, t->cost[j + i]};
     if (query_has_exact(t->q)) {
         for (int64_t i = 0; i < n; i++) f[i].len = w->len[j + i];
     } else if (!r->o->no_starts) starts_find(&w->starts, t->q, t->text, j, n, t->cost + j, &f->len, sizeof *f / sizeof f->len);
-    w->count += n;
+    list->count += n;
 }
 
 /* The hits of a slice, whose costs have been computed. */
@@ -79,7 +93,7 @@ static void collect(const Round *r, Slice *s, const CostTask *t, int worker) {
         starts_apply_exact(&w->starts, t->q, t->text, skip, n, k, t->cost, w->len);
     }
     s->worker = worker;
-    s->first = w->count;
+    s->first = w->found[r->number].count;
     s->open_left = n > skip && cost[skip] <= k;
     s->open_right = n > skip && cost[n - 1] <= k;
     for (int64_t j = skip; j < n; j++) {
@@ -90,16 +104,16 @@ static void collect(const Round *r, Slice *s, const CostTask *t, int worker) {
         if (r->o->all) add_found(w, r, t, s->from, first, j - first);
         else add_found(w, r, t, s->from, best, 1);
     }
-    s->count = w->count - s->first;
+    s->count = w->found[r->number].count - s->first;
 }
 
 /* The hits of a slice that cells_find has worked on. */
 static void collect_lane(const Round *r, Slice *s, int lane, int worker) {
-    Workspace *w = &r->ws[worker];
-    const Cells *c = w->cells;
+    const Cells *c = r->ws[worker].cells;
+    List *list = &r->ws[worker].found[r->number];
     const int64_t n = s->b - s->from, skip = s->a - s->from;
     s->worker = worker;
-    s->first = w->count;
+    s->first = list->count;
     s->open_left = s->open_right = false;
     int64_t last = -2, best = -1; /* the hit before, and the place of its run in the list */
     for (int64_t part = 0; part < CELLS_BAND / 64; part++)
@@ -109,12 +123,12 @@ static void collect_lane(const Round *r, Slice *s, int lane, int worker) {
             s->open_left |= j == skip, s->open_right |= j == n - 1;
             const Found f = {s->from + j + 1, cells_length(c, lane, at), cells_cost(c, lane, at)};
             if (r->o->all || j != last + 1) {
-                w->f = grow(w->f, &w->cap, w->count + 1, sizeof *w->f);
-                best = w->count++, w->f[best] = f;
-            } else if (f.cost < w->f[best].cost) w->f[best] = f;
+                list->f = grow(list->f, &list->cap, list->count + 1, sizeof *list->f);
+                best = list->count++, list->f[best] = f;
+            } else if (f.cost < list->f[best].cost) list->f[best] = f;
             last = j;
         }
-    s->count = w->count - s->first;
+    s->count = list->count - s->first;
 }
 
 enum { SMALL = 256 };
@@ -196,8 +210,7 @@ static void do_waiting(const Round *r, Waiting *x, int worker) {
     *x = (Waiting){0};
 }
 
-static void do_group(void *ctx, int64_t task, int worker) {
-    const Round *r = ctx;
+static void do_group(const Round *r, int64_t task, int worker) {
     const int level = r->ws[worker].starts.level, lanes = cells_lanes(level);
     const int64_t k = r->o->k;
     Slice *wait[COSTS_LANES];
@@ -271,7 +284,7 @@ static bool next_slice(Cutter *c, Slice *out) {
         const Record *r = &c->g->rec[c->side[best].record];
         int64_t a = c->side[best].at, begin = max64(w->lo, r->start), end = min64(w->hi, r->start + r->len);
         int64_t b = min64(end, a + (c->piece ? c->piece : max64(SLICE, 8 * (q->m + c->k))));
-        *out = (Slice){.query = c->query + best, .record = c->side[best].record, .a = a, .b = b, .more = b < end};
+        *out = (Slice){.query = (int32_t)(c->query + best), .record = c->side[best].record, .a = a, .b = b, .more = b < end};
         out->from = max64(begin, a - q->m - c->k);
         c->side[best].at = b;
         return true;
@@ -287,7 +300,9 @@ typedef struct {
 } Side;
 
 typedef struct {
-    const Round *r;
+    const Genome *g;
+    const Query *q;
+    const SearchOptions *o;
     HitFn fn;
     void *ctx;
     int64_t pattern, record;
@@ -303,7 +318,7 @@ static void emit(Emitter *e, int64_t limit) {
         last[s] = e->side[s].count;
         if (e->side[s].open && last[s] > e->side[s].first) limit = min64(limit, e->side[s].f[--last[s]].end - 1);
     }
-    int64_t n = 0, start = e->r->g->rec[e->record].start;
+    int64_t n = 0, start = e->g->rec[e->record].start;
     for (;;) {
         int s = -1;
         for (int i = 0; i < 2; i++)
@@ -314,7 +329,7 @@ static void emit(Emitter *e, int64_t limit) {
         Found f = e->side[s].f[e->side[s].first++];
         e->hits = grow(e->hits, &e->hits_cap, n + 1, sizeof *e->hits);
         int64_t end = f.end - start;
-        e->hits[n++] = (Hit){e->record, e->r->o->no_starts ? 0 : end - f.len, end, f.cost, s};
+        e->hits[n++] = (Hit){e->record, e->o->no_starts ? 0 : end - f.len, end, f.cost, s};
     }
     if (n) e->fn(e->ctx, e->pattern, e->hits, n);
     for (int s = 0; s < 2; s++) {
@@ -325,18 +340,18 @@ static void emit(Emitter *e, int64_t limit) {
     }
 }
 
-static void take_slice(Emitter *e, const Slice *s) {
-    const Query *q = &e->r->q[s->query];
+static void take_slice(Emitter *e, const Round *r, const Slice *s) {
+    const Query *q = &e->q[s->query];
     if (q->pattern != e->pattern || s->record != e->record) {
         e->side[0].open = e->side[1].open = false;
         if (e->pattern >= 0) emit(e, INT64_MAX);
         e->pattern = q->pattern;
         e->record = s->record;
     }
-    const Found *f = e->r->ws[s->worker].f + s->first;
+    const Found *f = r->ws[s->worker].found[r->number].f + s->first;
     int64_t n = s->count, i = 0;
     Side *side = &e->side[q->strand];
-    bool joined = side->open && s->open_left && !e->r->o->all;
+    bool joined = side->open && s->open_left && !e->o->all;
     if (joined && n) { /* one run, cut in two: its best is the better of both */
         if (f[0].cost < side->f[side->count - 1].cost) side->f[side->count - 1] = f[0];
         i = 1;
@@ -344,53 +359,90 @@ static void take_slice(Emitter *e, const Slice *s) {
     side->f = grow(side->f, &side->cap, side->count + n, sizeof(Found));
     if (n > i) memcpy(side->f + side->count, f + i, (size_t)(n - i) * sizeof(Found));
     side->count += n - i;
-    side->open = s->open_right && s->more && !e->r->o->all;
+    side->open = s->open_right && s->more && !e->o->all;
+}
+
+/* --- rounds --------------------------------------------------------------- */
+typedef struct {
+    Cutter cut;
+    Emitter emit;
+    Round round[2];
+    int now; /* the round that is worked on */
+    bool any; /* `next` is a slice that belongs to no round yet */
+    Slice next;
+} Verify;
+
+static void cut_round(Verify *v, Round *r) {
+    const int threads = r->o->threads;
+    int64_t letters = 0, in_group = GROUP_LETTERS;
+    r->slices = r->groups = 0;
+    while (v->any && r->slices < (r->o->piece ? 5 : (int64_t)ROUND_SLICES * threads) && letters < (int64_t)ROUND_LETTERS * threads) {
+        r->slice = grow(r->slice, &r->slice_cap, r->slices + 1, sizeof *r->slice);
+        if (in_group >= GROUP_LETTERS) {
+            r->group = grow(r->group, &r->group_cap, r->groups + 2, sizeof *r->group);
+            r->group[r->groups++] = r->slices;
+            in_group = 0;
+        }
+        const int64_t n = v->next.b - v->next.from;
+        r->slice[r->slices++] = v->next;
+        letters += n, in_group += n;
+        v->any = next_slice(&v->cut, &v->next);
+    }
+    if (r->groups) r->group[r->groups] = r->slices;
+    r->more = v->any, r->next = v->next;
+}
+
+static void hand_on(Verify *v, Round *r) {
+    if (!r->slices) return;
+    Emitter *e = &v->emit;
+    for (int64_t i = 0; i < r->slices; i++) take_slice(e, r, &r->slice[i]);
+    for (int i = 0; i < r->o->threads; i++) r->ws[i].found[r->number].count = 0;
+    /* what is still to come for this pattern and record lies behind next.a */
+    const bool same = r->more && e->q[r->next.query].pattern == e->pattern && r->next.record == e->record;
+    if (!same) e->side[0].open = e->side[1].open = false;
+    emit(e, same ? r->next.a : INT64_MAX);
+    r->slices = 0;
+}
+
+static void do_group_now(void *ctx, int64_t task, int worker) {
+    const Verify *v = ctx;
+    do_group(&v->round[v->now], task, worker);
+}
+
+/* What the calling thread does while the others work on a round. */
+static void before_and_after(void *ctx) {
+    Verify *v = ctx;
+    Round *other = &v->round[!v->now];
+    hand_on(v, other);
+    cut_round(v, other);
 }
 
 void verify(const Genome *g, const Query *q, int64_t n, const Windows *windows, const SearchOptions *o, HitFn fn,
             void *ctx) {
-    Cutter cut = {.g = g, .q = q, .windows = windows, .n = n, .k = o->k, .piece = o->piece};
-    Round r = {.g = g, .q = q, .o = o, .ws = xcalloc((size_t)o->threads, sizeof *r.ws)};
-    for (int i = 0; i < o->threads; i++) starts_init(&r.ws[i].starts);
-    Emitter e = {.r = &r, .fn = fn, .ctx = ctx, .pattern = -1};
-    int64_t slice_cap = 0, group_cap = 0;
-    Slice next;
-    bool any = next_slice(&cut, &next);
-    while (any) {
-        int64_t slices = 0, groups = 0, letters = 0, in_group = GROUP_LETTERS;
-        while (any && slices < (o->piece ? 5 : (int64_t)ROUND_SLICES * o->threads) && letters < (int64_t)ROUND_LETTERS * o->threads) {
-            r.slice = grow(r.slice, &slice_cap, slices + 1, sizeof *r.slice);
-            if (in_group >= GROUP_LETTERS) {
-                r.group = grow(r.group, &group_cap, groups + 2, sizeof *r.group);
-                r.group[groups++] = slices;
-                in_group = 0;
-            }
-            r.slice[slices++] = next;
-            letters += next.b - next.from;
-            in_group += next.b - next.from;
-            any = next_slice(&cut, &next);
-        }
-        r.group[groups] = slices;
-        run_tasks(o->threads, groups, do_group, &r);
-        for (int64_t i = 0; i < slices; i++) take_slice(&e, &r.slice[i]);
-        for (int i = 0; i < o->threads; i++) r.ws[i].count = 0;
-        /* what is still to come for this pattern and record lies behind next.a */
-        bool same = any && q[next.query].pattern == e.pattern && next.record == e.record;
-        if (!same) e.side[0].open = e.side[1].open = false;
-        emit(&e, same ? next.a : INT64_MAX);
+    Workspace *ws = xcalloc((size_t)o->threads, sizeof *ws);
+    for (int i = 0; i < o->threads; i++) starts_init(&ws[i].starts);
+    Verify v = {.cut = {.g = g, .q = q, .windows = windows, .n = n, .k = o->k, .piece = o->piece},
+                .emit = {.g = g, .q = q, .o = o, .fn = fn, .ctx = ctx, .pattern = -1}};
+    for (int i = 0; i < 2; i++) v.round[i] = (Round){.g = g, .q = q, .o = o, .ws = ws, .number = i};
+    v.any = next_slice(&v.cut, &v.next);
+    cut_round(&v, &v.round[0]);
+    while (v.round[v.now].slices) {
+        Round *r = &v.round[v.now], *other = &v.round[!v.now];
+        run_tasks_beside(o->threads, r->groups, do_group_now, o->threads > 1 && (v.any || other->slices) ? before_and_after : NULL, &v);
+        if (o->threads > 1) v.now = !v.now;
+        else hand_on(&v, r), cut_round(&v, r); /* one round stays in the cache */
     }
+    hand_on(&v, &v.round[!v.now]);
     for (int i = 0; i < o->threads; i++) {
-        xfree(r.ws[i].f);
-        xfree(r.ws[i].code);
-        xfree(r.ws[i].cost);
-        xfree(r.ws[i].len);
-        xfree(r.ws[i].cells_memory);
-        starts_free(&r.ws[i].starts);
+        for (int j = 0; j < 2; j++) xfree(ws[i].found[j].f);
+        xfree(ws[i].code);
+        xfree(ws[i].cost);
+        xfree(ws[i].len);
+        xfree(ws[i].cells_memory);
+        starts_free(&ws[i].starts);
     }
-    xfree(r.ws);
-    xfree(r.slice);
-    xfree(r.group);
-    xfree(e.side[0].f);
-    xfree(e.side[1].f);
-    xfree(e.hits);
+    xfree(ws);
+    for (int i = 0; i < 2; i++) xfree(v.round[i].slice), xfree(v.round[i].group);
+    for (int s = 0; s < 2; s++) xfree(v.emit.side[s].f);
+    xfree(v.emit.hits);
 }

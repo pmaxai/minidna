@@ -19,6 +19,7 @@ typedef struct {
 typedef struct {
     Survivor *s;
     int64_t count, cap;
+    int64_t queries; /* the largest number of one, and 1 more */
 } Survivors;
 
 /* A window that touches the last one is joined with it if it is of the same query. */

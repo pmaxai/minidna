@@ -248,6 +248,50 @@ static void test_prepared(void) {
     minidna_pattern_free(NULL);
 }
 
+/* So many hits that they are handed on in several rounds while other threads still look for more: the caller stops or memory
+ * runs out anywhere among them. Hits come in the caller's own thread and always in the same order. */
+typedef struct {
+    pthread_t caller;
+    int64_t n, most;
+    uint64_t sum; /* depends on the order */
+    uint64_t at[64]; /* the sum after every 4096 hits */
+    bool elsewhere;
+} Many;
+
+static bool add_up(void *ctx, int64_t pattern, const minidna_hit *h) {
+    Many *m = ctx;
+    m->elsewhere |= !pthread_equal(m->caller, pthread_self());
+    m->sum = m->sum * 1099511628211u + (uint64_t)(h->end * 64 + h->errors * 32 + pattern) + (uint64_t)h->start * 7919 + (uint64_t)h->strand;
+    if (++m->n % 4096 == 0 && m->n / 4096 < 64) m->at[m->n / 4096] = m->sum;
+    return m->n != m->most;
+}
+
+static void test_many_hits(void) {
+    enum { MANY = 1200000, COUNT = 24, LONG = 12 };
+    static char letters[COUNT][LONG + 1];
+    const char *p[COUNT];
+    char *text = malloc(MANY);
+    uint32_t x = 77;
+    for (int i = 0; i < MANY; i++) text[i] = "ACGT"[(x = x * 1103515245u + 12345u) >> 20 & 3];
+    for (int i = 0; i < COUNT; i++) p[i] = memcpy(letters[i], text + 1000 * i, LONG);
+    minidna *g = minidna_open_letters(text, MANY, error, sizeof error);
+    minidna_options o = {.errors = 3, .all = true, .threads = 1};
+    Many want = {.caller = pthread_self(), .most = -1};
+    CHECK(g && minidna_search_many(g, p, COUNT, &o, add_up, &want, error, sizeof error) == MINIDNA_OK && want.n > 60000);
+    for (int i = 0; i < 24; i++) {
+        Many got = {.caller = pthread_self(), .most = i % 3 ? 1 + (int64_t)((x = x * 1103515245u + 12345u) % (uint64_t)want.n) : -1};
+        o.threads = 1 + i % 4;
+        if (i % 6 == 5) limit_memory(200 + (x >> 8) % 300);
+        const minidna_result r = minidna_search_many(g, p, COUNT, &o, add_up, &got, error, sizeof error);
+        limit_memory(-1);
+        CHECK(!got.elsewhere && (i % 3 || (r == MINIDNA_OK && got.n == want.n && got.sum == want.sum)));
+        CHECK(i % 3 == 0 || r == (got.n == got.most ? MINIDNA_STOPPED : MINIDNA_ERROR));
+        for (int64_t j = 1; j <= got.n / 4096 && j < 64; j++) CHECK(got.at[j] == want.at[j]);
+    }
+    minidna_close(g);
+    free(text);
+}
+
 int main(void) {
     test_prepared();
     make_genome();
@@ -257,6 +301,7 @@ int main(void) {
     test_memory();
     test_threads();
     test_nested();
+    test_many_hits();
     free(fasta);
     return bad;
 }

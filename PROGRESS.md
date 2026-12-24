@@ -16,6 +16,7 @@ Benchmarks: README.md, perf/results.csv; `tools/compare.py` for a wider comparis
 None. Pick from "Next".
 
 ## Done (latest 10, newest first)
+- Many hits on several threads: verifying as a pipeline, survivors collected on all threads. Two threads, 32 patterns of 16 letters 4 errors (3.3 million hits) 706 -> 614 ms in all, verifying 364 -> 267.
 - Two threads: a new thread begins on another processor, and `planes` shares out queries, too: 10 million letters, 300 letters 80 errors 11.3 -> 6.6 ms, 6000 letters 1700 errors 197 -> 101.
 - Choosing a method for many errors takes a third of the time: 30,000 letters, 300 letters 60 errors with an index 259 -> 189 us.
 - `planes` for queries of up to 16384 letters: 10 million letters, 6000 letters 1700 errors 612 -> 199 ms. `lanes` stays: up to 4 times faster for long queries in short genomes.
@@ -25,7 +26,6 @@ None. Pick from "Next".
 - `--align`: furthest letters per number of errors instead of a table: 114,000 hits of 80 letters 5 errors 473 -> 60 ms.
 - Output: 227,000 hits printed in 4 instead of 18 ms.
 - **`cells.c` only computes a band**, for up to 1024 letters: 1000 patterns of 150 letters 6 errors, verifying 102 -> 44 ms.
-- **`cells.c`**: costs and starts of up to 32 small windows at once; survivors sorted by radix. 61 guides with NGG, 6 errors, 100 million letters: verifying 380 -> 98 ms, sorting 90 -> 25.
 
 ## Next (at most 10)
 - `bounds` with the index: the places of exact letters are not in it, but the survivors of a first word could be; only an idea.
