@@ -16,6 +16,7 @@ Benchmarks: README.md, perf/results.csv; `tools/compare.py` for a wider comparis
 None. Pick from "Next".
 
 ## Done (latest 10, newest first)
+- Two threads: a new thread begins on another processor, and `planes` shares out queries, too: 10 million letters, 300 letters 80 errors 11.3 -> 6.6 ms, 6000 letters 1700 errors 197 -> 101.
 - Choosing a method for many errors takes a third of the time: 30,000 letters, 300 letters 60 errors with an index 259 -> 189 us.
 - `planes` for queries of up to 16384 letters: 10 million letters, 6000 letters 1700 errors 612 -> 199 ms. `lanes` stays: up to 4 times faster for long queries in short genomes.
 - In short genomes (up to 0.5 million letters) `planes` may use narrower vectors, and `nibbles` is no longer overcharged: 0.4 million letters in memory, 23 letters 3 errors 128 -> 59 us.
@@ -24,7 +25,6 @@ None. Pick from "Next".
 - `--align`: furthest letters per number of errors instead of a table: 114,000 hits of 80 letters 5 errors 473 -> 60 ms.
 - Output: 227,000 hits printed in 4 instead of 18 ms.
 - **`cells.c` only computes a band**, for up to 1024 letters: 1000 patterns of 150 letters 6 errors, verifying 102 -> 44 ms.
-- `tools/sweep.py` also measures batches, with and without NGG: `auto` behind in 3 of 61 cases, by 0.4 ms or by noise.
 - **`cells.c`**: costs and starts of up to 32 small windows at once; survivors sorted by radix. 61 guides with NGG, 6 errors, 100 million letters: verifying 380 -> 98 ms, sorting 90 -> 25.
 
 ## Next (at most 10)

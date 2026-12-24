@@ -36,6 +36,7 @@ typedef struct {
     const Query *q;
     Layout y;
     int64_t n, k;
+    int64_t together; /* queries per task */
     int64_t need; /* bytes for planes_find */
     Workspace *ws; /* one per thread */
 } Scan;
@@ -152,15 +153,25 @@ static void do_task(void *ctx, int64_t task, int worker) {
     const Scan *c = ctx;
     const Layout *y = &c->y;
     Workspace *w = &c->ws[worker];
-    const int64_t parts = (c->n + PLANES_TOGETHER - 1) / PLANES_TOGETHER, start = task / parts * y->lanes * y->lane, begin = task % parts * PLANES_TOGETHER;
+    const int64_t parts = (c->n + c->together - 1) / c->together, start = task / parts * y->lanes * y->lane, begin = task % parts * c->together;
     make_room(c, w);
     fetch(c->g, start - y->before, start + y->lanes * y->lane);
     planes_turn(c->g, start - y->before, y->lane, y->columns, w->text, c->y.level);
-    for (int64_t i = begin; i < min64(begin + PLANES_TOGETHER, c->n); i++) {
+    for (int64_t i = begin; i < min64(begin + c->together, c->n); i++) {
         const int64_t own = round_up(c->q[i].m + c->k, PLANES_GROUP); /* fewer than those of the longest */
         planes_find(&c->q[i], c->k, w->text, y->before - own, y->before + y->lane, w->hit, w->work, c->y.level);
         collect(c, w, (uint32_t)i, (const uint64_t *)(const void *)(w->hit + own / PLANES_GROUP * y->bytes), y->lane / PLANES_GROUP, start);
     }
+}
+
+/* How many queries share a text that is turned around: usually PLANES_TOGETHER, but fewer where a short genome has only a few
+ * pieces, too few for the threads. Then the text is turned around more often, for at most half of the time. */
+static int64_t queries_together(const Genome *g, const Layout *y, int64_t n, int64_t m, int64_t k, int threads) {
+    enum { WORTH = 400000 /* nanoseconds: starting a thread takes a quarter of that */ };
+    const double turn = turn_time(g, y), each = query_time(y, m, k);
+    const int64_t tasks = 2 * (int64_t)threads, parts = (tasks + y->pieces - 1) / y->pieces;
+    if (threads == 1 || turn + each * (double)n < WORTH) return PLANES_TOGETHER;
+    return min64(PLANES_TOGETHER, max64(n / parts, (int64_t)ceil(turn / each)));
 }
 
 bool scan_planes_can(const Query *q) { return q->m <= MOST_LETTERS; }
@@ -175,8 +186,9 @@ void scan_planes(const Genome *g, const Query *q, int64_t n, const SearchOptions
     }
     Scan c = {.g = g, .q = q, .n = n, .k = o->k, .y = layout(g, most, o->k, o->piece)};
     for (int64_t i = 0; i < n; i++) c.need = max64(c.need, planes_memory(&q[i], c.y.level));
+    c.together = queries_together(g, &c.y, n, most, o->k, o->threads);
     c.ws = xcalloc((size_t)o->threads, sizeof *c.ws);
-    run_tasks(o->threads, c.y.pieces * ((n + PLANES_TOGETHER - 1) / PLANES_TOGETHER), do_task, &c);
+    run_tasks(o->threads, c.y.pieces * ((n + c.together - 1) / c.together), do_task, &c);
     trace("scanned");
     Survivors *found = xmalloc((size_t)o->threads * sizeof *found);
     for (int i = 0; i < o->threads; i++) {

@@ -3,6 +3,7 @@
 #include "util.h"
 #include <errno.h>
 #include <pthread.h>
+#include <sched.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stdatomic.h>
@@ -211,10 +212,49 @@ bool parse_number(const char *s, int64_t *out) {
 }
 
 /* --- threads -------------------------------------------------------------- */
+/* Linux often lets a new thread begin on the processor of the one that starts it, where it has to wait for several
+ * milliseconds although others are idle; a short search is over by then. So a worker begins on any other one that is
+ * allowed, and from then on it may run on all of them again. */
+#if defined(__linux__) && defined(__GLIBC__)
+typedef struct {
+    cpu_set_t all, others;
+    bool known;
+} Processors;
+
+static void processors_find(Processors *p) {
+    const int here = sched_getcpu();
+    p->known = false;
+    if (here < 0 || here >= CPU_SETSIZE || sched_getaffinity(0, sizeof p->all, &p->all)) return;
+    p->others = p->all;
+    CPU_CLR(here, &p->others);
+    p->known = CPU_COUNT(&p->others) > 0;
+}
+
+static bool start_thread(pthread_t *id, const Processors *p, void *(*fn)(void *), void *arg) {
+    pthread_attr_t attr;
+    if (p->known && !pthread_attr_init(&attr)) {
+        const bool started = !pthread_attr_setaffinity_np(&attr, sizeof p->others, &p->others) && !pthread_create(id, &attr, fn, arg);
+        pthread_attr_destroy(&attr);
+        if (started) return true;
+    }
+    return !pthread_create(id, NULL, fn, arg);
+}
+
+static void processors_allow(const Processors *p) {
+    if (p->known) sched_setaffinity(0, sizeof p->all, &p->all);
+}
+#else
+typedef int Processors;
+static void processors_find(Processors *p) { *p = 0; }
+static bool start_thread(pthread_t *id, const Processors *p, void *(*fn)(void *), void *arg) { return (void)p, !pthread_create(id, NULL, fn, arg); }
+static void processors_allow(const Processors *p) { (void)p; }
+#endif
+
 typedef struct {
     TaskFn fn;
     void *ctx;
     int64_t tasks;
+    Processors processors;
     atomic_llong next;
     Guard *guard; /* of the thread that called run_tasks */
 } Pool;
@@ -233,6 +273,7 @@ static void work(void *arg) {
 /* Every worker has a frame of its own, so none jumps out of another one's stack. */
 static void *work_guarded(void *arg) {
     Worker *w = arg;
+    if (w->worker) processors_allow(&w->pool->processors);
     if (!w->pool->guard) {
         work(w);
         return NULL;
@@ -250,9 +291,10 @@ void run_tasks(int threads, int64_t tasks, TaskFn fn, void *ctx) {
     pthread_t *id = xmalloc((size_t)threads * sizeof *id);
     Worker *w = xmalloc((size_t)threads * sizeof *w);
     int started = 1;
+    if (threads > 1) processors_find(&pool.processors);
     for (int i = 0; i < threads; i++) w[i] = (Worker){&pool, i};
     /* a thread that cannot start is no error: the others do its tasks */
-    while (started < threads && !pthread_create(&id[started], NULL, work_guarded, &w[started])) started++;
+    while (started < threads && start_thread(&id[started], &pool.processors, work_guarded, &w[started])) started++;
     work_guarded(&w[0]);
     for (int i = 1; i < started; i++) pthread_join(id[i], NULL);
     if (pool.guard && atomic_load(&pool.guard->how) != RUN_DONE) leave(atomic_load(&pool.guard->how));
