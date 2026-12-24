@@ -65,8 +65,31 @@ static char *make_fasta(int64_t n, char *text) {
 static const char *const scans[] = {"seeds", "triples", "nibbles", "auto", "lanes", "planes", "planes", "bounds", "myers64"}, *const cpus[] = {"plain", "sse", "avx2", "avx512", "best"};
 enum { SCANS = sizeof scans / sizeof *scans };
 
-int main(void) {
+/* A genome without letters, and one that is shorter than the pattern: no hits with any method. */
+static int nearly_empty(void) {
     int bad = 0;
+    static const char *const texts[] = {">a\n", ">a\nAC\n>b\n"};
+    Patterns ps = {0};
+    if (!patterns_add(&ps, "q", "ACGTTGCAACGTAGGTCAGT", 20, false)) return 1;
+    for (int t = 0; t < 2; t++)
+        for (size_t scan = 0; scan < SCANS; scan++)
+            for (size_t cpu = 0; cpu < sizeof cpus / sizeof *cpus; cpu++)
+                for (int threads = 1; threads < 4; threads += 2) {
+                    Genome g = {0};
+                    List got = {0};
+                    setenv("MINIDNA_SCAN", scans[scan], 1), setenv("MINIDNA_CPU", cpus[cpu], 1), setenv("MINIDNA_INDEX", t ? "always" : "none", 1);
+                    if (!fasta_parse(&g, texts[t], (int64_t)strlen(texts[t]), "test") || !index_build(&g, 1)) return 1;
+                    search(&g, &ps, &(SearchOptions){.k = 3, .all = true, .threads = threads}, collect, &got);
+                    if (got.n) printf("%s %s: hits in a genome that is nearly empty\n", scans[scan], cpus[cpu]), bad = 1;
+                    xfree(got.h), xfree(got.pattern);
+                    genome_close(&g);
+                }
+    patterns_free(&ps);
+    return bad;
+}
+
+int main(void) {
+    int bad = nearly_empty();
     if (getenv("SEED")) seed = strtoull(getenv("SEED"), NULL, 10) * 2 + 1; /* other cases */
     for (int round = 0; round < 600 && !bad; round++) {
         int64_t n = 200 + below(3000);

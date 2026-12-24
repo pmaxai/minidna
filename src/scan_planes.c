@@ -169,8 +169,8 @@ static void do_task(void *ctx, int64_t task, int worker) {
 static int64_t queries_together(const Genome *g, const Layout *y, int64_t n, int64_t m, int64_t k, int threads) {
     enum { WORTH = 400000 /* nanoseconds: starting a thread takes a quarter of that */ };
     const double turn = turn_time(g, y), each = query_time(y, m, k);
+    if (threads == 1 || turn + each * (double)n < WORTH) return PLANES_TOGETHER; /* also for an empty genome */
     const int64_t tasks = 2 * (int64_t)threads, parts = (tasks + y->pieces - 1) / y->pieces;
-    if (threads == 1 || turn + each * (double)n < WORTH) return PLANES_TOGETHER;
     return min64(PLANES_TOGETHER, max64(n / parts, (int64_t)ceil(turn / each)));
 }
 
