@@ -17,6 +17,7 @@ python3 tests/bench.py              # benchmarks (--quick, --only NAME, --no-riv
 - `unittests/test_fasta.c` reads every possible byte at every place of a line with and without AVX2. `unittests/test_damage.c` damages the index and wants the same hits.
 - `tools/fuzz.sh` also runs every search on an undamaged file a second time with other instructions and another method, and compares the answers.
 - `unittests/test_starts.c`, `test_costs.c` and `test_wave.c` compare `starts.c`, `costs.c` and `wave.c` with the slow way, one end, one window or one block at a time.
+- `unittests/test_planes.c` compares `planes.c` with `query_costs`, lane by lane.
 - `unittests/test_cells.c` compares `cells.c` with one end at a time, also with exact letters.
 - `unittests/test_rows.c` and `test_sections.c` compare `rows.c` and `sections.c` at every level with one letter at a time.
 - `unittests/test_seeds.c` compares lists of words made on one thread and on several.

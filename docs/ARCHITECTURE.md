@@ -17,6 +17,8 @@ A search has two steps:
 | `scan_seeds.c`, `word_filter.c` | scan method `seeds`: looks up all words of all patterns in one pass |
 | `scan_few.c`, `triple_filter.c`, `nibble_filter.c`, `word_groups.c` | scan methods `triples` and `nibbles`: seeds of few patterns, found up to 64 bytes at a time; sharing words out among groups |
 | `scan_myers.c`, `lanes_layouts.h`, `lanes_template.h` | scan method `lanes`: Myers' algorithm on 4 to 64 parts of the genome at once |
+| `scan_planes.c`, `planes.c`, `planes_template.h` | scan method `planes`: the distance table with one bit per lane, 128 to 512 parts of the genome at once |
+| `scan_letters.c` | `lanes` or `planes` for each query that seeds don't help |
 | `scan_bounds.c`, `bounds.c`, `bounds_template.h` | scan method `bounds`: tables that rule out up to 64 patterns at once, for exact letters or many patterns with many errors |
 | `index.c`, `find_index.c` | building the index; finding windows with it |
 | `buckets.c`, `ranks.c` | which seeds stand at a place: sorted by hash; or, for many short words, found by rank |
@@ -34,7 +36,7 @@ A search has two steps:
 
 | Area | Methods |
 |---|---|
-| `SCAN` | `auto` (`triples`, `nibbles`, `seeds` or `bounds`, whichever should be fastest), `seeds`, `triples` (fast with AVX-512 VBMI), `nibbles` (all three use `lanes` for patterns that seeds don't help), `bounds` (up to 32 letters and 10 errors, else `seeds`), `lanes`, `myers64` (everything is a window) |
+| `SCAN` | `auto` (`triples`, `nibbles`, `seeds`, `bounds` or `planes`, whichever should be fastest), `seeds`, `triples` (fast with AVX-512 VBMI), `nibbles` (all three use `planes` or `lanes` for patterns that seeds don't help), `bounds` (up to 32 letters and 10 errors, else `seeds`), `lanes`, `planes` (up to 2048 letters, else `lanes`), `myers64` (everything is a window) |
 | `INDEX` | `words`, `none` (always scan), `always` (never scan where the index can be used; for tests) |
 
 For tests and measurements: `MINIDNA_CPU=plain`, `sse`, `avx2` or `avx512` (without VBMI) limits the instructions used, `MINIDNA_WORDS=LETTERS,STEP[,ANCHORED]` fixes the words of the seed scan (LETTERS 6 or 7 and STEP 1, 2 or 4 those of `bounds`; a third number 0 there: no second look), `MINIDNA_TRACE=1` prints the time of every step to stderr.
@@ -52,6 +54,7 @@ For tests and measurements: `MINIDNA_CPU=plain`, `sse`, `avx2` or `avx512` (with
 - **One load for two positions.** The words at two neighbouring positions share all but their outer letters, so an entry for the shared ones answers for both (`word_filter.h`). Memory is what the scan for many patterns waits for.
 - **Long queries go along the vector.** The table of a query with more than 64 letters is computed in blocks of 64 rows, and each needs what the one above hands down at the same letter. If every block works one letter behind the one above, 4 or 8 of them fit into one vector (`wave.c`). So a short text is searched completely in the time that finding windows would take, and `lanes` does exactly that if it is faster.
 - **Two vectors side by side, never longer than the processor's own.** In Myers' algorithm each step waits for the one before, so one vector leaves half of the processor idle (`lanes_template.h`). Vector types longer than the processor's vectors work, too, but gcc makes slow code for them.
+- **One bit per lane where every letter has to be looked at.** Myers' algorithm needs an addition to go down a column, and a query of 23 letters leaves bits unused. `planes.c` holds one cell of 512 lanes in a vector instead, as two differences of one bit each: five steps per cell, no additions, nothing unused. The price is turning the text around, which all queries share. So its time depends on nothing but the letters of the query, and it is the way out for every other method.
 - **All patterns in one pass.** The table holds the words of up to 1024 patterns, so many patterns cost little more than one.
 - **Bad cases stay bounded.** When a pattern has so many candidates in a piece of the genome that comparing everything would be faster, the whole piece becomes a window.
 - **The index is a sorted list of positions** (every 4th) with a table of the first letters. Words that begin alike lie together, so one index serves all shorter words. It knows how many places a pattern leads to, and the scan is used if that is faster. Because only every 4th position is there, words have to be listed for four offsets, and those that begin before their part, with any letters there, cost less than those that miss some of its letters.
