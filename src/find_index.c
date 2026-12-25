@@ -171,7 +171,7 @@ static bool all_alike(const Query *q, int64_t n) {
 
 /* Listing words only to see that there are too many takes long, too. So a query
  * is given up when the estimate is this much above the limit. */
-static const double SURELY = 1.2;
+static const double SURELY = 1.2, WORTH = 50000 /* ns, for choosing another cut */;
 
 /* How to cut a query, for words of which length, and the time expected for it (infinite if it reaches `limit`). */
 typedef struct {
@@ -198,6 +198,23 @@ static Choice choose_cut(const Index *x, const Query *q, int64_t k, const SeedCo
     return last[0] = best;
 }
 
+/* Lists the words of a cut. Returns the time for looking them up, *places gets what checking the places takes of it. */
+static double list_cut(const Genome *g, const Query *q, uint32_t number, int64_t k, const Choice *choice, double per_place, Seeds *seeds, double *places,
+                       bool *damaged) {
+    const Index *x = &g->index;
+    const int64_t before = seeds->count;
+    seeds_list(seeds, NULL, q, number, k, choice->cut, choice->shape);
+    *places = 0;
+    for (int64_t i = before; i < seeds->count; i++) {
+        const Seed s = seeds->s[i];
+        uint32_t a, b;
+        if (!find_word(x, s.word, s.ref.letters, &a, &b)) *damaged = true;
+        /* where an exact part has further letters, hardly any place needs the real check */
+        else *places += about_places(x, s.word, s.ref.letters, a, b, damaged) * (seeds->part[s.ref.part].exact ? per_place * .8 : choice->cut.check);
+    }
+    return *places + PER_WORD * (double)(seeds->count - before);
+}
+
 /* Lists the words of a query if looking them up takes less than `limit` ns (and by
  * estimate less than `share`), and returns that time. *estimate gets the time expected before listing them, which may be
  * infinite if it is more than `share`, unless `exactly` is set: cutting is faster with a limit.
@@ -209,21 +226,25 @@ static Choice choose_cut(const Index *x, const Query *q, int64_t k, const SeedCo
 static double list_words(const Genome *g, const Query *q, uint32_t number, int64_t k, double limit, double share, bool exactly, Choice last[2], Seeds *seeds,
                          double *estimate, bool *damaged) {
     const Index *x = &g->index;
-    int64_t before = seeds->count;
+    const int64_t before = seeds->count, parts = seeds->parts;
     /* Open words hold at least one letter of their part without an error, so they
      * never stand where there is only N, which the index leaves out. */
-    const SeedCosts costs = {.per_word = PER_WORD, .per_place = per_place(g), .per_compare = PER_COMPARE[cpu_level()], .positions = (double)x->count};
-    const Choice choice = choose_cut(x, q, k, &costs, exactly ? INFINITY : share * SURELY, last);
-    const Cut cut = choice.cut;
+    SeedCosts costs = {.per_word = PER_WORD, .per_place = per_place(g), .per_compare = PER_COMPARE[cpu_level()], .positions = (double)x->count};
+    Choice choice = choose_cut(x, q, k, &costs, exactly ? INFINITY : share * SURELY, last);
     *estimate = choice.time;
-    if (!cut.parts || cut.words * PER_WORD > limit || *estimate > share * SURELY) return INFINITY;
-    seeds_list(seeds, NULL, q, number, k, cut, choice.shape);
-    /* where an exact part has further letters, hardly any place needs the real check */
-    double time = 0, exact = costs.per_place * .8;
-    for (int64_t i = before; i < seeds->count; i++) {
-        uint32_t a, b;
-        if (!find_word(x, seeds->s[i].word, seeds->s[i].ref.letters, &a, &b)) *damaged = true;
-        else time += PER_WORD + about_places(x, seeds->s[i].word, seeds->s[i].ref.letters, a, b, damaged) * (seeds->part[seeds->s[i].ref.part].exact ? exact : cut.check);
+    if (!choice.cut.parts || choice.cut.words * PER_WORD > limit || *estimate > share * SURELY) return INFINITY;
+    double at_places, time = list_cut(g, q, number, k, &choice, costs.per_place, seeds, &at_places, damaged);
+    /* In repeats short words stand at more places than by chance. Then longer ones
+     * may be better, although there are more of them; unless the parts fill words of the greatest length already. */
+    const double expected = choice.time - choice.cut.words * PER_WORD;
+    const bool filled = q->m >= choice.cut.parts * (x->letters + x->more + x->step);
+    if (x->more && !filled && expected > 0 && at_places > WORTH && at_places > 1.5 * expected) {
+        costs.positions *= at_places / expected;
+        Choice none[2] = {0}, other = choose_cut(x, q, k, &costs, time * .85, none);
+        if (other.cut.parts) {
+            seeds->count = before, seeds->parts = parts;
+            time = list_cut(g, q, number, k, &other, costs.per_place, seeds, &at_places, damaged);
+        }
     }
     if (time > *estimate) time = (time + *estimate) / 2;
     if (time > limit) seeds->count = before;
