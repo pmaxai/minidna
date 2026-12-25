@@ -5,7 +5,7 @@ other instructions and other methods."""
 import os, random, re, shutil, struct, subprocess, sys, tempfile, time
 
 BIN, M = os.path.abspath(os.environ.get("BIN", "minidna-check")), (1 << 64) - 1
-HEAD_FIELDS = 17  # 8-byte fields before head_sum in FileHeader (src/mdna.c)
+HEAD_FIELDS = 16  # 8-byte fields before head_sum in FileHeader (src/mdna.c)
 
 
 def checksum(b):
@@ -114,6 +114,9 @@ def main():
             for x, opt in zip(files[1:], ([], ["--index"])):
                 p = subprocess.run([BIN, "pack", *opt, files[0], "-o", x], capture_output=True, env=env)
                 if p.returncode: open(x, "wb").write(b"MINIDNA\1")
+                else:  # otherwise no damaged file would ever get behind the header
+                    whole = open(x, "rb").read()
+                    if sign(bytearray(whole)) != whole: sys.exit("sign() does not do what src/mdna.c does")
             for x in files[1:]:
                 if r.random() < .5:
                     damaged.add(x)
