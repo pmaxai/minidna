@@ -116,3 +116,12 @@
 - **Failures:** none, no wrong hit in any step.
 - **Would teach most next:** a machine with more than two threads, a real genome with `tools/human.py`, an AMD processor.
 - **Plan:** (1) reads with 8-15% errors in `tools/sweep.py`, (2) the table for millions of words, also on several threads, (3) one pass for both strands of a batch, (4) next letters in the free bits of the index.
+
+## Run 13
+2026-12-25, run 13, after 4 commits. Deep checks clean: all tests in both builds, 9 random seeds, clang (gcc-12 is not installed here), all unit tests, data race build, 13 minutes of fuzzing (25,000 runs, 14,000 compared), 28 minutes of `tools/same.py` (16,000 searches, 14 million hits).
+- **Helped most:** the trace of a kind of search that no benchmark has, step by step. Reading patterns and listing words took 17 of 50 ms and nobody had looked, because both were small for guides.
+- **Hidden costs found:** a division in the condition of a loop over all seeds (the compiler can't take it out when something is written to memory), a counter read back from memory for each place, a loop over letters where the masks are already there.
+- **Wasted time:** guessing where memory is slow. Neither reusing it nor better places for the lists gave much; the division above was half of a step and only timing inside of the step showed it.
+- **Failures:** none, no wrong hit in any step.
+- **Would teach most next:** a machine with more than two threads, a real genome with `tools/human.py`, an AMD processor.
+- **Plan:** (1) one pass for both strands of a batch, (2) next letters in the free bits of the index, (3) the numbers of places in genomes with repeats.

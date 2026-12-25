@@ -1,10 +1,10 @@
 # Progress
-Updated: 2026-12-25 (run 13)
+Updated: 2026-12-25 (run 14)
 
 ## Session
 Focus: speed and ideas | since: 2026-12-23
 Proposals: none waiting
-Last run: finished (run 13)
+Last run: finished (run 14)
 
 ## Status
 stage1 155/155 | stage2 123/123 | stage3 105/105 | stage4 104/104 | stage5 104/104 | stage6 100/100 | stage7 100/100 | stage8 20/20 | stage9 201/201 | stage10 189/189
@@ -16,16 +16,16 @@ Benchmarks: README.md, perf/results.csv; `tools/compare.py` for a wider comparis
 None. Pick from "Next".
 
 ## Done (latest 10, newest first)
+- `tools/fuzz.py` put the checksum of damaged packed files in the wrong place, so in all earlier runs none got behind the header; fixed, and it now checks itself. 87,000 runs since then: nothing found.
+- With an index, a query whose words stand far more often than expected is cut again: 100 letters 10 errors in 100 million letters with repeats 615 -> 360 us.
+- Letters next to a part compared before the rest of an exact part: index, 1000 letters 100 errors, looking up 1650 -> 1230 us; *E. coli*, 300 reads of 1000 letters 80 errors 21.6 -> 16.9 ms.
+- The next 1 to 5 letters in the free bits of the index: 1000 letters 40 errors in 100 million letters 97 -> 60 us (with repeats 820 -> 320, with the step above).
 - Words with two or three errors: what follows from a state of the automaton is listed once and then copied: 60 reads of 5000 letters 600 errors 1483 -> 1282 ms, listing 58 -> 31 per pass.
 - `tools/same.py` compares methods for long patterns with many errors; `tools/sweep.py` measures long reads.
 - Table of many seeds made in groups, on all threads: two threads, 60 reads of 5000 letters 600 errors in *E. coli* 1147 -> 902 ms, table 36 -> 18 ms for 1.6 million words.
 - Listing and looking up words with less waiting, patterns read faster: *E. coli*, 300 reads of 1000 letters 80 errors 50 -> 35 ms, 120 errors 230 -> 162; 100 million letters, the same with 100 errors 1008 -> 885.
 - Words with one error listed directly, many seeds sorted roughly before the table is made: 60 reads of 5000 letters 8% errors in *E. coli*, listing, table and scan 120 -> 77 ms.
 - Exact parts that their word holds completely are not compared again: *E. coli*, 300 reads of 1000 letters 120 errors, scan 335 -> 163 ms.
-- Starts of single hits of long queries without the band: 60 reads of 5000 letters 8% errors, best hits, verifying 65 -> 34 ms.
-- Library, one text at a time (`text.c`): patterns of up to 1024 letters have the quick look, too, by sections, and exact costs are only computed where it found something: 100 letters 4 errors, texts of 200 letters without a hit 4.9 -> 0.36 us; 23 letters 3 errors, 2000 letters with a hit 11 -> 3.2.
-- With an index, too, cuts that cannot win are left out early: 100,000 letters, 1000 letters 40 errors 135 -> 95 us; 10,000 letters, 1000 letters 200 errors 318 -> 258.
-- Unit tests: one per core at a time, shorter, other cases with SEED: 3:50 -> 1:48 minutes.
 
 ## Next (at most 10)
 - 60 reads of 5000 letters with 12% errors take 1.3 s, 8 passes of 3 million words: listing 0.25 s, tables 0.4, scans 0.4. Fewer or shorter words are the only way left to get much faster.
@@ -45,10 +45,11 @@ None. Pick from "Next".
 None. `tests/bench.py --human` needs more memory than this machine has (EXPERIMENTS.md, "Goal S6").
 
 ## Reflection (latest only; older ones in docs/history.md)
-2026-12-25, run 13, after 4 commits. Deep checks clean: all tests in both builds, 9 random seeds, clang (gcc-12 is not installed here), all unit tests, data race build, 13 minutes of fuzzing (25,000 runs, 14,000 compared), 28 minutes of `tools/same.py` (16,000 searches, 14 million hits).
-- **Helped most:** the trace of a kind of search that no benchmark has, step by step. Reading patterns and listing words took 17 of 50 ms and nobody had looked, because both were small for guides.
-- **Hidden costs found:** a division in the condition of a loop over all seeds (the compiler can't take it out when something is written to memory), a counter read back from memory for each place, a loop over letters where the masks are already there.
-- **Wasted time:** guessing where memory is slow. Neither reusing it nor better places for the lists gave much; the division above was half of a step and only timing inside of the step showed it.
-- **Failures:** none, no wrong hit in any step.
+2026-12-25, run 14, after 5 commits. Deep checks clean: all tests in both builds, random seeds in both, clang (gcc-12 is not installed here), all unit tests, data race build, 33 minutes (87,000 runs, 50,000 compared) of fuzzing, 5,200 cases of `tools/same.py`, `tools/compare.py` with the same answers as Sassy.
+- **Helped most:** an idea that had stood in the list for four runs because "only calculated" sounded small. For exact parts it was large, and measuring it showed two slow places next to it that had nothing to do with it (exact parts compared one by one before the cheap comparison; `qsort` above 64 runs).
+- **Tests that cannot fail, again:** the fuzzer wrote the checksum of damaged files to the wrong place, so 14 runs of "clean fuzzing" never tested damage behind the header. It now stops if its own signature is not that of `src/mdna.c`. Ask of every tool: would it notice?
+- **Failure found by a unit test before the commit:** with letters in the numbers, one damaged position could hide itself. A neighbour in the same block now has to be exactly right (`honest`), and the numbers have to rise.
+- **Wasted time:** two benchmarks while the fuzzer still ran, and one test of constants with a program that had not been built (all rows the same: that is the sign).
+- **Page cache:** the time of a new process on a mapped file changes up to 4 times with how the system happens to hold the file (large or small pages). Compare warm searches (`shell` with `MINIDNA_TRACE=1`), or old and new alternately.
 - **Would teach most next:** a machine with more than two threads, a real genome with `tools/human.py`, an AMD processor.
-- **Plan:** (1) one pass for both strands of a batch, (2) next letters in the free bits of the index, (3) the numbers of places in genomes with repeats.
+- **Plan:** (1) one pass for both strands of a batch, (2) a sample of the genome's words for the cost model of the scan, (3) reads with 12% errors: fewer words per pass.

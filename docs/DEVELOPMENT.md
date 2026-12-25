@@ -14,7 +14,7 @@ python3 tests/bench.py              # benchmarks (--quick, --only NAME, --no-riv
 ```
 
 - `unittests/test_search.c` compares all scan methods, processors, word shapes and thread counts on small pieces, so that every border between pieces gets tested. A new method goes into its list.
-- `unittests/test_fasta.c` reads every possible byte at every place of a line with and without AVX2. `unittests/test_damage.c` damages the index and wants the same hits.
+- `unittests/test_fasta.c` reads every possible byte at every place of a line with and without AVX2. `unittests/test_damage.c` damages the index and wants the same hits. `unittests/test_index.c` checks every position in it, and searches with words of every length, next to runs of N, too.
 - `tools/fuzz.sh` also runs every search on an undamaged file a second time with other instructions and another method, and compares the answers.
 - `tools/same.py ./minidna data/ecoli.fa 1 300` compares `auto`, `seeds` and `planes` for patterns of 25 to 2500 letters with up to 25% errors, which the fuzzer hardly has.
 - `unittests/test_starts.c`, `test_costs.c` and `test_wave.c` compare `starts.c`, `costs.c` and `wave.c` with the slow way, one end, one window or one block at a time.
