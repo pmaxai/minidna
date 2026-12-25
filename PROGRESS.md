@@ -1,10 +1,10 @@
 # Progress
-Updated: 2026-12-24 (run 12)
+Updated: 2026-12-25 (run 13)
 
 ## Session
 Focus: speed and ideas | since: 2026-12-23
 Proposals: none waiting
-Last run: finished (run 12)
+Last run: finished (run 13)
 
 ## Status
 stage1 155/155 | stage2 123/123 | stage3 105/105 | stage4 104/104 | stage5 104/104 | stage6 100/100 | stage7 100/100 | stage8 20/20 | stage9 201/201 | stage10 189/189
@@ -16,6 +16,9 @@ Benchmarks: README.md, perf/results.csv; `tools/compare.py` for a wider comparis
 None. Pick from "Next".
 
 ## Done (latest 10, newest first)
+- `tools/same.py` compares methods for long patterns with many errors; `tools/sweep.py` measures long reads.
+- Table of many seeds made in groups, on all threads: two threads, 60 reads of 5000 letters 600 errors in *E. coli* 1147 -> 902 ms, table 36 -> 18 ms for 1.6 million words.
+- Listing and looking up words with less waiting, patterns read faster: *E. coli*, 300 reads of 1000 letters 80 errors 50 -> 35 ms, 120 errors 230 -> 162; 100 million letters, the same with 100 errors 1008 -> 885.
 - Words with one error listed directly, many seeds sorted roughly before the table is made: 60 reads of 5000 letters 8% errors in *E. coli*, listing, table and scan 120 -> 77 ms.
 - Exact parts that their word holds completely are not compared again: *E. coli*, 300 reads of 1000 letters 120 errors, scan 335 -> 163 ms.
 - Starts of single hits of long queries without the band: 60 reads of 5000 letters 8% errors, best hits, verifying 65 -> 34 ms.
@@ -23,12 +26,9 @@ None. Pick from "Next".
 - With an index, too, cuts that cannot win are left out early: 100,000 letters, 1000 letters 40 errors 135 -> 95 us; 10,000 letters, 1000 letters 200 errors 318 -> 258.
 - Unit tests: one per core at a time, shorter, other cases with SEED: 3:50 -> 1:48 minutes.
 - Many hits on several threads: verifying as a pipeline, survivors collected on all threads. Two threads, 32 patterns of 16 letters 4 errors (3.3 million hits) 706 -> 614 ms in all, verifying 364 -> 267.
-- Two threads: a new thread begins on another processor, and `planes` shares out queries, too: 10 million letters, 300 letters 80 errors 11.3 -> 6.6 ms, 6000 letters 1700 errors 197 -> 101.
-- Choosing a method for many errors takes a third of the time: 30,000 letters, 300 letters 60 errors with an index 259 -> 189 us.
-- `planes` for queries of up to 16384 letters: 10 million letters, 6000 letters 1700 errors 612 -> 199 ms. `lanes` stays: up to 4 times faster for long queries in short genomes.
 
 ## Next (at most 10)
-- Reads of 1000 to 5000 letters with 8-15% errors, many at once: making the table of 1 to 3 million words is now the largest of the three steps (30 to 50 ms, single-threaded sorting included). No tool of ours measures such reads yet; `tools/sweep.py` should.
+- Words with two errors are listed by the automaton, 20 ns each: a quarter of the time for reads of 5000 letters with 12% errors, 60 at once.
 - `bounds` with the index: the places of exact letters are not in it, but the survivors of a first word could be; only an idea.
 - In `bounds`, comparing one query still costs about 20 ns. A hit begins right at the exact letters (or up to 3 letters before the place), so a band of 16 diagonals would do: 32 queries at once in 16-bit lanes instead of 16. Now only 1/3 to 1/5 as many are compared, so it would save less than before.
 - The numbers of `LOOK_AGAIN` for AVX2 and SSE come from this Xeon.
@@ -45,11 +45,10 @@ None. Pick from "Next".
 None. `tests/bench.py --human` needs more memory than this machine has (EXPERIMENTS.md, "Goal S6").
 
 ## Reflection (latest only; older ones in docs/history.md)
-2026-12-24, run 12, after 4 commits. Deep checks clean: all tests in both builds, 8 random seeds (3 in the checking build), clang (gcc-12 is not installed here), 18 minutes of fuzzing in five parts (44,000 runs, 26,000 compared).
-- **Helped most:** kinds of search that no benchmark has: long reads with 8-15% errors, and only the best hits instead of `--all`. Two old rules were wrong for them, each measured only with short patterns.
-- **Expected against real time:** the trace prints both. Where they differed most (99 and 335 ms) the model was not wrong, the code did needless work. Look there first.
-- **Tests that cannot fail:** three wrong versions of `text.c`, made on purpose, showed that the random test of the library noticed none of the subtle mistakes. Now it has matches with exactly k errors, spread evenly or all on one side. One mutant (the end of the window without the k letters more) is still only found by a longer run with such cases.
-- **Wasted time:** little; single timings on this machine vary by up to 50%, so only medians of alternating runs count.
+2026-12-25, run 13, after 3 commits. Deep checks clean: all tests in both builds, 6 random seeds, clang (gcc-12 is not installed here), all unit tests, data race build, 11 minutes of fuzzing (21,000 runs, 12,000 compared), 24 minutes of `tools/same.py` (14,000 searches, 12 million hits).
+- **Helped most:** the trace of a kind of search that no benchmark has, step by step. Reading patterns and listing words took 17 of 50 ms and nobody had looked, because both were small for guides.
+- **Hidden costs found:** a division in the condition of a loop over all seeds (the compiler can't take it out when something is written to memory), a counter read back from memory for each place, a loop over letters where the masks are already there.
+- **Wasted time:** guessing where memory is slow. Neither reusing it nor better places for the lists gave much; the division above was half of a step and only timing inside of the step showed it.
 - **Failures:** none, no wrong hit in any step.
 - **Would teach most next:** a machine with more than two threads, a real genome with `tools/human.py`, an AMD processor.
-- **Plan:** (1) reads with 8-15% errors in `tools/sweep.py`, (2) the table for millions of words, also on several threads, (3) one pass for both strands of a batch, (4) next letters in the free bits of the index.
+- **Plan:** (1) words with two errors listed directly, (2) one pass for both strands of a batch, (3) next letters in the free bits of the index, (4) the numbers of places in genomes with repeats.

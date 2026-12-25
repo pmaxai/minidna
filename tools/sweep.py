@@ -18,6 +18,8 @@ CASES = [(10, 1, 1), (12, 2, 1), (12, 1, 1), (12, 0, 1), (8, 0, 1), (14, 2, 1), 
 # batches, which take longer; with NGG behind every pattern if there is a fourth value
 BATCHES = [(16, 4, 32), (20, 5, 64), (23, 5, 8), (23, 5, 64), (23, 6, 8), (23, 6, 64), (26, 6, 64), (28, 7, 64), (50, 10, 64), (23, 4, 200), (20, 5, 200),
            (20, 3, 8, "NGG"), (20, 4, 8, "NGG"), (20, 5, 8, "NGG"), (20, 3, 61, "NGG"), (20, 4, 61, "NGG"), (20, 5, 61, "NGG"), (20, 6, 61, "NGG"), (20, 3, 500, "NGG"), (20, 4, 500, "NGG")]
+# long reads with many errors, as many at once as there are from one small genome
+READS = [(300, 30, 300), (300, 45, 300), (1000, 80, 300), (1000, 120, 300), (1000, 150, 300), (1000, 200, 100), (2000, 200, 300), (5000, 400, 60), (5000, 600, 60), (5000, 750, 60)]
 
 
 def methods(m, n, behind):
@@ -41,10 +43,10 @@ def measure(method, k, level, patterns, behind):
 with tempfile.TemporaryDirectory(prefix="minidna-sweep-") as d:
     subprocess.run([os.environ.get("CC", "gcc"), "-O2", "-o", d + "/gen", ROOT + "/tests/gen.c"], check=True)
     wrong = 0
-    for m, k, n, *behind in CASES + BATCHES:
+    for m, k, n, *behind in CASES + BATCHES + READS:
         behind = "".join(behind)
         with open(d + "/p.fa", "w") as o:
-            subprocess.run([d + "/gen", "patterns", "5", str(n), str(m), "1", fasta], stdout=o, check=True)
+            subprocess.run([d + "/gen", "patterns", "5", str(n), str(m), str(k // 2) if (m, k, n) in READS else "1", fasta], stdout=o, check=True)
         if behind:
             lines = open(d + "/p.fa").read().split("\n")
             open(d + "/p.fa", "w").write("\n".join(x + behind if x and x[0] != ">" else x for x in lines))
@@ -56,4 +58,4 @@ with tempfile.TemporaryDirectory(prefix="minidna-sweep-") as d:
             wrong += slow
             print(f"{m:5} letters {k:3} errors {n:3} patterns  {level:6}{behind:4}" + "".join(f"{x:>9} {t:7.1f}" for x, t in ms.items()) +
                   (f"   <-- {ms['auto'] / least:.2f}" if slow else ""), flush=True)
-    print(f"auto was behind in {wrong} of {len(CASES + BATCHES) * len(levels)} cases")
+    print(f"auto was behind in {wrong} of {len(CASES + BATCHES + READS) * len(levels)} cases")

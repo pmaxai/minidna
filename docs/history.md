@@ -106,3 +106,13 @@
 - **Design:** `lanes` must stay (up to 4 times faster for long queries in short genomes); the plan to remove it is dropped.
 - **Would teach most next:** a machine with more than two threads, a real genome with `tools/human.py`, an AMD processor.
 - **Plan:** (1) one pass for both strands of a batch, (2) next letters in the free bits of the index, (3) sharing the first rows of `planes` only if large batches with many errors matter, (4) printing on another thread (half of the serial part with millions of hits).
+
+## Run 12
+2026-12-24, run 12, after 4 commits. Deep checks clean: all tests in both builds, 8 random seeds (3 in the checking build), clang (gcc-12 is not installed here), 18 minutes of fuzzing in five parts (44,000 runs, 26,000 compared).
+- **Helped most:** kinds of search that no benchmark has: long reads with 8-15% errors, and only the best hits instead of `--all`. Two old rules were wrong for them, each measured only with short patterns.
+- **Expected against real time:** the trace prints both. Where they differed most (99 and 335 ms) the model was not wrong, the code did needless work. Look there first.
+- **Tests that cannot fail:** three wrong versions of `text.c`, made on purpose, showed that the random test of the library noticed none of the subtle mistakes. Now it has matches with exactly k errors, spread evenly or all on one side. One mutant (the end of the window without the k letters more) is still only found by a longer run with such cases.
+- **Wasted time:** little; single timings on this machine vary by up to 50%, so only medians of alternating runs count.
+- **Failures:** none, no wrong hit in any step.
+- **Would teach most next:** a machine with more than two threads, a real genome with `tools/human.py`, an AMD processor.
+- **Plan:** (1) reads with 8-15% errors in `tools/sweep.py`, (2) the table for millions of words, also on several threads, (3) one pass for both strands of a batch, (4) next letters in the free bits of the index.
