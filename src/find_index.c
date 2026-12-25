@@ -181,17 +181,31 @@ typedef struct {
     double time;
 } Choice;
 
-/* Words can be as long as the table's, or have some of the letters behind those as well.
+/* Tries words of so many letters; whether they are better. */
+static bool try_letters(const Index *x, const Query *q, int64_t k, const SeedCosts *costs, int letters, Choice *best) {
+    double time, places = costs->positions / exp2(2 * letters);
+    Shape shape = {.letters = letters, .step = x->step, .open = true, .place = places * costs->per_place / PER_WORD};
+    Cut cut = seeds_cut(q, k, shape, costs, best->time, &time);
+    if (cut.parts) *best = (Choice){q, cut, shape, time};
+    return cut.parts;
+}
+
+/* Words can be as long as the table's, or have some of the letters behind those as well. Two more are usually
+ * best: then a word has less than one place by chance. From there on the others are tried while they get better,
+ * because for short genomes choosing takes longer than looking up.
  * With letters like N the strands differ, so the last two choices are remembered. */
 static Choice choose_cut(const Index *x, const Query *q, int64_t k, const SeedCosts *costs, double limit, Choice last[2]) {
     for (int i = 0; i < 2; i++)
         if (last[i].q && seeds_alike(last[i].q, q)) return last[i];
     Choice best = {.q = q, .time = limit};
-    for (int letters = x->letters + x->more; letters >= x->letters; letters--) {
-        double time, places = costs->positions / exp2(2 * letters);
-        Shape shape = {.letters = letters, .step = x->step, .open = true, .place = places * costs->per_place / PER_WORD};
-        Cut cut = seeds_cut(q, k, shape, costs, best.time, &time);
-        if (cut.parts) best = (Choice){q, cut, shape, time};
+    const int least = x->letters, most = least + x->more, first = least + (int)min64(x->more, 2);
+    if (!try_letters(x, q, k, costs, first, &best)) {
+        if (first > least) try_letters(x, q, k, costs, first - 1, &best);
+    } else if (best.cut.parts > k) { /* no errors in any part: then longer words are never more */
+        if (first < most) try_letters(x, q, k, costs, most, &best);
+    } else {
+        for (int l = first - 1; l >= least && try_letters(x, q, k, costs, l, &best); l--) {}
+        for (int l = first + 1; l <= most && best.shape.letters == l - 1 && try_letters(x, q, k, costs, l, &best); l++) {}
     }
     if (!best.cut.parts) best.time = INFINITY;
     last[1] = last[0];
