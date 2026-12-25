@@ -7,7 +7,9 @@
  *           the letter if it is not N. Numbers have 7 bits per byte.
  *
  *   index   if there is one, at a multiple of 64: the arrays `first` and `pos`
- *           of index.h, 4 bytes per number
+ *           of index.h, 4 bytes per number. Older files have index_more = 0,
+ *           so no letters behind the words; older programs notice that they
+ *           don't understand the numbers of newer ones, and scan
  *
  * Opening checks the header and the list but does not read the letters or the
  * index, which would take long. Any bytes are valid letters; the index is
@@ -29,8 +31,8 @@ typedef struct {
     char magic[8];
     uint64_t file_size, letters, records, runs;
     uint64_t list_at, list_size, list_sum;
-    uint64_t index_at, index_letters, index_step, index_count; /* 0 without an index */
-    uint64_t reserved[4];
+    uint64_t index_at, index_letters, index_step, index_count, index_more; /* 0 without an index */
+    uint64_t reserved[3];
     uint64_t head_sum; /* of everything before it */
 } FileHeader;
 _Static_assert(sizeof(FileHeader) <= HEAD, "header too large");
@@ -109,7 +111,7 @@ static bool write_parts(const Genome *g, FILE *f) {
     if (x->step) {
         words = index_words((uint64_t)x->letters);
         h.index_at = h.file_size + gap;
-        h.index_letters = (uint64_t)x->letters, h.index_step = (uint64_t)x->step, h.index_count = (uint64_t)x->count;
+        h.index_letters = (uint64_t)x->letters, h.index_step = (uint64_t)x->step, h.index_count = (uint64_t)x->count, h.index_more = (uint64_t)x->more;
         h.file_size = h.index_at + (words + h.index_count) * 4;
     }
     h.head_sum = head_sum(&h);
@@ -205,11 +207,11 @@ bool mdna_open(Genome *g, const void *data_start, int64_t size, const char *path
     if (h.index_step) {
         uint64_t at = round64(h.list_at + h.list_size);
         if (h.index_step != INDEX_STEP || h.index_letters < INDEX_MIN_LETTERS || h.index_letters > INDEX_MAX_LETTERS ||
-            h.index_at != at || h.index_count > (uint64_t)size / 4 ||
+            h.index_more > (uint64_t)index_room((int64_t)h.letters, (int)h.index_letters) || h.index_at != at || h.index_count > (uint64_t)size / 4 ||
             at + (index_words(h.index_letters) + h.index_count) * 4 != (uint64_t)size)
             return fail("%s is damaged (index); pack the genome again", path);
         const uint32_t *first = (const uint32_t *)(const void *)(data + at);
-        g->index = (Index){(int)h.index_letters, (int)h.index_step, (int64_t)h.index_count, first,
+        g->index = (Index){(int)h.index_letters, (int)h.index_step, (int)h.index_more, (int64_t)h.index_count, first,
                            first + index_words(h.index_letters), true};
     }
     g->packed = data + HEAD;

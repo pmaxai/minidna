@@ -21,7 +21,7 @@ static int64_t search_with(const Genome *g, const Patterns *ps, int64_t k) {
 static int test_random(const Genome *g, const char *text, int64_t letters) {
     uint32_t *first = (uint32_t *)(uintptr_t)g->index.first, *pos = (uint32_t *)(uintptr_t)g->index.pos, x = 77;
     int64_t words = 1ll << 2 * g->index.letters;
-    for (int round = 0; round < 400; round++) {
+    for (int round = 0; round < 4000; round++) {
         Patterns ps = {0};
         int64_t place = (x = x * 1103515245u + 12345u) % (letters - 40);
         if (!patterns_add(&ps, "p", text + place, 30, false)) return 1;
@@ -36,6 +36,7 @@ static int test_random(const Genome *g, const char *text, int64_t letters) {
         if (round % 3 == 0) first[w] += change;
         if (round % 3 == 1) first[w + 1] -= change;
         if (round % 3 == 2) first[w] += 1, first[w + 1] += 1, pos[p] ^= change;
+        if (round % 4 == 3) memcpy(first + from, old_first, sizeof old_first); /* perhaps only the position */
         int64_t got = search_with(g, &ps, 0);
         memcpy(first + from, old_first, sizeof old_first);
         pos[p] = old_pos;
@@ -60,7 +61,7 @@ int main(void) {
     int damaged = 0;
     /* every position within the hit now points a little further */
     for (int64_t i = 0; i < g.index.count; i++)
-        if (pos[i] >= PLACE / 4 && pos[i] < (PLACE + 40) / 4) pos[i] += 5, damaged++;
+        if (index_number(&g.index, (uint32_t)i) >= PLACE / 4 && index_number(&g.index, (uint32_t)i) < (PLACE + 40) / 4) pos[i] += 5, damaged++;
     int64_t got = search_with(&g, &ps, 2);
     if (want != got || !want || damaged != 10) printf("wanted %lld, got %lld, %d damaged\n", (long long)want, (long long)got, damaged);
     patterns_free(&ps);

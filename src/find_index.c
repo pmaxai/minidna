@@ -39,29 +39,81 @@ typedef struct {
     atomic_bool damaged;
 } Lookup;
 
-/* The part of `pos` for a word; false if the file is damaged. */
+/* The first of the rising numbers pos[a] .. pos[b - 1] that is at least `least`, or b.
+ * *damaged is set if the last few looked at do not rise. */
+static uint32_t first_from(const uint32_t *pos, uint32_t a, uint32_t b, uint64_t least, bool *damaged) {
+    enum { FEW_NUMBERS = 16 };
+    while (b - a > FEW_NUMBERS) {
+        uint32_t middle = a + (b - a) / 2;
+        if (pos[middle] < least) a = middle + 1;
+        else b = middle;
+    }
+    uint32_t below = 0, falling = 0;
+    for (uint32_t i = a; i < b; i++) below += pos[i] < least;
+    for (uint32_t i = a + 1; i < b; i++) falling |= pos[i] <= pos[i - 1];
+    *damaged |= falling;
+    return a + below;
+}
+
+/* The part of `pos` for the letters of a word that are in the table; false if the file is damaged. */
 static bool find_word(const Index *x, uint32_t word, int letters, uint32_t *a, uint32_t *b) {
-    uint32_t w = genome_word_first_high(word, letters);
+    uint64_t w = genome_word_first_high(word, letters);
     int more = 2 * (x->letters - letters);
-    *a = x->first[(uint64_t)w << more];
-    *b = x->first[((uint64_t)w + 1) << more];
+    *a = x->first[more >= 0 ? w << more : w >> -more];
+    *b = x->first[more >= 0 ? (w + 1) << more : (w >> -more) + 1];
     return *a <= *b && *b <= x->count;
 }
 
-static bool readable(const Genome *g, uint32_t i) { return (int64_t)g->index.pos[i] * g->index.step < g->letters; }
+/* Leaves of that part the numbers with the word's other letters, which stand in them. */
+static void narrow(const Index *x, uint32_t word, int letters, uint32_t *a, uint32_t *b, bool *damaged) {
+    int more = 2 * (letters - x->letters);
+    if (more <= 0) return;
+    uint64_t behind = genome_word_first_high(word, letters) & ((1u << more) - 1);
+    uint32_t to = *b;
+    *a = first_from(x->pos, *a, to, behind << (32 - more), damaged);
+    *b = first_from(x->pos, *a, to, (behind + 1) << (32 - more), damaged);
+}
 
-/* The first letters of the word at the position pos[i], as many as `like` has, comparable by size. */
-static uint32_t word_of(const Genome *g, uint32_t i, const Seed *like) {
-    return genome_word_first_high((uint32_t)genome_letters29(g->packed, (int64_t)g->index.pos[i] * g->index.step), like->ref.letters);
+/* About how many places a word leads to. Only where there are many, which are often copies of each other, they are counted. */
+static double about_places(const Index *x, uint32_t word, int letters, uint32_t a, uint32_t b, bool *damaged) {
+    enum { MANY = 64 };
+    if (letters <= x->letters) return b - a;
+    if (b - a <= MANY) return (double)(b - a) / (double)(1 << 2 * (letters - x->letters));
+    narrow(x, word, letters, &a, &b, damaged);
+    return b - a;
+}
+
+static bool readable(const Genome *g, uint32_t i) { return (int64_t)index_number(&g->index, i) * g->index.step < g->letters; }
+
+/* The first letters of the word at the position pos[i], comparable by size. */
+static uint32_t word_of(const Genome *g, uint32_t i, int letters) {
+    return genome_word_first_high((uint32_t)genome_letters29(g->packed, (int64_t)index_number(&g->index, i) * g->index.step), letters);
+}
+
+/* What find_word gives, and what narrow leaves of it. */
+typedef struct {
+    uint32_t from, to, a, b;
+} Range;
+
+/* Whether pos[i], which belongs to the letters `word` of the table, says the truth about them and those behind them. */
+static bool honest(const Genome *g, uint32_t i, uint32_t word) {
+    const Index *x = &g->index;
+    return readable(g, i) && word_of(g, i, x->letters + x->more) == (word << 2 * x->more | (uint32_t)((uint64_t)x->pos[i] >> (32 - 2 * x->more)));
 }
 
 /* The positions are sorted by their words. So if those next to the ones of a
  * word belong to a smaller and to a larger word, none is missing. (Those of the
- * word itself are compared by the checker.) */
-static bool complete(const Genome *g, const Seed *s, uint32_t a, uint32_t b) {
-    uint32_t word = genome_word_first_high(s->word, s->ref.letters);
-    if (a > 0 && !(readable(g, a - 1) && word_of(g, a - 1, s) < word)) return false;
-    return b == g->index.count || (readable(g, b) && word_of(g, b, s) > word);
+ * word itself are compared by the checker.) If one next to them has the same
+ * letters in the table, only what stands in its number has put it there: then
+ * this has to be right, or it may be one of those that are wanted. */
+static bool complete(const Genome *g, const Seed *s, const Range *r) {
+    const int letters = s->ref.letters, behind = letters - g->index.letters;
+    const uint32_t word = genome_word_first_high(s->word, letters);
+    if (r->a > r->from) {
+        if (!honest(g, r->a - 1, word >> 2 * behind)) return false;
+    } else if (r->a > 0 && !(readable(g, r->a - 1) && word_of(g, r->a - 1, letters) < word)) return false;
+    if (r->b < r->to) return honest(g, r->b, word >> 2 * behind);
+    return r->b == g->index.count || (readable(g, r->b) && word_of(g, r->b, letters) > word);
 }
 
 static void do_group(void *ctx, int64_t task, int worker) {
@@ -70,28 +122,34 @@ static void do_group(void *ctx, int64_t task, int worker) {
     Checker *check = &l->check[worker];
     const Seed *s = l->seeds->s + task * GROUP;
     int n = (int)min64(GROUP, l->seeds->count - task * GROUP);
-    uint32_t a[GROUP], b[GROUP];
+    Range r[GROUP];
     for (int i = 0; i < n; i++) {
-        if (!find_word(x, s[i].word, s[i].ref.letters, &a[i], &b[i])) {
+        if (!find_word(x, s[i].word, s[i].ref.letters, &r[i].from, &r[i].to)) {
             atomic_store(&l->damaged, true);
             return;
         }
-        __builtin_prefetch(x->pos + a[i]);
-        __builtin_prefetch(x->pos + b[i]);
+        __builtin_prefetch(x->pos + r[i].from);
+        __builtin_prefetch(x->pos + r[i].to);
+    }
+    bool wrong = false;
+    for (int i = 0; i < n; i++) {
+        r[i].a = r[i].from, r[i].b = r[i].to;
+        narrow(x, s[i].word, s[i].ref.letters, &r[i].a, &r[i].b, &wrong);
     }
     for (int i = 0; i < n; i++) {
-        if (a[i] > 0 && readable(l->g, a[i] - 1)) __builtin_prefetch(l->g->packed + (int64_t)x->pos[a[i] - 1] * x->step / 4);
-        if (b[i] < x->count && readable(l->g, b[i])) __builtin_prefetch(l->g->packed + (int64_t)x->pos[b[i]] * x->step / 4);
+        const uint32_t a = r[i].a, b = r[i].b;
+        if (a > 0 && readable(l->g, a - 1)) __builtin_prefetch(l->g->packed + (int64_t)index_number(x, a - 1) * x->step / 4);
+        if (b < x->count && readable(l->g, b)) __builtin_prefetch(l->g->packed + (int64_t)index_number(x, b) * x->step / 4);
     }
     for (int i = 0; i < n; i++)
-        if (!complete(l->g, &s[i], a[i], b[i])) {
+        if (wrong || !complete(l->g, &s[i], &r[i])) {
             atomic_store(&l->damaged, true);
             return;
         }
     for (int i = 0; i < n; i++) {
         int64_t before = l->seeds->part[s[i].ref.part].start + s[i].ref.offset + check->k; /* where the letters begin that will be needed */
-        for (uint32_t j = a[i]; j < b[i]; j++) {
-            int64_t pos = (int64_t)x->pos[j] * x->step;
+        for (uint32_t j = r[i].a; j < r[i].b; j++) {
+            int64_t pos = (int64_t)index_number(x, j) * x->step;
             if (pos >= l->g->letters) {
                 atomic_store(&l->damaged, true);
                 break;
@@ -115,6 +173,31 @@ static bool all_alike(const Query *q, int64_t n) {
  * is given up when the estimate is this much above the limit. */
 static const double SURELY = 1.2;
 
+/* How to cut a query, for words of which length, and the time expected for it (infinite if it reaches `limit`). */
+typedef struct {
+    const Query *q; /* what for; queries like it have the same one */
+    Cut cut;
+    Shape shape;
+    double time;
+} Choice;
+
+/* Words can be as long as the table's, or have some of the letters behind those as well.
+ * With letters like N the strands differ, so the last two choices are remembered. */
+static Choice choose_cut(const Index *x, const Query *q, int64_t k, const SeedCosts *costs, double limit, Choice last[2]) {
+    for (int i = 0; i < 2; i++)
+        if (last[i].q && seeds_alike(last[i].q, q)) return last[i];
+    Choice best = {.q = q, .time = limit};
+    for (int letters = x->letters + x->more; letters >= x->letters; letters--) {
+        double time, places = costs->positions / exp2(2 * letters);
+        Shape shape = {.letters = letters, .step = x->step, .open = true, .place = places * costs->per_place / PER_WORD};
+        Cut cut = seeds_cut(q, k, shape, costs, best.time, &time);
+        if (cut.parts) best = (Choice){q, cut, shape, time};
+    }
+    if (!best.cut.parts) best.time = INFINITY;
+    last[1] = last[0];
+    return last[0] = best;
+}
+
 /* Lists the words of a query if looking them up takes less than `limit` ns (and by
  * estimate less than `share`), and returns that time. *estimate gets the time expected before listing them, which may be
  * infinite if it is more than `share`, unless `exactly` is set: cutting is faster with a limit.
@@ -123,23 +206,24 @@ static const double SURELY = 1.2;
  * random. In a real one, repeats make more places, and the index knows them
  * all; but a scan would have to check them, too, though faster, because it
  * meets them in order. So half of what goes beyond the estimate counts. */
-static double list_words(const Genome *g, const Query *q, uint32_t number, int64_t k, double limit, double share, bool exactly, Seeds *seeds, double *estimate,
-                         bool *damaged) {
+static double list_words(const Genome *g, const Query *q, uint32_t number, int64_t k, double limit, double share, bool exactly, Choice last[2], Seeds *seeds,
+                         double *estimate, bool *damaged) {
     const Index *x = &g->index;
     int64_t before = seeds->count;
     /* Open words hold at least one letter of their part without an error, so they
      * never stand where there is only N, which the index leaves out. */
     const SeedCosts costs = {.per_word = PER_WORD, .per_place = per_place(g), .per_compare = PER_COMPARE[cpu_level()], .positions = (double)x->count};
-    const Shape shape = {.letters = x->letters, .step = x->step, .open = true, .place = costs.positions / exp2(2 * x->letters) * costs.per_place / PER_WORD};
-    Cut cut = seeds_cut(q, k, shape, &costs, exactly ? INFINITY : share * SURELY, estimate);
+    const Choice choice = choose_cut(x, q, k, &costs, exactly ? INFINITY : share * SURELY, last);
+    const Cut cut = choice.cut;
+    *estimate = choice.time;
     if (!cut.parts || cut.words * PER_WORD > limit || *estimate > share * SURELY) return INFINITY;
-    seeds_list(seeds, NULL, q, number, k, cut, shape);
+    seeds_list(seeds, NULL, q, number, k, cut, choice.shape);
     /* where an exact part has further letters, hardly any place needs the real check */
     double time = 0, exact = costs.per_place * .8;
     for (int64_t i = before; i < seeds->count; i++) {
         uint32_t a, b;
         if (!find_word(x, seeds->s[i].word, seeds->s[i].ref.letters, &a, &b)) *damaged = true;
-        else time += PER_WORD + (double)(b - a) * (seeds->part[seeds->s[i].ref.part].exact ? exact : cut.check);
+        else time += PER_WORD + about_places(x, seeds->s[i].word, seeds->s[i].ref.letters, a, b, damaged) * (seeds->part[seeds->s[i].ref.part].exact ? exact : cut.check);
     }
     if (time > *estimate) time = (time + *estimate) / 2;
     if (time > limit) seeds->count = before;
@@ -154,9 +238,10 @@ static double list_queries(const Genome *g, const Query *q, int64_t n, int64_t k
                            int64_t *left_out, bool *damaged) {
     enum { SAMPLE = 8 };
     double total = 0, expected = 0, share = all && all_alike(q, n) ? limit / (double)n : limit;
+    Choice last[2] = {0};
     seeds->count = *left_out = 0;
     for (int64_t i = 0; i < n && !*damaged; i++) {
-        double estimate, time = list_words(g, &q[i], (uint32_t)i, k, limit, share, all && n >= SAMPLE, seeds, &estimate, damaged);
+        double estimate, time = list_words(g, &q[i], (uint32_t)i, k, limit, share, all && n >= SAMPLE, last, seeds, &estimate, damaged);
         found[i] = time < INFINITY;
         if (found[i]) total += time;
         else ++*left_out;
@@ -171,12 +256,12 @@ static double list_queries(const Genome *g, const Query *q, int64_t n, int64_t k
     return total;
 }
 
-/* How many places the words lead to. */
-static double count_places(const Index *x, const Seeds *s) {
+/* About how many places the words lead to. */
+static double count_places(const Index *x, const Seeds *s, bool *damaged) {
     double n = 0;
     uint32_t a, b;
     for (int64_t i = 0; i < s->count; i++)
-        if (find_word(x, s->s[i].word, s->s[i].ref.letters, &a, &b)) n += b - a;
+        if (find_word(x, s->s[i].word, s->s[i].ref.letters, &a, &b)) n += about_places(x, s->s[i].word, s->s[i].ref.letters, a, b, damaged);
     return n;
 }
 
@@ -203,16 +288,16 @@ bool find_with_index(const Genome *g, const Query *q, int64_t n, const SearchOpt
         *chosen = choose_scan(g, q, n, o->k);
         scan = chosen->time;
         if (total == INFINITY) total = list_queries(g, q, n, o->k, scan, true, &seeds, found, &left_out, &damaged);
-        places = damaged || total == INFINITY ? 0 : count_places(&g->index, &seeds);
+        places = damaged || total == INFINITY ? 0 : count_places(&g->index, &seeds, &damaged);
         total += mapping_time(g, (double)seeds.count, places);
-    } else if (!damaged) places = count_places(&g->index, &seeds);
+    } else if (!damaged) places = count_places(&g->index, &seeds, &damaged);
     if (left_out == n || (total == INFINITY && all_alike(q, n)) || (total < INFINITY && total > scan)) seeds.count = 0;
     else if (total == INFINITY && !damaged) {
         /* Perhaps only some are slow, long ones or short ones. But a scan for these takes nearly as long as
          * one for all, unless there are very many. */
         total = list_queries(g, q, n, o->k, scan / (double)n, false, &seeds, found, &left_out, &damaged);
         if (left_out && seeds.count && total + rest_time(g, q, n, o->k, found, choose_scan) > scan) seeds.count = 0;
-        places = damaged ? 0 : count_places(&g->index, &seeds);
+        places = damaged ? 0 : count_places(&g->index, &seeds, &damaged);
     }
     if (!seeds.count) memset(found, 0, (size_t)n * sizeof *found);
     trace("index: %lld words, %.0f places, %.3f ms expected, scan %.3f ms", (long long)seeds.count, places, total / 1e6, scan / 1e6);

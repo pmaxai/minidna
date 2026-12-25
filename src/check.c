@@ -131,7 +131,6 @@ static void drop_most(Checker *c) {
             const int64_t pos = c->pos[i];
             if (doubt && (c->word[i] ^ (uint32_t)genome_letters29(packed, pos)) << (32 - 2 * s.letters)) c->wrong = true;
             const Section *section = &sections[s.part];
-            bool stays = !section->exact || exact_part_there(&c->q[section->query], &c->seeds->part[s.part], s, packed, pos);
             int64_t at = pos - s.offset + section->from;
             if (!section->m || at < 0 || at > letters) section = &any, at = 0;
             else reach = section->m + section->errors > reach ? section->m + section->errors : reach;
@@ -139,15 +138,23 @@ static void drop_most(Checker *c) {
             text[lanes] = genome_letters29(packed, at);
             m[lanes] = section->m;
             errors[lanes] = (uint16_t)(section->errors - (section->errors ? s.errors : 0));
-            c->ref[from + lanes] = s, c->pos[from + lanes] = pos;
-            lanes += stays; /* no branch: it can't be guessed */
+            lanes++;
         }
         uint32_t may = ~0u;
         if (reach) may = sections_compare(match, text, m, errors, (int)reach + SEED_MAX_ERRORS, c->level);
-        for (int i = 0; i < lanes; i++) {
+        for (int i = 0; i < lanes; i++) { /* no branch: it can't be guessed */
             c->ref[kept] = c->ref[from + i], c->pos[kept] = c->pos[from + i];
             kept += may >> i & 1;
         }
+    }
+    /* The exact parts afterwards: each needs loads of its own, and few places are left. */
+    waiting = kept, kept = 0;
+    for (int i = 0; i < waiting; i++) {
+        const SeedRef s = c->ref[i];
+        const int64_t pos = c->pos[i];
+        const Section *section = &sections[s.part];
+        c->ref[kept] = s, c->pos[kept] = pos;
+        kept += !section->exact || exact_part_there(&c->q[section->query], &c->seeds->part[s.part], s, packed, pos);
     }
     c->waiting = kept;
 }
@@ -209,13 +216,14 @@ __attribute__((target("avx512f,avx512bw,avx512dq,avx512vl"))) static void drop_m
             _mm_storeu_si128((__m128i *)(void *)(m + i), _mm512_cvtepi64_epi16(many));
             _mm_storeu_si128((__m128i *)(void *)(errors + i), _mm512_cvtepi64_epi16(most));
         }
+        int far = (int)_mm512_reduce_max_epu64(reach);
+        if (far && stays) stays &= sections_compare(match, text, m, errors, far + SEED_MAX_ERRORS, c->level);
+        /* the exact parts afterwards, as in drop_most */
         for (exact &= stays; exact; exact &= exact - 1) {
             int i = from + __builtin_ctz(exact);
             const SeedRef s = c->ref[i];
             if (!exact_part_there(&c->q[sections[s.part].query], &c->seeds->part[s.part], s, packed, c->pos[i])) stays &= ~(1u << (i - from));
         }
-        int far = (int)_mm512_reduce_max_epu64(reach);
-        if (far && stays) stays &= sections_compare(match, text, m, errors, far + SEED_MAX_ERRORS, c->level);
         for (int i = 0; i < SECTION_LANES && from + i < waiting; i += 8) {
             __mmask8 stay = (__mmask8)(stays >> i);
             __m256i ref = _mm256_loadu_si256((const __m256i *)(const void *)(c->ref + from + i));
@@ -284,8 +292,9 @@ static void merge(const Window *a, int64_t m, int64_t n, Window *b) {
 /* Sorts n windows with *room for as many, which is allocated when it is needed. They come from each thread nearly in the order of the genome, so
  * mostly there are only a few sorted runs to merge. Returns where the result is. */
 static Window *sort_windows(Window *a, int64_t n, Window **room, int64_t *cap) {
-    enum { MOST = 64 };
-    int64_t begin[MOST + 1] = {0}, runs = 1;
+    enum { MOST = 512 };
+    int64_t begin[MOST + 1], runs = 1;
+    begin[0] = 0;
     for (int64_t i = 1; i < n; i++) {
         if (a[i].lo >= a[i - 1].lo) continue;
         if (runs == MOST) {
