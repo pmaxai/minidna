@@ -4,8 +4,19 @@
 #include "util.h"
 #include <string.h>
 
+/* What was listed from a state of the automaton (see `extend`) on: the same follows wherever it comes again. */
+enum { MOST_TAILS = 24, NO_TAILS = 3 /* so few letters are listed faster than found again */ };
+typedef struct {
+    int count[SEED_MAX_LETTERS]; /* by letters of the word so far */
+    struct {
+        uint64_t state[SEED_MAX_ERRORS + 1];
+        int64_t from, to; /* these seeds in the list */
+    } tail[SEED_MAX_LETTERS][MOST_TAILS];
+} Tails;
+
 typedef struct {
     Seeds *out;
+    Tails *tails; /* NULL: not used */
     SeedRef ref; /* the same for all but for letters and errors */
     const uint8_t *set; /* of the part */
     const uint8_t *packed; /* the same letters if there is only one in each set, else NULL */
@@ -61,6 +72,40 @@ static void follow_all(Lister *l, uint64_t state, int depth, uint32_t word) {
     }
 }
 
+static void extend(Lister *l, const uint64_t *state, int depth, uint32_t word);
+
+/* The same as `extend`, but if this state had come before, its seeds are copied with other first letters. With two or
+ * three errors nearly all states come again and again, because all that counts is how many errors there were and how far the
+ * letters are shifted. */
+static void extend_or_copy(Lister *l, const uint64_t *state, int depth, uint32_t word) {
+    Tails *t = l->tails;
+    if (!t || depth > l->letters - NO_TAILS) {
+        extend(l, state, depth, word);
+        return;
+    }
+    const int known = t->count[depth];
+    for (int i = 0; i < known; i++) {
+        uint64_t other = 0;
+        for (int d = 0; d <= l->errors; d++) other |= t->tail[depth][i].state[d] ^ state[d];
+        if (other) continue;
+        const int64_t from = t->tail[depth][i].from, n = t->tail[depth][i].to - from;
+        const uint32_t low = (1u << 2 * depth) - 1;
+        Seeds *out = l->out;
+        out->s = grow(out->s, &out->cap, out->count + n, sizeof *out->s);
+        const Seed *old = out->s + from;
+        Seed *to = out->s + out->count;
+        for (int64_t j = 0; j < n; j++) to[j] = (Seed){(old[j].word & ~low) | word, old[j].ref};
+        out->count += n;
+        return;
+    }
+    const int64_t from = l->out->count;
+    extend(l, state, depth, word);
+    if (known == MOST_TAILS) return;
+    memcpy(t->tail[depth][known].state, state, (size_t)(l->errors + 1) * sizeof *state); /* nothing deeper has changed this depth's list */
+    t->tail[depth][known].from = from, t->tail[depth][known].to = l->out->count;
+    t->count[depth]++;
+}
+
 /* state[d]: bit i is set when the first i letters of the part can stand before
  * here with d errors. An automaton as in Wu & Manber (CACM 1992), walked
  * through for every word that keeps it alive. */
@@ -91,7 +136,7 @@ static void extend(Lister *l, const uint64_t *state, int depth, uint32_t word) {
             next[d] &= l->end * 2 - 1;
             alive |= next[d];
         }
-        if (alive) extend(l, next, depth + 1, word | c << (2 * depth));
+        if (alive) extend_or_copy(l, next, depth + 1, word | c << (2 * depth));
     }
 }
 
@@ -129,8 +174,8 @@ static void list_anchored(Seeds *out, const Query *q, const Part *p, int64_t num
 static int ahead_of(const Part *p) { return p->skip < 0 ? -p->skip : 0; }
 
 /* The words that begin at offset o of the part, with any errors that it may have. */
-static void list_offset(Seeds *out, const Query *q, const Part *p, SeedRef ref, int o, Shape s) {
-    Lister l = {.out = out, .ref = ref, .errors = p->errors, .letters = s.letters, .open = s.open};
+static void list_offset(Seeds *out, const Query *q, const Part *p, SeedRef ref, int o, Shape s, Tails *tails) {
+    Lister l = {.out = out, .tails = tails, .ref = ref, .errors = p->errors, .letters = s.letters, .open = s.open};
     int before = o < 0 ? -o : 0; /* letters of the word that stand before the part */
     /* without errors only the letters from the offset on are needed */
     int inside = o + before, from = p->errors ? 0 : (int)min64(inside, p->len), len = (int)min64(p->len - from, 62);
@@ -144,7 +189,8 @@ static void list_offset(Seeds *out, const Query *q, const Part *p, SeedRef ref, 
     for (int d = 0; d <= p->errors; d++)
         for (int i = (int)max64(inside - from - d, 0); i <= min64(inside - from + d, len); i++)
             if (i || inside == from) state[d] |= 1ull << i;
-    for (uint32_t any = 0; any < 1u << 2 * before; any++) extend(&l, state, before, any);
+    if (tails) memset(tails->count, 0, sizeof tails->count);
+    for (uint32_t any = 0; any < 1u << 2 * before; any++) extend_or_copy(&l, state, before, any);
 }
 
 /* The same words, but five times as fast, for one error and words inside of the part: the letters themselves, then with one of
@@ -210,9 +256,12 @@ static void list_one_word(Seeds *out, const Query *q, const Part *p, SeedRef ref
 }
 
 static void list_part(Seeds *out, const Query *q, const Part *p, int64_t number, Shape s) {
+    Tails tails;
     for (int o = p->skip; o < p->skip + s.step; o++) {
         const SeedRef ref = {.part = (uint32_t)number & (SEEDS_MOST_PARTS - 1), .offset = (uint32_t)(o + ahead_of(p)) & 63};
-        (one_word_fits(q, p, o, s) ? list_one_word : one_error_fits(q, p, o, s) ? list_one_error : list_offset)(out, q, p, ref, o, s);
+        if (one_word_fits(q, p, o, s)) list_one_word(out, q, p, ref, o, s);
+        else if (one_error_fits(q, p, o, s)) list_one_error(out, q, p, ref, o, s);
+        else list_offset(out, q, p, ref, o, s, p->errors > 1 ? &tails : NULL);
     }
 }
 

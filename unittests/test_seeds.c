@@ -76,7 +76,7 @@ static bool test_quick_ways(void) {
         const SeedRef ref = {.part = 77, .offset = (uint32_t)o & 63};
         right = p.errors ? one_error_fits(&q, &p, o, s) : one_word_fits(&q, &p, o, s);
         usual.count = quick.count = 0;
-        list_offset(&usual, &q, &p, ref, o, s);
+        list_offset(&usual, &q, &p, ref, o, s, NULL);
         (p.errors ? list_one_error : list_one_word)(&quick, &q, &p, ref, o, s);
         qsort(usual.s, (size_t)usual.count, sizeof(Seed), by_word);
         qsort(quick.s, (size_t)quick.count, sizeof(Seed), by_word);
@@ -89,10 +89,42 @@ static bool test_quick_ways(void) {
     return right && words > 1000000;
 }
 
+/* The same seeds with and without remembering what follows, for any errors, offsets, open words, exact letters and letters like N. */
+static bool test_tails(void) {
+    static Tails tails;
+    Seeds usual = {0}, quick = {0};
+    int64_t words = 0;
+    bool right = true;
+    for (int round = 0; right && round < 6000; round++) {
+        char letters[40];
+        const int m = 24 + rand() % 16, period = rand() % 3 ? m : 1 + rand() % 5, others = rand() % 3 ? 0 : 8;
+        for (int i = 0; i < m; i++) letters[i] = i >= period && rand() % 12 ? letters[i - period] : others && rand() % others == 0 ? "NRY"[rand() % 3] : "ACGT"[rand() % 4];
+        Patterns ps = {0};
+        Query q;
+        if (!patterns_add(&ps, "p", letters, m, true)) return false;
+        query_make(&q, &ps.p[0], 0, rand() % 2);
+        if (rand() % 4 == 0) query_exact(&q, rand() % 5, rand() % 5);
+        const Part p = {.start = rand() % 8, .len = 6 + rand() % 10, .errors = 1 + rand() % SEED_MAX_ERRORS};
+        const Shape s = {.letters = 1 + rand() % (p.errors == 3 ? 9 : 12), .step = 1, .open = rand() % 2};
+        const int o = rand() % 5 - (s.letters > 3 ? 3 : 0);
+        const SeedRef ref = {.part = 77, .offset = (uint32_t)(o + 3) & 63};
+        usual.count = quick.count = 0;
+        list_offset(&usual, &q, &p, ref, o, s, NULL);
+        list_offset(&quick, &q, &p, ref, o, s, &tails);
+        right = same_list(&usual, &quick); /* in the same order, too */
+        words += usual.count;
+        if (!right) printf("%.*s, %d errors, part %d + %d, offset %d, words of %d: %lld, %lld\n", m, letters, p.errors, p.start, p.len, o, s.letters, (long long)usual.count, (long long)quick.count);
+        query_free(&q), patterns_free(&ps);
+    }
+    seeds_free(&usual), seeds_free(&quick);
+    return right && words > 1000000;
+}
+
 int main(void) {
     bool right = test(3, 0, (Shape){.letters = 12, .step = 4});
     right &= test(4, 0, (Shape){.letters = 12, .step = 1});
     right &= test(4, 3, (Shape){.letters = 11, .step = 1, .anchored = 10});
     right &= test_quick_ways();
+    right &= test_tails();
     return right ? 0 : 1;
 }
